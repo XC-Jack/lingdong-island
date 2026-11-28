@@ -607,6 +607,11 @@ body {
   height: 292px;
 }
 
+/* 随手记（SPEC-quick-notes）：与音乐页同高，输入框两行 + 列表约 3 条可见，多出内部滚动 */
+.island.expanded.page-5 {
+  height: 292px;
+}
+
 /* 展开入场期间，岛的宽高由 App 按窗口实际进度逐帧写入（SPEC-expand-clip，2026-11-26）。
    为什么不用 CSS 过渡按固定时长跑：窗口由主进程 setInterval 补间，主进程一旦被卡住
    （desktopCapturer 实测阻塞 135~192ms 就是实例），窗口会停在原地而过渡照走，
@@ -1653,6 +1658,7 @@ body {
 [data-theme='glass-clear'] .widget[data-page='2'] .widget-sticker { transform: rotate(-4deg); }
 [data-theme='glass-clear'] .widget[data-page='3'] .widget-sticker { transform: rotate(6deg); }
 [data-theme='glass-clear'] .widget[data-page='4'] .widget-sticker { transform: rotate(-11deg); }
+[data-theme='glass-clear'] .widget[data-page='5'] .widget-sticker { transform: rotate(-7deg); }
 
 [data-theme='glass-clear'] .widget-num {
   display: block;
@@ -1792,6 +1798,143 @@ body {
   color: var(--ink-4);
   text-align: center;
   padding: 18px 0;
+}
+
+/* ---------- 随手记（SPEC-quick-notes，2026-11-28） ---------- */
+.note-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+  min-height: 0;
+}
+
+.note-add {
+  display: flex;
+  gap: 8px;
+  align-items: flex-end;
+}
+
+.note-input {
+  flex: 1;
+  min-width: 0;
+  /* 两行高：输入时看得到换行；resize 关掉，岛内尺寸固定 */
+  height: 52px;
+  resize: none;
+  padding: 7px 12px;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  background: var(--surface-1);
+  color: var(--ink-1);
+  font-size: 13px;
+  line-height: 1.4;
+  font-family: inherit;
+  outline: none;
+}
+
+.note-input::placeholder {
+  color: var(--ink-4);
+}
+
+.note-input:focus {
+  border-color: color-mix(in srgb, var(--accent) 65%, transparent);
+}
+
+/* 保存键沿用待办页那颗全岛唯一的实心强调色圆钮 */
+.note-add-btn {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: 17px;
+  line-height: 1;
+  font-family: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 140ms ease;
+}
+
+.note-add-btn:hover {
+  background: var(--accent-hover);
+}
+
+/* 列表随内容撑开；超出页面高度时内部滚动，滚动条不显示（与待办列表同一约定） */
+.note-list {
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: 148px;
+  list-style: none;
+  overflow-y: auto;
+  scrollbar-width: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.note-list::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+  display: none;
+}
+
+.note-empty {
+  font-size: 12px;
+  color: var(--ink-4);
+  text-align: center;
+  padding: 14px 0;
+}
+
+.note-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px 8px 12px;
+  border-radius: var(--r-md);
+  background: var(--surface-1);
+}
+
+.note-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.note-text {
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--ink-1);
+  /* 想法可能带换行：原样保留；长英文/链接强制折断，避免顶宽 */
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.note-time {
+  font-size: 11px;
+  color: var(--ink-4);
+}
+
+.note-del {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-4);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.note-del:hover {
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
 }
 
 /* ===== 美化-04：待办页底部完成度进度条 =====

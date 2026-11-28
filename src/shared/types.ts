@@ -7,6 +7,14 @@ export interface Todo {
   createdAt: number
 }
 
+/** 一条随手记（SPEC-quick-notes，主进程与渲染进程共用） */
+export interface Note {
+  id: string
+  text: string
+  /** 创建时间戳（毫秒） */
+  createdAt: number
+}
+
 /** 置物架里暂存的一个文件（主进程与渲染进程共用） */
 export interface ShelfItem {
   id: string

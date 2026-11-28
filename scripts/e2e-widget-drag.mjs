@@ -119,10 +119,12 @@ const centerOf = (s, page) =>
     )
     .then(JSON.parse)
 
-// 起点：一份确定的偏好（五页全开、顺序默认），避免上轮残留影响断言
+// 起点：一份确定的偏好（五页全开、顺序默认），避免上轮残留影响断言。
+// noteIntro 写 true：不写的话会补上第 6 页（随手记），本脚本断言的 5 张卡就不成立。
 const PREF_BASE = JSON.stringify(
   {
     musicIntro: true,
+    noteIntro: true,
     pagesCustom: {
       pages: [0, 1, 2, 3, 4],
       collapsed: { pet: true, clock: true, battery: true, net: true, todo: true, bell: true },

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ISLAND_THEMES } from '../../shared/types'
-import type { Todo, ShelfItem, MusicState, MusicCommand, LyricResult, ClockFormat, UpdateState, IslandTheme } from '../../shared/types'
+import type { Note, Todo, ShelfItem, MusicState, MusicCommand, LyricResult, ClockFormat, UpdateState, IslandTheme } from '../../shared/types'
 import Pet from './pet/Pet'
 /* 第四套主题「透明玻璃」的 3D 贴纸（SPEC-glass-clear）。
    Fluent Emoji 3D 四张（MIT，见 assets/stickers/LICENSE.md）+ 自绘的矢量文件夹。 */
@@ -9,9 +9,10 @@ import stickerShelf from './assets/stickers/folder.svg'
 import stickerBell from './assets/stickers/bell.png'
 import stickerCal from './assets/stickers/cal.png'
 import stickerMusic from './assets/stickers/hp.png'
+import stickerNote from './assets/stickers/note.svg'
 
-/** 按页面序号取贴纸：待办/置物架/通知/日程/音乐 */
-const WIDGET_STICKERS = [stickerTodo, stickerShelf, stickerBell, stickerCal, stickerMusic]
+/** 按页面序号取贴纸：待办/置物架/通知/日程/音乐/随手记 */
+const WIDGET_STICKERS = [stickerTodo, stickerShelf, stickerBell, stickerCal, stickerMusic, stickerNote]
 /** 收起 700ms 后自动收回，给鼠标留出移入面板的时间 */
 const AUTO_COLLAPSE_MS = 700
 /** 渲染层整体缩放（styles.css `.app` 的 zoom）。getBoundingClientRect 是屏幕 px，样式写的是布局 px */
@@ -224,10 +225,10 @@ interface PagesCustom {
   order: CollapsedKey[]
 }
 
-/** 默认全开（5 页 + 6 个收起态组件）+ 默认顺序 */
+/** 默认全开（6 页 + 6 个收起态组件）+ 默认顺序 */
 function defaultPagesCustom(): PagesCustom {
   return {
-    pages: [0, 1, 2, 3, 4],
+    pages: [0, 1, 2, 3, 4, 5],
     collapsed: { pet: true, clock: true, battery: true, net: true, todo: true, bell: true },
     order: [...DEFAULT_COLLAPSED_ORDER]
   }
@@ -266,7 +267,7 @@ function normalizePagesCustom(v: unknown): PagesCustom | null {
   const raw = v as Partial<PagesCustom>
   // 顺序即用户自定义的页面顺序（US-032 反馈）：只做去重 + 范围校验 + 非空，不排序。
   const pages = Array.isArray(raw.pages)
-    ? [...new Set(raw.pages.filter((n) => Number.isInteger(n) && n >= 0 && n <= 4))]
+    ? [...new Set(raw.pages.filter((n) => Number.isInteger(n) && n >= 0 && n <= 5))]
     : []
   if (pages.length === 0) return null
   const collapsed = defaultPagesCustom().collapsed
@@ -382,6 +383,15 @@ const IcoMusic = (): React.JSX.Element => (
     <path d="M9 18V6.5l9-2v11" />
     <circle cx="6.5" cy="18" r="2.5" />
     <circle cx="15.5" cy="15.5" r="2.5" />
+  </IconSvg>
+)
+
+/** 便签（随手记页，SPEC-quick-notes）：一张折角纸 + 两行字 */
+const IcoNote = (): React.JSX.Element => (
+  <IconSvg>
+    <path d="M5 4.5h11l3 3v12H5z" />
+    <path d="M16 4.5v3h3" />
+    <path d="M8 12h8M8 15.5h5" />
   </IconSvg>
 )
 
@@ -1406,6 +1416,113 @@ function fmtRel(ms: number): string {
   const sameYear = d.getFullYear() === new Date().getFullYear()
   const mmdd = `${d.getMonth() + 1}/${d.getDate()}`
   return sameYear ? mmdd : `${d.getFullYear()}/${mmdd}`
+}
+
+/** 随手记的时间：当天只显示 HH:mm，更早显示 MM-DD（SPEC-quick-notes） */
+function fmtNoteTime(ms: number): string {
+  const d = new Date(ms)
+  const now = new Date()
+  const sameDay =
+    d.getFullYear() === now.getFullYear() &&
+    d.getMonth() === now.getMonth() &&
+    d.getDate() === now.getDate()
+  if (sameDay) {
+    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+  }
+  return `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
+/**
+ * 随手记面板（SPEC-quick-notes，MVP）：一条一个想法，回车即存，最新在上。
+ *
+ * 交互取舍：
+ * - 用 textarea 而不是 input：想法可能长到一句半，输入时就该看到换行；回车保存、Shift+回车换行。
+ * - 不做编辑/分类/搜索：MVP 先把「记下来」这件事跑通，规则见 SPEC「不做什么」。
+ * - 键盘事件必须 stopPropagation：岛根节点把 Enter/空格当成展开/收起，不拦会在输入时把岛收走
+ *   （US-036 的同类踩坑，待办输入框已处理）。
+ */
+function NotePanel({ onCount }: { onCount: (n: number) => void }): React.JSX.Element {
+  const [notes, setNotes] = useState<Note[]>([])
+  const [draft, setDraft] = useState('')
+  const listRef = useRef<HTMLUListElement | null>(null)
+
+  useEffect(() => {
+    let alive = true
+    void window.island.notesList().then((list) => {
+      if (alive) setNotes(list)
+    })
+    return () => {
+      alive = false
+    }
+  }, [])
+
+  useEffect(() => {
+    onCount(notes.length)
+  }, [notes.length, onCount])
+
+  const add = async (): Promise<void> => {
+    const text = draft.trim()
+    if (!text) return
+    const list = await window.island.notesAdd(text)
+    setNotes(list)
+    setDraft('')
+    // 新条目在最上：把列表滚回顶部，用户马上看到自己刚写的
+    requestAnimationFrame(() => {
+      listRef.current?.scrollTo({ top: 0 })
+    })
+  }
+
+  const remove = async (id: string): Promise<void> => {
+    setNotes(await window.island.notesRemove(id))
+  }
+
+  const sorted = [...notes].sort((a, b) => b.createdAt - a.createdAt)
+
+  return (
+    <div className="note-panel">
+      <div className="note-add">
+        <textarea
+          className="note-input"
+          value={draft}
+          rows={2}
+          placeholder="记点什么…（回车保存）"
+          aria-label="写一条随手记"
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            // 拦住冒泡：岛根节点见到 Enter/空格会 toggle() 收起岛（US-036 踩坑）
+            e.stopPropagation()
+            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+              e.preventDefault()
+              void add()
+            }
+          }}
+        />
+        <button type="button" className="note-add-btn" title="保存" aria-label="保存随手记" onClick={() => void add()}>
+          +
+        </button>
+      </div>
+      <ul className="note-list" ref={listRef}>
+        {sorted.length === 0 && <li className="note-empty">还没有随手记，想到什么就写下来</li>}
+        {sorted.map((n) => (
+          <li key={n.id} className="note-item">
+            <div className="note-body">
+              <span className="note-text">{n.text}</span>
+              <span className="note-time">{fmtNoteTime(n.createdAt)}</span>
+            </div>
+            <button
+              type="button"
+              className="note-del"
+              title="删除"
+              aria-label={`删除随手记 ${n.text}`}
+              onClick={() => void remove(n.id)}
+            >
+              ×
+            </button>
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
 }
 
 /** 通知面板：读取 Windows 通知中心历史（toast），点条目尝试打开来源应用 */
@@ -3371,6 +3488,7 @@ const PAGE_META: { icon: () => React.JSX.Element; label: string }[] = [
   { icon: IcoBell, label: '通知' },
   { icon: IcoCal, label: '日程' },
   { icon: IcoMusic, label: '音乐' },
+  { icon: IcoNote, label: '随手记' },
 ]
 
 /**
@@ -4588,6 +4706,8 @@ export default function App(): React.JSX.Element {
   // 每次展开时刷新一次，够用且不新增常驻订阅。
   const [shelfCount, setShelfCount] = useState(0)
   const [scheduleCount, setScheduleCount] = useState(0)
+  // 随手记条数（SPEC-quick-notes）：网格卡右上角数字用；NotePanel 增删时也会实时上抛
+  const [noteCount, setNoteCount] = useState(0)
   useEffect(() => {
     void window.island
       .shelfList()
@@ -4596,6 +4716,10 @@ export default function App(): React.JSX.Element {
     void window.island
       .scheduleList()
       .then((l) => setScheduleCount(l.length))
+      .catch(() => {})
+    void window.island
+      .notesList()
+      .then((l) => setNoteCount(l.length))
       .catch(() => {})
   }, [expanded])
 
@@ -5512,10 +5636,12 @@ export default function App(): React.JSX.Element {
                             : '没有新消息'
                           : i === 3
                             ? '今天与以后'
-                            : '播放控制'
+                            : i === 4
+                              ? '播放控制'
+                              : '记下想法'
                   // 「透明玻璃」主题的说明行：数字已经单独放在右上，这里只留单位/范围，避免重复
                   const sub =
-                    i === 0 ? '已完成' : i === 1 ? '文件收纳' : i === 2 ? '条未读' : i === 3 ? '今天与以后' : '播放控制'
+                    i === 0 ? '已完成' : i === 1 ? '文件收纳' : i === 2 ? '条未读' : i === 3 ? '今天与以后' : i === 4 ? '播放控制' : '灵感'
                   // 拖动中的 transform 与 .wg-dragging 类都由 paintGridDrag 直接写 DOM，
                   // 这里不读 dragPage —— 否则每帧都要重渲染整棵 App 树（见拖动那段的注释）。
                   return (
@@ -5562,6 +5688,7 @@ export default function App(): React.JSX.Element {
                       {i === 1 && shelfCount > 0 && <span className="widget-num">{shelfCount}</span>}
                       {i === 2 && notifyUnread > 0 && <span className="widget-num">{notifyUnread}</span>}
                       {i === 3 && scheduleCount > 0 && <span className="widget-num">{scheduleCount}</span>}
+                      {i === 5 && noteCount > 0 && <span className="widget-num">{noteCount}</span>}
                       <span className="widget-label">{PAGE_META[i].label}</span>
                       <span className="widget-meta">{meta}</span>
                       <span className="widget-sub">{sub}</span>
@@ -5674,11 +5801,13 @@ export default function App(): React.JSX.Element {
                   />
                 ) : page === 3 ? (
                   <SchedulePanel refreshTick={dataTick} />
-                ) : (
+                ) : page === 4 ? (
                   <MusicPanel
                     onLyricOpenChange={onLyricOpenChange}
                     desktopLyricEnabled={desktopLyricEnabled}
                   />
+                ) : (
+                  <NotePanel onCount={setNoteCount} />
                 )}
               </div>
             </div>

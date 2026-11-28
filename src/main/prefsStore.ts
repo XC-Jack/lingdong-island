@@ -37,6 +37,12 @@ interface PrefsShape {
    */
   musicIntro?: boolean
   /**
+   * 随手记页一次性补入标记（SPEC-quick-notes）。
+   * 与 musicIntro 同一模式：老用户的 pages 只可能到 4，升级后补上第 6 页（索引 5）；
+   * 用户自己关掉后不再自动出现。缺字段视为「还没补过」。
+   */
+  noteIntro?: boolean
+  /**
    * 桌宠皮肤（SPEC-deskpet-skin）。缺失 = 用默认 `capsule`（升级前的老形象），
    * 而不是落盘写死 capsule——这样以后改默认皮肤，老用户跟着变。
    */
@@ -91,10 +97,12 @@ interface PrefsShape {
   islandTheme?: IslandTheme
 }
 
-/** 页面索引的合法上限：0 待办 / 1 置物架 / 2 通知 / 3 日程 / 4 音乐 */
-const MAX_PAGE_INDEX = 4
+/** 页面索引的合法上限：0 待办 / 1 置物架 / 2 通知 / 3 日程 / 4 音乐 / 5 随手记 */
+const MAX_PAGE_INDEX = 5
 /** 音乐页索引（SPEC-music-page） */
 const MUSIC_PAGE = 4
+/** 随手记页索引（SPEC-quick-notes） */
+const NOTE_PAGE = 5
 
 const EMPTY: PrefsShape = {}
 
@@ -310,6 +318,7 @@ function load(): PrefsShape {
     // 这里丢了标记，下一次任何偏好写入就会把「已补过音乐页」的事实抹掉，
     // 用户手动关掉的音乐页会再次冒出来。
     if (parsed.musicIntro === true) out.musicIntro = true
+    if (parsed.noteIntro === true) out.noteIntro = true
     const ps = normalizePetSkin(parsed.petSkin)
     if (ps) out.petSkin = ps
     const pm = normalizePetMode(parsed.petMode)
@@ -387,11 +396,32 @@ function migrateMusicPage(): void {
   console.log('[prefs] 已为老用户补上音乐页（第 5 页）')
 }
 
+/**
+ * 老用户一次性补上随手记页（SPEC-quick-notes），套路与 migrateMusicPage 完全一致：
+ * 有 pagesCustom、还没补过、当前没勾随手记 → 追加到页面列表末尾并落 noteIntro 标记。
+ * 全新安装由渲染层 defaultPagesCustom 直接带上第 6 页，不走这里。
+ */
+function migrateNotePage(): void {
+  const data = load()
+  if (data.noteIntro === true) return
+  if (!data.pagesCustom) return
+  if (data.pagesCustom.pages.includes(NOTE_PAGE)) {
+    data.noteIntro = true
+    save(data)
+    return
+  }
+  data.pagesCustom = { ...data.pagesCustom, pages: [...data.pagesCustom.pages, NOTE_PAGE] }
+  data.noteIntro = true
+  save(data)
+  console.log('[prefs] 已为老用户补上随手记页（第 6 页）')
+}
+
 export function setupPrefsStore(): void {
   file = join(app.getPath('userData'), 'prefs.json')
   mkdirSync(app.getPath('userData'), { recursive: true })
 
   migrateMusicPage()
+  migrateNotePage()
 
   ipcMain.handle('prefs:get', (): PrefsShape => load())
 
@@ -419,11 +449,12 @@ function applyPatch(payload: unknown): PrefsShape | null {
   const data = load()
   // 快照一份用于事后比较（load() 每次返回新对象，直接引用会被后续赋值改掉）
   const before = JSON.stringify(data)
-  const { pagesCustom, shelfView, musicIntro, petSkin, petMode, petWindowPos, avoidMode, neteaseCdpMode, clockFormat, islandTheme, desktopLyricEnabled, collapsedLyric, musicSourcePin, musicKnownPlayers } =
+  const { pagesCustom, shelfView, musicIntro, noteIntro, petSkin, petMode, petWindowPos, avoidMode, neteaseCdpMode, clockFormat, islandTheme, desktopLyricEnabled, collapsedLyric, musicSourcePin, musicKnownPlayers } =
     (payload ?? {}) as {
       pagesCustom?: unknown
       shelfView?: unknown
       musicIntro?: unknown
+      noteIntro?: unknown
       petSkin?: unknown
       petMode?: unknown
       petWindowPos?: unknown
@@ -445,6 +476,10 @@ function applyPatch(payload: unknown): PrefsShape | null {
   if (typeof musicIntro === 'boolean') {
     if (musicIntro) data.musicIntro = true
     else delete data.musicIntro
+  }
+  if (typeof noteIntro === 'boolean') {
+    if (noteIntro) data.noteIntro = true
+    else delete data.noteIntro
   }
   const ps = normalizePetSkin(petSkin)
   if (ps) data.petSkin = ps
