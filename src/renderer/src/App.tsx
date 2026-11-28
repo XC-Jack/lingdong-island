@@ -16,6 +16,11 @@ const WIDGET_STICKERS = [stickerTodo, stickerShelf, stickerBell, stickerCal, sti
 const AUTO_COLLAPSE_MS = 700
 /** 渲染层整体缩放（styles.css `.app` 的 zoom）。getBoundingClientRect 是屏幕 px，样式写的是布局 px */
 const ZOOM = 0.75
+/**
+ * 形态补间的缓动（与主进程 `morphTick` 同一条 smoothstep）。
+ * 两头慢：第一帧只走 1~2px，窗口和岛不会在开头互相甩开。
+ */
+const morphEase = (t: number): number => t * t * (3 - 2 * t)
 
 /**
  * 把岛临时钳在当前窗口内，等主进程 setBounds 跟上（跨进程通常 1~2 帧）。
@@ -2402,6 +2407,57 @@ function MusicSourceChip(): React.JSX.Element {
   )
 }
 
+/**
+ * 超宽文本的往返滚动（SPEC-lyric-marquee-view-transition）。
+ *
+ * 歌词常有整句比歌词栏宽，省略号直接把后半句吃掉。这里量一下「内容宽 − 容器宽」，
+ * 超宽才挂 `mq-overflow` 并把位移/时长写成 CSS 变量；是否真的滚由 CSS 决定
+ * （歌词当前句、悬停行、收起态歌词条才播放），不超宽的行完全静止。
+ *
+ * 只 transform 内容层、不碰布局，滚动期间没有逐帧 reflow。
+ */
+function MarqueeText({
+  text,
+  className
+}: {
+  text: string
+  className?: string
+}): React.JSX.Element {
+  const wrapRef = useRef<HTMLSpanElement | null>(null)
+  const innerRef = useRef<HTMLSpanElement | null>(null)
+  useLayoutEffect(() => {
+    const wrap = wrapRef.current
+    const inner = innerRef.current
+    if (!wrap || !inner) return
+    const measure = (): void => {
+      const shift = Math.ceil(inner.scrollWidth - wrap.clientWidth)
+      if (shift > 2) {
+        // 26 布局 px/s：中文歌词约 1.5 秒滚过一个字宽，够慢能跟着唱；
+        // 单程夹在 4~18 秒，超长句也不会滚得没完没了。
+        const dur = Math.min(18, Math.max(4, shift / 26))
+        wrap.style.setProperty('--mq-shift', `-${shift}px`)
+        wrap.style.setProperty('--mq-dur', `${dur.toFixed(1)}s`)
+        wrap.classList.add('mq-overflow')
+      } else {
+        wrap.classList.remove('mq-overflow')
+      }
+    }
+    measure()
+    const ro = new ResizeObserver(measure)
+    ro.observe(wrap)
+    ro.observe(inner)
+    return () => ro.disconnect()
+  }, [text])
+  // 传入的类名放前面：e2e 与样式都以 className.split(' ')[0] 认元素（见 L2d）
+  return (
+    <span ref={wrapRef} className={className ? `${className} mq` : 'mq'}>
+      <span ref={innerRef} className="mq-inner">
+        {text}
+      </span>
+    </span>
+  )
+}
+
 function MusicPanel({
   onLyricOpenChange,
   desktopLyricEnabled = true
@@ -3161,7 +3217,8 @@ function MusicPanel({
                     title={canSeekNow ? `点这句跳到 ${fmtDuration(ln.time)}` : undefined}
                     onClick={canSeekNow ? () => jumpToSec(ln.time) : undefined}
                   >
-                    {ln.text}
+                    {/* 整句超出歌词栏时：当前句自动往返滚，悬停任意一行也滚 */}
+                    <MarqueeText text={ln.text} />
                   </div>
                 ))}
               </div>
@@ -3537,9 +3594,11 @@ function CollapsedStatusRow({
           <Pet skin={petSkin} mood={mood} size="tiny" />
         </span>
       )}
-      <span key={lineText} className={`cl-text${prelude ? ' prelude' : ''}`}>
-        {lineText}
-      </span>
+      <MarqueeText
+        key={lineText}
+        className={`cl-text${prelude ? ' prelude' : ''}`}
+        text={lineText}
+      />
       {/* 右侧播放/暂停按钮（2026-11-28 第三轮）：原来三根竖条既没有按钮观感、又偏下，
           用户要求换掉。播放中显示暂停图标，暂停时显示播放图标，点击只切播放状态、不展开岛。 */}
       <button
@@ -3633,6 +3692,15 @@ export default function App(): React.JSX.Element {
   const pageFadeRef = useRef<HTMLDivElement | null>(null)
   // 点组件时的屏幕矩形（缩放动画的起点）。view 变化后的 layout effect 消费一次后清空。
   const zoomFromRef = useRef<DOMRect | null>(null)
+  // 这次返回网格是不是从「歌词面板展开」的宽页离开（SPEC-lyric-marquee-view-transition）：
+  // 宽页与网格差太多，非等比缩放会拉宽压扁；这条路径改由岛本体收窄 + 网格淡入。
+  const zoomFromLyricRef = useRef(false)
+  // 尺寸补间的起点（视觉 px）与进行中标记：歌词面板开合、歌词页返回网格时，
+  // 让岛本身在旧/新尺寸之间平滑变形，而不是一帧跳过去（2026-11-28 用户「变宽很突兀」）。
+  const morphStartRef = useRef<{ w: number; h: number } | null>(null)
+  const islandMorphRef = useRef(false)
+  /** 取消当前形态补间（连续换挡时以现场尺寸为新起点） */
+  const islandMorphCancelRef = useRef<(() => void) | null>(null)
   // 页面裁剪（US-032）：显示哪些页面 + 收起态组件开关；page 4 是「页面管理」面板本身。
   // 偏好走主进程 prefs.json（IPC），localStorage 跨重启会丢（本机实测），所以初始先默认全开，
   // mount 后异步取回真实偏好再应用——与电量/网络快照同为「先默认后异步回填」的既有模式。
@@ -3696,6 +3764,10 @@ export default function App(): React.JSX.Element {
   // 需要在该次渲染后立刻量最终尺寸并同步窗口（见下面的 layout effect）。
   const [lyricPanelOpen, setLyricPanelOpen] = useState(false)
   const onLyricOpenChange = useCallback((open: boolean) => {
+    // 点「词」是同步回调，此刻岛还是旧尺寸：记下来当尺寸补间的起点。
+    // （MusicPanel 的 effect 还会补调一次，那次拿到的是新尺寸，但那时补间已经消费完这个 ref。）
+    const r = islandRef.current?.getBoundingClientRect()
+    if (r && r.width > 0 && r.height > 0) morphStartRef.current = { w: r.width, h: r.height }
     lyricOpenRef.current = open
     setLyricPanelOpen((prev) => (prev === open ? prev : open))
   }, [])
@@ -3775,6 +3847,9 @@ export default function App(): React.JSX.Element {
         // 入场动画期间 transform 会缩放 rect，量出来偏小；这段的上报由展开/收起
         // 那条路径自己负责，动画结束后再补一次（见 entrance 那段）。
         if (entranceRef.current) return
+        // 尺寸补间期间：岛每帧都在变，追着上报会把窗口一路带着缩/长（缩小方向还会裁岛），
+        // 由 morphIslandSize 结束时一次性落尺寸。
+        if (islandMorphRef.current) return
         const r = el.getBoundingClientRect()
         const w = Math.ceil(r.width)
         const h = Math.ceil(r.height)
@@ -4048,7 +4123,7 @@ export default function App(): React.JSX.Element {
   const firstExpandEffect = useRef(true)
   const reportCurrentSize = useCallback(() => {
     const el = islandRef.current
-    if (!el) return
+    if (!el || islandMorphRef.current) return
     const r = el.getBoundingClientRect()
     if (r.width <= 0 || r.height <= 0) return
     if (expandedRef.current) {
@@ -4169,13 +4244,125 @@ export default function App(): React.JSX.Element {
   }, [expanded, reportCurrentSize])
 
   /**
-   * 音乐页点「词」展开/收起歌词面板（2026-11-28 用户「音乐界面展开/收缩太卡」）。
+   * 岛在两种尺寸之间做形状补间：歌词面板开合（220ms）、歌词页返回网格（320ms）。
    *
-   * 实测根因：`.island.expanded.page-4:has(.music-panel.lyric-open)` 把宽度改成 `max-content`，
-   * px→max-content 不可过渡，岛一帧内从 255×219 跳到 402×269；窗口却要等 ResizeObserver
-   * 80ms 防抖才上报，右边被裁 147px、底部被裁 50px，持续约 90ms。
-   * 处理与歌词条开合同一套：关掉尺寸过渡、按最终尺寸立即上报（主进程 applyBoundsNow），
-   * 窗口跟上前的 1~2 帧把岛钳在窗口内。
+   * 窗口由主进程用同一条曲线的 16ms 小步补间跟过去。不再一次跳到「并集」——透明窗口
+   * 一次大跳变会在合成器里留一帧旧窗口重影（用户录屏里点「词」时看到的「两个岛」）。
+   * 岛的宽高这里逐帧自己写，并且每帧都夹在 `innerWidth/innerHeight` 以内：主进程补间
+   * 万一被抓屏之类的事情卡住半拍，岛就停在窗口边上等它，宁可慢一帧也不越出窗口被裁
+   * （e2e U1g 会逐帧检查这条）。变大时窗口领先（ms-20），变小时窗口滞后（ms+40），
+   * 多出来的透明区域看不见。
+   * start 是视觉 px；内联 width/height 要除以 zoom 0.75。
+   */
+  const morphIslandSize = useCallback(
+    (start: { w: number; h: number } | null, ms = 220): void => {
+      const el = islandRef.current
+      if (!el || !expandedRef.current || !start || start.w <= 0 || start.h <= 0) return
+      const cancelPrev = islandMorphCancelRef.current
+      if (cancelPrev) {
+        // 连续换挡：以当前实际尺寸作为新起点，视觉上不会弹回
+        cancelPrev()
+        const live = el.getBoundingClientRect()
+        if (live.width > 0 && live.height > 0) start = { w: live.width, h: live.height }
+      }
+      // 当前 CSS 已经是换挡后的目标：清掉内联宽高量出终点
+      el.style.transition = 'none'
+      el.style.width = ''
+      el.style.height = ''
+      const endR = el.getBoundingClientRect()
+      const end = { w: endR.width, h: endR.height }
+      if (end.w <= 0 || end.h <= 0) {
+        el.style.transition = ''
+        return
+      }
+      if (Math.abs(start.w - end.w) <= 1 && Math.abs(start.h - end.h) <= 1) {
+        el.style.transition = ''
+        return
+      }
+      // 高度只在「变矮」时补间。变高时内容已经按终态排版（controls 在终态底部），
+      // 钉在旧高度会把底部控件裁掉一截；所以变高时高度等窗口先长高再一步到位。
+      const animateHeight = end.h <= start.h + 1
+      const grow = end.w > start.w
+      const winMs = grow ? Math.max(120, ms - 20) : ms + 40
+      islandMorphRef.current = true
+      intendedWinSize.current = { w: Math.ceil(end.w), h: Math.ceil(end.h) }
+      // 先按起点尺寸钉住（窗口这时还是旧尺寸；若高度先跳到终点，会冒出窗口被裁一帧）
+      el.style.width = `${start.w / ZOOM}px`
+      el.style.height = `${start.h / ZOOM}px`
+      let cancelled = false
+      const cleanup = (report: boolean): void => {
+        if (cancelled) return
+        cancelled = true
+        islandMorphCancelRef.current = null
+        islandMorphRef.current = false
+        el.style.transition = ''
+        el.style.width = ''
+        el.style.height = ''
+        if (!report) return
+        const w = Math.ceil(end.w)
+        const h = Math.ceil(end.h)
+        if (viewRef.current === 'grid') gridSizeCache.current = { w, h }
+        intendedWinSize.current = { w, h }
+        // 主进程的 expandedSize 在 morphExpandedSize 里已经是这个值，这次上报会被 1px 死区吃掉；
+        // 窗口自己的补间还在跑（变小时比岛慢），不会被拽回。
+        void reportExpandedSize(w, h)
+      }
+      islandMorphCancelRef.current = () => cleanup(true)
+      // 窗口走小步补间（主进程同步应用，回执 1~2 帧）；拿到回执再起岛补间，避免窗口还没长高岛先变高
+      void Promise.resolve(window.island.morphExpandedSize(end.w, end.h, winMs)).then(
+        () => {
+          if (cancelled) return
+          if (!expandedRef.current) {
+            // 补间途中岛被收起了：交还给展开/收起链路
+            cleanup(false)
+            return
+          }
+          const t0 = performance.now()
+          const tick = (): void => {
+            if (cancelled) return
+            if (!expandedRef.current) {
+              cleanup(false)
+              return
+            }
+            const t = Math.min(1, (performance.now() - t0) / ms)
+            const e = morphEase(t)
+            const wantW = start.w + (end.w - start.w) * e
+            // 变矮时一起补高度；变高时等窗口高度到位再一步跳到终态
+            const wantH = animateHeight
+              ? start.h + (end.h - start.h) * e
+              : Math.min(end.h, Math.max(start.h, innerHeight - 0.5))
+            // 不越出窗口：窗口回执慢半拍时岛停在窗口边上等它（e2e U1g 逐帧查这条）
+            const w = Math.min(wantW, innerWidth - 0.5)
+            const h = Math.min(wantH, innerHeight - 0.5)
+            el.style.width = `${w / ZOOM}px`
+            el.style.height = `${h / ZOOM}px`
+            const waited = innerWidth >= end.w - 0.5 && (animateHeight || innerHeight >= end.h - 0.5)
+            if (t >= 1 && waited) {
+              cleanup(true)
+              return
+            }
+            // 窗口一直不跟（岛被隐藏 / 系统卡死）时不无限等
+            if (performance.now() - t0 > ms + 800) {
+              cleanup(true)
+              return
+            }
+            window.requestAnimationFrame(tick)
+          }
+          window.requestAnimationFrame(tick)
+        },
+        () => cleanup(true)
+      )
+    },
+    [reportExpandedSize]
+  )
+
+  /**
+   * 音乐页点「词」展开/收起歌词面板（2026-11-28 用户「点词面板变宽很突兀」）。
+   *
+   * 旧版是硬切：岛一帧内从 255×219 跳到 402×269，只把窗口同步过去。
+   * 现在点「词」的处理函数先同步把旧尺寸写进 morphStartRef，本 effect 在 DOM 已经换成
+   * 新尺寸的同一帧里把岛钉回旧尺寸，再补间到新尺寸（morphIslandSize）；
+   * 窗口先撑到并集，结束后才缩到最终尺寸。
    */
   const lyricPanelFirst = useRef(true)
   useLayoutEffect(() => {
@@ -4184,28 +4371,12 @@ export default function App(): React.JSX.Element {
       return
     }
     if (!expandedRef.current || viewRef.current !== 4) return
-    const el = islandRef.current
-    if (!el) return
-    const prev = el.style.transition
-    el.style.transition = 'none'
-    const snapTimer = window.setTimeout(() => {
-      el.style.transition = prev
-    }, 400)
-    const r = el.getBoundingClientRect()
-    let releaseClamp: (() => void) | null = null
-    if (r.width > 0 && r.height > 0) {
-      const w = Math.ceil(r.width)
-      const h = Math.ceil(r.height)
-      intendedWinSize.current = { w, h }
-      reportExpandedSize(w, h)
-      releaseClamp = clampIslandToWindow(el, w, h)
-    }
-    return () => {
-      window.clearTimeout(snapTimer)
-      releaseClamp?.()
-      el.style.transition = ''
-    }
-  }, [lyricPanelOpen, reportExpandedSize])
+    const start =
+      morphStartRef.current ??
+      (lastReportedSize.current ? { ...lastReportedSize.current } : null)
+    morphStartRef.current = null
+    morphIslandSize(start)
+  }, [lyricPanelOpen, morphIslandSize])
 
   // 展开入场期间让岛的宽高跟着窗口长大（SPEC-expand-clip）。
   // 为什么逐帧读窗口尺寸、而不是让 CSS 过渡按固定时长跑：窗口由主进程 setInterval 补间，
@@ -4724,6 +4895,10 @@ export default function App(): React.JSX.Element {
     const w = Math.ceil(r.width)
     const h = Math.ceil(r.height)
     gridSizeCache.current = { w, h }
+    // 从展开的歌词面板返回：这一刻岛显示的是网格 CSS 尺寸（255 宽），但窗口还应该是
+    // 宽页的 402。若在这里立刻上报，窗口会先缩到 255 再被尺寸补间撑回 402，闪一帧裁切。
+    // 尺寸补间自己会先记下网格尺寸、结束后再落窗口（morphIslandSize / [view] effect）。
+    if (zoomFromLyricRef.current) return
     intendedWinSize.current = { w, h }
     void reportExpandedSize(w, h)
   }, [view, reportExpandedSize])
@@ -4754,11 +4929,21 @@ export default function App(): React.JSX.Element {
 
   // 功能页 → 组件网格：反方向，起点是当前页面内容区域
   const backToGrid = useCallback(() => {
+    const fromLyric = lyricPanelOpen
     zoomFromRef.current = pageFadeRef.current?.getBoundingClientRect() ?? null
+    zoomFromLyricRef.current = fromLyric
+    if (fromLyric) {
+      // 宽页返回：窗口先不缩，等岛自己收窄到网格尺寸后再落窗口（morphIslandSize）。
+      // 这里只记下岛当前（宽页）的尺寸作为补间起点。
+      const r = islandRef.current?.getBoundingClientRect()
+      morphStartRef.current = r ? { w: r.width, h: r.height } : null
+    } else {
+      morphStartRef.current = null
+      growWindowTo(gridSizeCache.current)
+    }
     beginNavSnap()
-    growWindowTo(gridSizeCache.current)
     setView('grid')
-  }, [beginNavSnap, growWindowTo])
+  }, [beginNavSnap, growWindowTo, lyricPanelOpen])
 
   /* ---------- 组件网格拖动换位（SPEC-widget-drag，2026-11-27） ----------
      用户原话「按着它的时候鼠标可以拖动」：**按下就能拖**，不需要先按住等 350ms。
@@ -4991,6 +5176,9 @@ export default function App(): React.JSX.Element {
     lastViewRef.current = view
     const from = zoomFromRef.current
     zoomFromRef.current = null
+    // 只有「从展开了歌词面板的宽页返回网格」才改等比缩放；其它路径保持原手感
+    const fromLyric = zoomFromLyricRef.current
+    zoomFromLyricRef.current = false
     if (!from || !expandedRef.current) return
     const el = view === 'grid' ? gridRef.current : pageFadeRef.current
     if (!el) return
@@ -5003,6 +5191,29 @@ export default function App(): React.JSX.Element {
     const dy = (from.top - to.top) / z
     const sx = from.width / to.width
     const sy = from.height / to.height
+    if (fromLyric) {
+      /**
+       * 歌词页（402×269）与网格（约 255×272）宽度差一倍：内容层再怎么缩放都会和
+       * 岛背景的尺寸跳变打架。这里让**岛本身**从歌词页尺寸收窄到网格尺寸（220ms，
+       * 窗口先撑到并集、结束后才缩），网格内容只做淡入，不再叠缩放。
+       */
+      const start = morphStartRef.current
+      morphStartRef.current = null
+      // 320ms：用户反馈 220ms 的收窄「基本没有什么动画」。除了拉长，还给网格一点
+      // 匀称的缩放进场（0.95→1，不变形；网格比岛窄，放大前也不会被岛裁），
+      // 让「内容」也动起来，而不只是外壳在收。
+      // 起手透明度不能太低（旧版 0.25）：歌词一帧内消失后，岛会先空一下再淡入，
+      // 看起来反而像闪了一下。0.45 起手，内容一直在，主要是尺寸在收。
+      morphIslandSize(start, 320)
+      const anim = el.animate(
+        [
+          { transform: 'scale(0.95)', opacity: 0.45 },
+          { transform: 'none', opacity: 1 }
+        ],
+        { duration: 320, easing: 'cubic-bezier(0.45, 0, 0.55, 1)' }
+      )
+      return () => anim.cancel()
+    }
     const anim = el.animate(
       [
         {
@@ -5015,7 +5226,7 @@ export default function App(): React.JSX.Element {
       { duration: 340, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
     )
     return () => anim.cancel()
-  }, [view])
+  }, [view, morphIslandSize])
 
   // 通知铃铛被点击 → 展开岛并直接落在通知页（page 2）。
   // 用户 2026-11-10 要求：点铃铛不必先展开到第一页再自己翻两下。
