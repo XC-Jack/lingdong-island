@@ -95,6 +95,11 @@ interface PrefsShape {
    * 与其它字段一样不在缺失时写盘，这样以后改默认主题，老用户能跟着变。
    */
   islandTheme?: IslandTheme
+  /**
+   * 随手记全局快捷键（SPEC-native-caret-shortcut-setting），Electron accelerator 写法
+   * （如 `Control+Alt+N`）。缺失 = 默认 `Control+Alt+N`；显式清空也会删字段回默认。
+   */
+  quickNoteShortcut?: string
 }
 
 /** 页面索引的合法上限：0 待办 / 1 置物架 / 2 通知 / 3 日程 / 4 音乐 / 5 随手记 */
@@ -207,6 +212,20 @@ function normalizeIslandTheme(v: unknown): IslandTheme | undefined {
   return typeof v === 'string' && (ISLAND_THEMES as readonly string[]).includes(v)
     ? (v as IslandTheme)
     : undefined
+}
+
+/**
+ * 随手记全局快捷键（SPEC-native-caret-shortcut-setting）：只做「格式不崩」的宽松校验，
+ * 是否被其它程序占用由主进程 `globalShortcut.register` 判定。空串 / 非法 = 删除字段（回默认）。
+ * 允许 `Control+Alt+N`、`F8`、`Control+Shift+J` 这类写法；最多 5 段。
+ */
+function normalizeQuickShortcut(v: unknown): string | undefined {
+  if (typeof v !== 'string') return undefined
+  const s = v.trim()
+  if (!s || s.length > 40) return undefined
+  const parts = s.split('+')
+  if (parts.length > 5 || parts.some((p) => !/^[A-Za-z0-9]+$/.test(p))) return undefined
+  return s
 }
 
 /**
@@ -333,6 +352,8 @@ function load(): PrefsShape {
     if (cf) out.clockFormat = cf
     const th = normalizeIslandTheme(parsed.islandTheme)
     if (th) out.islandTheme = th
+    const qs = normalizeQuickShortcut(parsed.quickNoteShortcut)
+    if (qs) out.quickNoteShortcut = qs
     if (typeof parsed.desktopLyricEnabled === 'boolean') {
       out.desktopLyricEnabled = parsed.desktopLyricEnabled
     }
@@ -449,7 +470,7 @@ function applyPatch(payload: unknown): PrefsShape | null {
   const data = load()
   // 快照一份用于事后比较（load() 每次返回新对象，直接引用会被后续赋值改掉）
   const before = JSON.stringify(data)
-  const { pagesCustom, shelfView, musicIntro, noteIntro, petSkin, petMode, petWindowPos, avoidMode, neteaseCdpMode, clockFormat, islandTheme, desktopLyricEnabled, collapsedLyric, musicSourcePin, musicKnownPlayers } =
+  const { pagesCustom, shelfView, musicIntro, noteIntro, petSkin, petMode, petWindowPos, avoidMode, neteaseCdpMode, clockFormat, islandTheme, quickNoteShortcut, desktopLyricEnabled, collapsedLyric, musicSourcePin, musicKnownPlayers } =
     (payload ?? {}) as {
       pagesCustom?: unknown
       shelfView?: unknown
@@ -462,6 +483,7 @@ function applyPatch(payload: unknown): PrefsShape | null {
       neteaseCdpMode?: unknown
       clockFormat?: unknown
       islandTheme?: unknown
+      quickNoteShortcut?: unknown
       desktopLyricEnabled?: unknown
       collapsedLyric?: unknown
       musicSourcePin?: unknown
@@ -502,6 +524,9 @@ function applyPatch(payload: unknown): PrefsShape | null {
   const th = normalizeIslandTheme(islandTheme)
   if (th) data.islandTheme = th
   else if (islandTheme !== undefined) delete data.islandTheme
+  const qs = normalizeQuickShortcut(quickNoteShortcut)
+  if (qs) data.quickNoteShortcut = qs
+  else if (quickNoteShortcut !== undefined) delete data.quickNoteShortcut
   if (typeof desktopLyricEnabled === 'boolean') data.desktopLyricEnabled = desktopLyricEnabled
   else if (desktopLyricEnabled !== undefined) delete data.desktopLyricEnabled
   if (typeof collapsedLyric === 'boolean') data.collapsedLyric = collapsedLyric

@@ -327,6 +327,13 @@ const api = {
     return ipcRenderer.invoke('prefs:set', payload)
   },
   /**
+   * 修改随手记全局快捷键（SPEC-native-caret-shortcut-setting）：主进程先尝试注册，
+   * 成功才落盘并广播；失败时返回旧组合，界面据此提示「被占用」。
+   */
+  setQuickShortcut(accelerator: string): Promise<QuickShortcutResult> {
+    return ipcRenderer.invoke('island:set-quick-shortcut', accelerator)
+  },
+  /**
    * 桌宠独立小窗口的拖动（SPEC-deskpet-out）。
    *
    * 为什么不在渲染层直接改窗口位置：渲染层没有窗口控制权（contextIsolation），
@@ -722,6 +729,17 @@ export interface PrefsShape {
   desktopLyricEnabled?: boolean
   /** 收起态歌词条（SPEC-collapsed-lyric-bar）；缺失=true，开启时收起态常驻音乐检测 */
   collapsedLyric?: boolean
+  /** 随手记全局快捷键（SPEC-native-caret-shortcut-setting），Electron accelerator；缺失=默认 */
+  quickNoteShortcut?: string
+}
+
+/** 设置随手记全局快捷键的结果（SPEC-native-caret-shortcut-setting） */
+export interface QuickShortcutResult {
+  ok: boolean
+  /** 生效中的组合键（失败时是旧值，供界面回显） */
+  accelerator: string
+  /** 失败原因：occupied=被其它程序占用；invalid=格式不支持；没有窗口等内部失败 */
+  error?: 'occupied' | 'invalid' | 'failed'
 }
 contextBridge.exposeInMainWorld('island', api)
 

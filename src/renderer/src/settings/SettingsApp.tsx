@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ReactElement, ReactNode } from 'react'
 import type { AvoidMode, ClockFormat, NeteaseCdpMode, SettingsSection, UpdateState } from '../../../shared/types'
 import { AVOID_MODES, CLOCK_FORMATS } from '../../../shared/types'
@@ -136,6 +136,39 @@ function Row({ label, hint, children }: { label: string; hint?: string; children
   )
 }
 
+/** 随手记快捷键默认值（与主进程 DEFAULT_QUICK_ACCELERATOR 一致） */
+const DEFAULT_QUICK_SHORTCUT = 'Control+Alt+N'
+
+/** 存盘用 Electron accelerator → 界面显示（Control→Ctrl、Super→Win） */
+function displayAccelerator(accel: string): string {
+  return accel
+    .split('+')
+    .map((p) => (p === 'Control' ? 'Ctrl' : p === 'Super' ? 'Win' : p))
+    .join(' + ')
+}
+
+/**
+ * 把一次 keydown 转成 Electron accelerator（SPEC-native-caret-shortcut-setting）。
+ * 只在设置窗口里录入：要求至少一个修饰键，或直接按 F1–F24；其它键返回 null（继续等）。
+ * 用 event.code 而不是 event.key，避免中文输入法/大小写影响。
+ */
+function acceleratorFromEvent(e: KeyboardEvent): string | null {
+  if (e.key === 'Control' || e.key === 'Shift' || e.key === 'Alt' || e.key === 'Meta') return null
+  const mods: string[] = []
+  if (e.ctrlKey) mods.push('Control')
+  if (e.altKey) mods.push('Alt')
+  if (e.shiftKey) mods.push('Shift')
+  if (e.metaKey) mods.push('Super')
+  let key: string | null = null
+  if (/^Key[A-Z]$/.test(e.code)) key = e.code.slice(3)
+  else if (/^Digit[0-9]$/.test(e.code)) key = e.code.slice(5)
+  else if (/^F([1-9]|1[0-9]|2[0-4])$/.test(e.code)) key = e.code
+  else if (e.code === 'Space') key = 'Space'
+  else return null
+  if (mods.length === 0 && !key.startsWith('F')) return null
+  return [...mods, key].join('+')
+}
+
 /**
  * 全屏避让三档（SPEC-avoid-mode-and-latency，用户 2026-11-17 要求）：
  * 三个选项互斥，点一下立刻写 prefs.json 并广播（岛主进程 150ms 内跟上）。
@@ -229,6 +262,12 @@ export default function SettingsApp(): ReactElement {
   // 收起态歌词条（SPEC-collapsed-lyric-bar）：默认开
   const [collapsedLyric, setCollapsedLyric] = useState(true)
   const collapsedLyricDirty = useRef(false)
+  // 随手记全局快捷键（SPEC-native-caret-shortcut-setting）：显示值 + 录入态 + 结果提示
+  const [quickShortcut, setQuickShortcut] = useState(DEFAULT_QUICK_SHORTCUT)
+  const [recordingShortcut, setRecordingShortcut] = useState(false)
+  const [shortcutBusy, setShortcutBusy] = useState(false)
+  const [shortcutMsg, setShortcutMsg] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null)
+  const quickShortcutDirty = useRef(false)
   // 版本号与数据目录（appInfo 异步取，取不到就显示占位）
   const [info, setInfo] = useState<{ version: string; userData: string } | null>(null)
   // 自动更新状态（SPEC-auto-update）：null = 还没取到，按钮先不显示假状态
@@ -250,6 +289,7 @@ export default function SettingsApp(): ReactElement {
         if (!clockFormatDirty.current) setClockFormat(prefs.clockFormat ?? 'time')
         if (!desktopLyricDirty.current) setDesktopLyric(prefs.desktopLyricEnabled ?? true)
         if (!collapsedLyricDirty.current) setCollapsedLyric(prefs.collapsedLyric ?? true)
+        if (!quickShortcutDirty.current) setQuickShortcut(prefs.quickNoteShortcut || DEFAULT_QUICK_SHORTCUT)
         if (pagesCustomDirty.current) return
         const v = normalizePagesCustom(prefs.pagesCustom)
         if (v) setPagesCustom(v)
@@ -268,12 +308,61 @@ export default function SettingsApp(): ReactElement {
       if (!clockFormatDirty.current) setClockFormat(prefs.clockFormat ?? 'time')
       if (!desktopLyricDirty.current) setDesktopLyric(prefs.desktopLyricEnabled ?? true)
       if (!collapsedLyricDirty.current) setCollapsedLyric(prefs.collapsedLyric ?? true)
+      if (!quickShortcutDirty.current) setQuickShortcut(prefs.quickNoteShortcut || DEFAULT_QUICK_SHORTCUT)
     })
     return () => {
       alive = false
       offPrefs()
     }
   }, [])
+
+  /** 应用新快捷键：主进程先试注册，成功才落盘；失败回显旧组合并提示原因 */
+  const applyQuickShortcut = useCallback(async (accel: string): Promise<void> => {
+    setShortcutBusy(true)
+    setShortcutMsg(null)
+    quickShortcutDirty.current = true
+    try {
+      const r = await window.island.setQuickShortcut(accel)
+      if (r.ok) {
+        setQuickShortcut(r.accelerator)
+        setShortcutMsg({ kind: 'ok', text: '已生效，任何界面都可以按它呼出随手记' })
+      } else {
+        if (r.accelerator) setQuickShortcut(r.accelerator)
+        setShortcutMsg({
+          kind: 'err',
+          text: r.error === 'occupied' ? '这个组合被其它程序占用了，换一个试试' : '这个组合不能用，换一个试试'
+        })
+      }
+    } catch {
+      setShortcutMsg({ kind: 'err', text: '保存失败，请重试' })
+    } finally {
+      setShortcutBusy(false)
+      // 录完这一轮再允许 prefs 广播回填（与其它 dirty 标记同一套路）
+      window.setTimeout(() => {
+        quickShortcutDirty.current = false
+      }, 400)
+    }
+  }, [])
+
+  // 录入态：捕获窗口内的按键；Esc 取消。捕获阶段拦截，避免触发按钮自身的默认行为
+  useEffect(() => {
+    if (!recordingShortcut) return
+    const onKey = (e: KeyboardEvent): void => {
+      e.preventDefault()
+      e.stopPropagation()
+      if (e.key === 'Escape') {
+        setRecordingShortcut(false)
+        setShortcutMsg(null)
+        return
+      }
+      const accel = acceleratorFromEvent(e)
+      if (!accel) return
+      setRecordingShortcut(false)
+      void applyQuickShortcut(accel)
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [recordingShortcut, applyQuickShortcut])
 
   // 菜单「设置…」/「页面管理…」直达分区：接上模块级订阅，并把挂载前收到的那条补上
   useEffect(() => {
@@ -621,6 +710,41 @@ export default function SettingsApp(): ReactElement {
                     <span className="set-knob" />
                   </button>
                 </Row>
+                <Row
+                  label="随手记快捷键"
+                  hint="在任意界面按下，直接打开随手记"
+                >
+                  <div className="set-shortcut">
+                    <span className={`set-shortcut-key ${recordingShortcut ? 'recording' : ''}`}>
+                      {recordingShortcut ? '按下组合键…' : displayAccelerator(quickShortcut)}
+                    </span>
+                    <button
+                      type="button"
+                      className="set-btn"
+                      disabled={shortcutBusy}
+                      title={recordingShortcut ? '按 Esc 取消' : '点「修改」后按下新的组合键，Esc 取消'}
+                      onClick={() => {
+                        setShortcutMsg(null)
+                        setRecordingShortcut((v) => !v)
+                      }}
+                    >
+                      {recordingShortcut ? '取消' : '修改'}
+                    </button>
+                    <button
+                      type="button"
+                      className="set-btn set-btn-quiet"
+                      disabled={
+                        shortcutBusy || recordingShortcut || quickShortcut === DEFAULT_QUICK_SHORTCUT
+                      }
+                      onClick={() => void applyQuickShortcut(DEFAULT_QUICK_SHORTCUT)}
+                    >
+                      恢复默认
+                    </button>
+                  </div>
+                </Row>
+                {shortcutMsg ? (
+                  <div className={`set-shortcut-msg ${shortcutMsg.kind}`}>{shortcutMsg.text}</div>
+                ) : null}
                 <Row label="版本">{info ? info.version : '—'}</Row>
                 {/* 更新行：左侧「标签 + 状态说明 + 加速器提示」，按钮组在右侧垂直居中
                     （2026-11-19 用户三次调整后的位置） */}

@@ -158,8 +158,9 @@ function buildAppMenu(): Menu {
   return Menu.buildFromTemplate([
     { label: '设置…', click: () => openSettings('general') },
     { label: '页面管理…', click: () => openSettings('pages') },
-    // 点一下等同按 Ctrl+Alt+N：快捷键被占用或用户不知道组合时的兜底入口
-    { label: '随手记…（Ctrl+Alt+N）', click: () => quickCapture() },
+    // 点一下等同按快捷键：快捷键被占用或用户不知道组合时的兜底入口。
+    // 组合键可在设置里改（SPEC-native-caret-shortcut-setting），标签跟着当前值走。
+    { label: `随手记…（${displayAccelerator(currentQuickAccelerator())}）`, click: () => quickCapture() },
     { type: 'separator' },
     // 切 petMode 就够：petWindow.ts 里的 onPrefsWritten 会去开/关窗口，
     // 岛里的岛仔由 App.tsx 跟随 petMode 自行隐藏。这里不直接调 openPetWindow，
@@ -223,12 +224,30 @@ function restoreIsland(): void {
   refreshTrayMenu()
 }
 
-/** 随手记全局快捷键（SPEC-quick-notes-hotkey）。
- * 固定 Ctrl+Alt+N：随手记的核心场景是「有想法时立刻记」，不该先找岛、再翻页。
+/** 随手记全局快捷键（SPEC-quick-notes-hotkey / SPEC-native-caret-shortcut-setting）。
+ * 默认 Ctrl+Alt+N：随手记的核心场景是「有想法时立刻记」，不该先找岛、再翻页。
+ * 组合键在设置里可改（存 prefs.quickNoteShortcut），改完立即重新注册、重启保留。
  * 若被本机其它软件占用，注册失败只写日志；托盘/岛右键菜单里的「随手记…」仍可用
- * （见 buildAppMenu）。组合键暂不支持自定义。
+ * （见 buildAppMenu）。
  */
-const QUICK_NOTE_ACCELERATOR = 'Control+Alt+N'
+const DEFAULT_QUICK_ACCELERATOR = 'Control+Alt+N'
+/** 当前真正注册成功的组合键；null = 还没注册上 */
+let activeQuickAccelerator: string | null = null
+
+/** 偏好里的组合键（缺失/为空时用默认值） */
+function currentQuickAccelerator(): string {
+  return getPrefs().quickNoteShortcut || DEFAULT_QUICK_ACCELERATOR
+}
+
+/** 给人看的写法：Control→Ctrl、Super→Win（存盘仍用 Electron accelerator 规范） */
+function displayAccelerator(accel: string): string {
+  return accel
+    .split('+')
+    .map((p) => (p === 'Control' ? 'Ctrl' : p === 'Super' ? 'Win' : p))
+    .join(' + ')
+}
+
+type QuickShortcutResult = { ok: boolean; accelerator: string; error?: 'occupied' | 'invalid' | 'failed' }
 
 /**
  * 呼出随手记：先让状态机允许岛现身（自动避让中也要留下来让用户写完），
@@ -252,20 +271,67 @@ function quickCapture(): void {
   mainWindow.webContents.send('notes:quick-capture')
 }
 
-/** 注册全局快捷键；失败不弹窗、不阻塞启动，只留一条日志。 */
-function registerQuickCaptureShortcut(): void {
+/**
+ * 注册/切换随手记快捷键：先注册新组合，成功后才注销旧组合——失败时旧组合继续可用，
+ * 不会出现「改失败一次，快捷键全没了」。
+ */
+function applyQuickCaptureShortcut(accel: string): QuickShortcutResult {
+  const next = accel.trim()
+  if (!next || next.length > 40 || !/^[A-Za-z0-9+]+$/.test(next)) {
+    return {
+      ok: false,
+      accelerator: activeQuickAccelerator ?? currentQuickAccelerator(),
+      error: 'invalid'
+    }
+  }
+  if (activeQuickAccelerator === next) return { ok: true, accelerator: next }
   let ok = false
   try {
-    ok = globalShortcut.register(QUICK_NOTE_ACCELERATOR, quickCapture)
+    ok = globalShortcut.register(next, quickCapture)
   } catch (err) {
     startupLog('WARN quick-capture hotkey threw: ' + String(err))
   }
-  if (ok) {
-    startupLog('quick-capture hotkey registered: ' + QUICK_NOTE_ACCELERATOR)
-  } else {
-    startupLog('WARN quick-capture hotkey unavailable (occupied?): ' + QUICK_NOTE_ACCELERATOR)
+  if (!ok) {
+    startupLog('WARN quick-capture hotkey unavailable (occupied?): ' + next)
+    return {
+      ok: false,
+      accelerator: activeQuickAccelerator ?? currentQuickAccelerator(),
+      error: 'occupied'
+    }
   }
+  const prev = activeQuickAccelerator
+  activeQuickAccelerator = next
+  if (prev && prev !== next) globalShortcut.unregister(prev)
+  startupLog('quick-capture hotkey registered: ' + next)
+  return { ok: true, accelerator: next }
 }
+
+/** 启动时按偏好注册；失败不弹窗、不阻塞启动，只留一条日志。 */
+function registerQuickCaptureShortcut(): void {
+  const accel = currentQuickAccelerator()
+  const r = applyQuickCaptureShortcut(accel)
+  if (!r.ok) startupLog('WARN quick-capture hotkey unavailable (occupied?): ' + accel)
+}
+
+/** 设置窗口改快捷键：注册成功才写偏好并刷新菜单标签；失败返回旧组合。 */
+ipcMain.handle('island:set-quick-shortcut', (_e, accel: unknown): QuickShortcutResult => {
+  if (typeof accel !== 'string') {
+    return {
+      ok: false,
+      accelerator: activeQuickAccelerator ?? currentQuickAccelerator(),
+      error: 'invalid'
+    }
+  }
+  const result = applyQuickCaptureShortcut(accel)
+  if (result.ok) {
+    // 与默认值相同就删字段（缺失=默认），避免 prefs 里多一条无意义的显式值
+    patchPrefs({
+      quickNoteShortcut: result.accelerator === DEFAULT_QUICK_ACCELERATOR ? '' : result.accelerator
+    })
+    refreshTrayMenu()
+  }
+  return result
+})
 
 /**
  * 托盘图标（US-034）。窗口是 skipTaskbar: true，任务栏看不到它，

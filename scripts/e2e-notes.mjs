@@ -70,7 +70,9 @@ function cdp(wsUrl, expression, awaitPromise = false) {
 
 // N13 用系统级 keybd_event 触发 Ctrl+Alt+N（Electron globalShortcut 走 RegisterHotKey，
 // 只有真实的键盘输入才会产生 WM_HOTKEY；CDP 的合成按键到不了主进程）。
-const HOTKEY_PS = `Add-Type -TypeDefinition @'
+/** 系统级按 Ctrl+Alt+<主键>（默认 N=0x4E；改键用例传 M=0x4D） */
+function hotkeyPs(mainVk) {
+  return `Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
 public class QuickNoteKey {
@@ -79,15 +81,16 @@ public class QuickNoteKey {
 '@
 [QuickNoteKey]::keybd_event(0x11,0,0,[UIntPtr]::Zero)
 [QuickNoteKey]::keybd_event(0x12,0,0,[UIntPtr]::Zero)
-[QuickNoteKey]::keybd_event(0x4E,0,0,[UIntPtr]::Zero)
+[QuickNoteKey]::keybd_event(0x${mainVk.toString(16).toUpperCase()},0,0,[UIntPtr]::Zero)
 Start-Sleep -Milliseconds 120
-[QuickNoteKey]::keybd_event(0x4E,0,2,[UIntPtr]::Zero)
+[QuickNoteKey]::keybd_event(0x${mainVk.toString(16).toUpperCase()},0,2,[UIntPtr]::Zero)
 [QuickNoteKey]::keybd_event(0x12,0,2,[UIntPtr]::Zero)
 [QuickNoteKey]::keybd_event(0x11,0,2,[UIntPtr]::Zero)`
+}
 
-function pressQuickHotkey() {
+function pressHotkey(mainVk = 0x4e) {
   try {
-    execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', HOTKEY_PS], {
+    execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', hotkeyPs(mainVk)], {
       windowsHide: true,
       stdio: 'ignore'
     })
@@ -96,6 +99,10 @@ function pressQuickHotkey() {
     fail('N13 快捷键模拟失败：' + (e?.message ?? e))
     return false
   }
+}
+
+function pressQuickHotkey() {
+  return pressHotkey(0x4e)
 }
 
 const env = { ...process.env }
@@ -224,6 +231,13 @@ try {
   {
     await cdp(wsUrl, `document.querySelector('.note-sticky')?.click(); true`)
     await sleep(400)
+    // 2026-11-28 用户「标签不要一打开，字体就是全选状态」：打开已有便签只落光标在末尾
+    const sel = await cdp(wsUrl, `(() => {
+      const el = document.querySelector('.note-editor-input')
+      return el ? { s: el.selectionStart, e: el.selectionEnd, len: el.value.length } : null
+    })()`)
+    ok('N5a0 打开已有便签不全选（光标在末尾）',
+      !!sel && sel.s === sel.len && sel.e === sel.len, JSON.stringify(sel))
     await cdp(wsUrl, `document.querySelector('.note-editor-del')?.click(); true`)
     await sleep(600)
     const items = await cdp(wsUrl, `document.querySelectorAll('.note-sticky').length`)
@@ -506,7 +520,7 @@ try {
     const stillWall = await cdp(wsUrl, `!document.querySelector('.note-editor-input')`)
     ok('N10j Shift+回车不进入编辑页', stillWall === true)
 
-    // 自绘光标：聚焦且无选区时应显示 3px 竖条
+    // 原生光标（SPEC-native-caret-shortcut-setting）：不再叠自绘竖条，caret-color 不是透明
     await cdp(wsUrl, `(() => {
       const el = document.querySelector('.note-input')
       el.focus()
@@ -518,13 +532,15 @@ try {
     })()`)
     await sleep(300)
     const caretMeta = await cdp(wsUrl, `(() => {
-      const b = document.querySelector('.note-caret-bar')
-      if (!b) return null
-      const r = b.getBoundingClientRect()
-      return { display: getComputedStyle(b).display, w: Math.round(r.width * 100) / 100, h: Math.round(r.height * 100) / 100 }
+      const el = document.querySelector('.note-input')
+      return {
+        caret: getComputedStyle(el).caretColor,
+        bar: !!document.querySelector('.note-caret-bar'),
+        mirror: !!document.querySelector('.note-caret-mirror')
+      }
     })()`)
-    ok('N10k 自绘光标显示且为 3px 竖条',
-      !!caretMeta && caretMeta.display !== 'none' && caretMeta.w >= 1 && caretMeta.h >= 8,
+    ok('N10k 使用原生光标（无自绘竖条、caret 非透明）',
+      !!caretMeta && caretMeta.bar === false && caretMeta.mirror === false && caretMeta.caret !== 'transparent',
       JSON.stringify(caretMeta))
 
     // 清空输入并失焦，避免过滤影响后面的右键菜单用例
@@ -682,6 +698,24 @@ try {
     ok('N13h 回网格后岛高与窗口高一致（无底部透明缝）',
       gridGeo.grid && Math.abs(gridGeo.innerH - gridGeo.islandH) <= 1,
       JSON.stringify(gridGeo))
+
+    // N13i–N13l 快捷键可自定义（SPEC-native-caret-shortcut-setting）：
+    // 改成 Ctrl+Alt+M → 系统级按键能呼出笔记；非法组合被拒绝且旧组合保留；恢复默认
+    const setM = await cdp(wsUrl, `window.island.setQuickShortcut('Control+Alt+M')`, true)
+    ok('N13i 自定义快捷键注册成功', setM?.ok === true && setM.accelerator === 'Control+Alt+M', JSON.stringify(setM))
+    pressHotkey(0x4d)
+    await sleep(1000)
+    const jumpedM = await cdp(wsUrl, `(() => ({
+      notes: !!document.querySelector('.note-panel'),
+      focused: document.activeElement?.classList.contains('note-input') ?? false
+    }))()`)
+    ok('N13j 新快捷键 Ctrl+Alt+M 能呼出随手记并聚焦', jumpedM.notes === true && jumpedM.focused === true, JSON.stringify(jumpedM))
+    const bad = await cdp(wsUrl, `window.island.setQuickShortcut('NotAKey+')`, true)
+    ok('N13k 非法组合被拒绝、旧组合保留',
+      bad?.ok === false && bad.error === 'invalid' && bad.accelerator === 'Control+Alt+M',
+      JSON.stringify(bad))
+    const reset = await cdp(wsUrl, `window.island.setQuickShortcut('Control+Alt+N')`, true)
+    ok('N13l 恢复默认快捷键', reset?.ok === true && reset.accelerator === 'Control+Alt+N', JSON.stringify(reset))
   }
 
   // ===== N12 页面管理可关闭且不复活 =====

@@ -1456,111 +1456,6 @@ function noteColorIndex(id: string): number {
 }
 
 /**
- * 自绘插入光标（2026-11-28 用户反馈「编辑时光标基本看不到」）。
- * Chromium 的 caret 固定 1px，岛上 zoom 0.75 再缩成 0.75px，几乎看不见，且 CSS 无法加粗。
- * 做法：用隐藏镜像层量出光标坐标，叠一条 3px 强调色竖条；只在聚焦且没有选区时显示。
- * 镜像是同一字体的 pre-wrap 容器，所以换行后的坐标也准。原生 caret 在样式里设为透明。
- */
-function CaretBar({ target }: { target: React.RefObject<HTMLTextAreaElement | null> }): React.JSX.Element {
-  const mirrorRef = useRef<HTMLDivElement | null>(null)
-  const barRef = useRef<HTMLDivElement | null>(null)
-
-  useEffect(() => {
-    const el = target.current
-    const mirror = mirrorRef.current
-    const bar = barRef.current
-    if (!el || !mirror || !bar) return
-
-    let raf = 0
-    const update = (): void => {
-      raf = 0
-      if (document.activeElement !== el || el.selectionStart !== el.selectionEnd) {
-        bar.style.display = 'none'
-        return
-      }
-      const cs = getComputedStyle(el)
-      mirror.style.fontFamily = cs.fontFamily
-      mirror.style.fontSize = cs.fontSize
-      mirror.style.fontWeight = cs.fontWeight
-      mirror.style.fontStyle = cs.fontStyle
-      mirror.style.lineHeight = cs.lineHeight
-      mirror.style.letterSpacing = cs.letterSpacing
-      mirror.style.wordSpacing = cs.wordSpacing
-      mirror.style.padding = cs.padding
-      mirror.style.borderWidth = cs.borderWidth
-      mirror.style.borderStyle = 'solid'
-      mirror.style.borderColor = 'transparent'
-      mirror.style.boxSizing = cs.boxSizing
-      mirror.style.width = `${el.offsetWidth}px`
-      mirror.style.whiteSpace = 'pre-wrap'
-      mirror.style.overflowWrap = cs.overflowWrap
-      mirror.style.wordBreak = cs.wordBreak
-      mirror.style.tabSize = cs.tabSize
-
-      mirror.textContent = el.value.slice(0, el.selectionStart)
-      const marker = document.createElement('span')
-      marker.textContent = '\u200b'
-      mirror.append(marker)
-
-      const left = marker.offsetLeft - el.scrollLeft
-      const top = marker.offsetTop - el.scrollTop
-      const lh = Number.parseFloat(cs.lineHeight) || Number.parseFloat(cs.fontSize) * 1.4
-      if (top < -lh || top > el.clientHeight) {
-        bar.style.display = 'none'
-        return
-      }
-      bar.style.display = 'block'
-      bar.style.left = `${left}px`
-      bar.style.top = `${Math.max(0, top)}px`
-      bar.style.height = `${lh}px`
-    }
-    const schedule = (): void => {
-      if (!raf) raf = requestAnimationFrame(update)
-    }
-
-    el.addEventListener('input', schedule)
-    el.addEventListener('keydown', schedule)
-    el.addEventListener('keyup', schedule)
-    el.addEventListener('click', schedule)
-    el.addEventListener('mouseup', schedule)
-    el.addEventListener('scroll', schedule)
-    el.addEventListener('focus', schedule)
-    el.addEventListener('blur', schedule)
-    el.addEventListener('compositionstart', schedule)
-    el.addEventListener('compositionupdate', schedule)
-    el.addEventListener('compositionend', schedule)
-    document.addEventListener('selectionchange', schedule)
-    const ro = new ResizeObserver(schedule)
-    ro.observe(el)
-    schedule()
-
-    return () => {
-      if (raf) cancelAnimationFrame(raf)
-      el.removeEventListener('input', schedule)
-      el.removeEventListener('keydown', schedule)
-      el.removeEventListener('keyup', schedule)
-      el.removeEventListener('click', schedule)
-      el.removeEventListener('mouseup', schedule)
-      el.removeEventListener('scroll', schedule)
-      el.removeEventListener('focus', schedule)
-      el.removeEventListener('blur', schedule)
-      el.removeEventListener('compositionstart', schedule)
-      el.removeEventListener('compositionupdate', schedule)
-      el.removeEventListener('compositionend', schedule)
-      document.removeEventListener('selectionchange', schedule)
-      ro.disconnect()
-    }
-  }, [target])
-
-  return (
-    <>
-      <div ref={mirrorRef} className="note-caret-mirror" aria-hidden="true" />
-      <div ref={barRef} className="note-caret-bar" aria-hidden="true" />
-    </>
-  )
-}
-
-/**
  * 随手记面板（SPEC-quick-notes；polish 补编辑/置顶/搜索；wall 改两列便签墙）。
  *
  * 交互取舍（SPEC-quick-notes-wall）：
@@ -1684,19 +1579,16 @@ function NotePanel({ onCount }: { onCount: (n: number) => void }): React.JSX.Ele
     if (draft.trim()) wallRef.current?.scrollTo({ top: 0 })
   }, [draft])
 
-  // 进入编辑页时聚焦：编辑旧便签全选（与待办双击改名一致）；
-  // 新建（尤其从标题进来的）把光标放到末尾，避免一按键就把刚写的标题覆盖掉
+  // 进入编辑页时聚焦并把光标放到末尾（新建、编辑都如此）。
+  // 2026-11-28 用户「标签不要一打开，字体就是全选状态」：旧版编辑已有便签会 el.select()
+  // 全选正文，一打字就整段覆盖；现在只在末尾落光标，想全选可以 Ctrl+A。
   useEffect(() => {
     if (!openId && !creating) return
     const el = editRef.current
     if (!el) return
     el.focus()
-    if (creating) {
-      const end = el.value.length
-      el.setSelectionRange(end, end)
-    } else {
-      el.select()
-    }
+    const end = el.value.length
+    el.setSelectionRange(end, end)
   }, [openId, creating])
 
   // 右键菜单：点菜单外或 Esc 关闭；Esc 用捕获阶段，避免触发岛根节点的收起
@@ -1863,7 +1755,6 @@ function NotePanel({ onCount }: { onCount: (n: number) => void }): React.JSX.Ele
               }
             }}
           />
-          <CaretBar target={editRef} />
         </div>
         <div className="note-editor-actions">
           {!creating && current && (
@@ -1936,7 +1827,6 @@ function NotePanel({ onCount }: { onCount: (n: number) => void }): React.JSX.Ele
               }
             }}
           />
-          <CaretBar target={inputRef} />
         </div>
         <button
           type="button"
