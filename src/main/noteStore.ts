@@ -57,7 +57,29 @@ export function setupNoteStore(): void {
     const t = String(text ?? '').trim().slice(0, MAX_NOTE_LEN)
     if (!t) return load().notes
     const data = load()
-    data.notes.push({ id: newId(), text: t, createdAt: Date.now() })
+    data.notes.push({ id: newId(), text: t, createdAt: Date.now(), pinned: false })
+    save(data)
+    return data.notes
+  })
+
+  // 编辑正文（SPEC-quick-notes-polish）：不改 createdAt，空串视为取消
+  ipcMain.handle('notes:edit', (_e, payload: unknown): Note[] => {
+    const { id, text } = (payload ?? {}) as { id?: string; text?: string }
+    const t = String(text ?? '').trim().slice(0, MAX_NOTE_LEN)
+    if (id && t) {
+      const data = load()
+      const item = data.notes.find((n) => n.id === id)
+      if (item) item.text = t
+      save(data)
+    }
+    return load().notes
+  })
+
+  // 置顶开关（SPEC-quick-notes-polish）：排序在渲染层做，这里只翻转落盘
+  ipcMain.handle('notes:toggle-pin', (_e, id: unknown): Note[] => {
+    const data = load()
+    const item = data.notes.find((n) => n.id === id)
+    if (item) item.pinned = !item.pinned
     save(data)
     return data.notes
   })

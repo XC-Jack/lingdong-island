@@ -607,9 +607,10 @@ body {
   height: 292px;
 }
 
-/* 随手记（SPEC-quick-notes）：与音乐页同高，输入框两行 + 列表约 3 条可见，多出内部滚动 */
+/* 随手记（SPEC-quick-notes-wall）：输入区 + 两列便签墙；380 布局 px 给卡片留出呼吸感，
+   多出在墙内滚动。仍在 .island.expanded 的 420 上限内。 */
 .island.expanded.page-5 {
-  height: 292px;
+  height: 380px;
 }
 
 /* 展开入场期间，岛的宽高由 App 按窗口实际进度逐帧写入（SPEC-expand-clip，2026-11-26）。
@@ -1800,36 +1801,64 @@ body {
   padding: 18px 0;
 }
 
-/* ---------- 随手记（SPEC-quick-notes，2026-11-28） ---------- */
+/* ---------- 随手记便签墙（SPEC-quick-notes-wall，2026-11-28） ----------
+   旧版「两行输入 + 常驻搜索 + 每条三个小图标」被用户指「太挤、图标太小、老土」。
+   现在：搜索收进页头，卡片本身是唯一入口，点卡片进整页编辑，置顶/删除放编辑页大按钮。 */
 .note-panel {
+  position: relative;
+  flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   gap: 10px;
   width: 100%;
-  min-height: 0;
 }
 
+/* 输入区（2026-11-28 第五轮）：标题输入可换行（Shift+回车），高度随内容长到约 3 行；
+   回车仍带着标题进整页编辑，右侧「＋」进空编辑页。滚动条隐藏，避免 Windows 那几个上下箭头。 */
 .note-add {
+  flex: none;
   display: flex;
   gap: 8px;
-  align-items: flex-end;
+  align-items: center;
+}
+
+/* 输入框 + 自绘光标层共用的定位容器 */
+.note-field {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: flex;
 }
 
 .note-input {
   flex: 1;
   min-width: 0;
-  /* 两行高：输入时看得到换行；resize 关掉，岛内尺寸固定 */
-  height: 52px;
-  resize: none;
-  padding: 7px 12px;
-  border: 1px solid transparent;
-  border-radius: 12px;
-  background: var(--surface-1);
+  min-height: 46px;
+  max-height: 92px;
+  padding: 13px 12px;
+  border: 1px solid color-mix(in srgb, var(--ink-1) 9%, transparent);
+  border-radius: 13px;
+  background: color-mix(in srgb, var(--ink-1) 5%, var(--surface-1));
+  box-shadow: inset 0 1px 2px color-mix(in srgb, var(--ink-1) 5%, transparent);
   color: var(--ink-1);
   font-size: 13px;
   line-height: 1.4;
   font-family: inherit;
   outline: none;
+  resize: none;
+  field-sizing: content;
+  overflow-y: auto;
+  /* 原生光标透明，改由 .note-caret-bar 画 2px 强调色竖条（Chromium 无法加粗原生 caret） */
+  caret-color: transparent;
+  scrollbar-width: none;
+  transition:
+    border-color 140ms ease,
+    box-shadow 140ms ease;
+}
+
+.note-input::-webkit-scrollbar {
+  display: none;
 }
 
 .note-input::placeholder {
@@ -1837,104 +1866,403 @@ body {
 }
 
 .note-input:focus {
-  border-color: color-mix(in srgb, var(--accent) 65%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent);
 }
 
-/* 保存键沿用待办页那颗全岛唯一的实心强调色圆钮 */
-.note-add-btn {
+/* 输入框右侧的「＋」：实心强调色圆钮，点一下进整页编辑 */
+.note-compose-btn {
   flex: none;
-  width: 32px;
-  height: 32px;
+  width: 34px;
+  height: 34px;
   padding: 0;
   border: none;
   border-radius: 50%;
   background: var(--accent);
   color: var(--accent-ink);
-  font-size: 17px;
+  font-size: 18px;
   line-height: 1;
   font-family: inherit;
   font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   cursor: pointer;
   transition: background 140ms ease;
 }
 
-.note-add-btn:hover {
+.note-compose-btn:hover {
   background: var(--accent-hover);
 }
 
-/* 列表随内容撑开；超出页面高度时内部滚动，滚动条不显示（与待办列表同一约定） */
-.note-list {
-  flex: 0 1 auto;
+/* 便签墙：两列，卡片固定高度；超出在墙内滚动、不显示滚动条 */
+.note-wall {
+  flex: 1;
   min-height: 0;
-  max-height: 148px;
-  list-style: none;
   overflow-y: auto;
   scrollbar-width: none;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  grid-auto-rows: 100px;
+  gap: 8px;
+  align-content: start;
+  padding-bottom: 2px;
 }
 
-.note-list::-webkit-scrollbar {
+.note-wall::-webkit-scrollbar {
   width: 0;
   height: 0;
   display: none;
 }
 
-.note-empty {
-  font-size: 12px;
-  color: var(--ink-4);
-  text-align: center;
-  padding: 14px 0;
-}
-
-.note-item {
+/* 空态：不按 100px 卡片行摆，整块居中 */
+.note-wall.empty {
   display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  padding: 8px 10px 8px 12px;
-  border-radius: var(--r-md);
-  background: var(--surface-1);
+  align-items: center;
+  justify-content: center;
 }
 
-.note-body {
-  flex: 1;
-  min-width: 0;
+/* 卡片整块可点：点击目标大，不再需要每条放三个小图标 */
+.note-sticky {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 4px;
+  padding: 10px 11px 7px;
+  border: none;
+  border-radius: var(--r-md);
+  background: var(--surface-1);
+  color: var(--ink-1);
+  text-align: left;
+  font-family: inherit;
+  cursor: pointer;
+  overflow: hidden;
+  transition: filter 120ms ease;
 }
 
-.note-text {
-  font-size: 13px;
+.note-sticky:hover {
+  filter: brightness(1.04);
+}
+
+.note-sticky:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent) 60%, transparent);
+  outline-offset: 1px;
+}
+
+/* 四色按 id 稳定分配（不落盘）：蓝 / 黄 / 绿 / 粉，低饱和，跟着主题变量走 */
+.note-sticky.c0 {
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface-1));
+}
+
+.note-sticky.c1 {
+  background: color-mix(in srgb, var(--warn) 21%, var(--surface-1));
+}
+
+.note-sticky.c2 {
+  background: color-mix(in srgb, var(--ok) 19%, var(--surface-1));
+}
+
+.note-sticky.c3 {
+  background: color-mix(in srgb, var(--danger) 11%, var(--surface-1));
+}
+
+/* 置顶卡：加一圈淡强调色描边，和普通卡区分 */
+.note-sticky.pinned {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 42%, transparent);
+}
+
+.note-sticky .note-text {
+  font-size: 13.5px;
   line-height: 1.45;
   color: var(--ink-1);
   /* 想法可能带换行：原样保留；长英文/链接强制折断，避免顶宽 */
   white-space: pre-wrap;
   word-break: break-word;
+  /* 卡片固定高度：最多 3 行，完整内容进编辑页看 */
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.note-foot {
+  margin-top: auto;
+  display: flex;
+  align-items: center;
+  gap: 4px;
 }
 
 .note-time {
-  font-size: 11px;
+  font-size: 10.5px;
   color: var(--ink-4);
 }
 
-.note-del {
-  flex: none;
-  width: 20px;
-  height: 20px;
-  border: none;
-  border-radius: 6px;
-  background: transparent;
+/* 置顶标识：贴在卡片右下角，常驻（不靠悬停） */
+.note-pin-mark {
+  margin-left: auto;
+  display: inline-flex;
+  color: var(--accent);
+}
+
+.note-pin-mark svg {
+  width: 12px;
+  height: 12px;
+}
+
+.note-empty {
+  grid-column: 1 / -1;
+  font-size: 12px;
   color: var(--ink-4);
-  font-size: 14px;
-  line-height: 1;
+  text-align: center;
+  padding: 22px 0;
+}
+
+/* 便签右键菜单（SPEC-quick-notes-input-menu）：岛内自绘，盖住应用菜单；
+   坐标由 App 按 0.75 zoom 换算后写在内联 left/top 上 */
+.note-menu {
+  position: absolute;
+  z-index: 30;
+  width: 100px;
+  padding: 4px;
+  border-radius: 12px;
+  background: var(--bg-pop);
+  border: 1px solid color-mix(in srgb, var(--ink-1) 10%, transparent);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.28);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.note-menu button {
+  height: 32px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink-1);
+  font-size: 12px;
+  font-family: inherit;
+  text-align: left;
   cursor: pointer;
 }
 
-.note-del:hover {
+.note-menu button:hover {
+  background: color-mix(in srgb, var(--ink-1) 9%, transparent);
+}
+
+.note-menu button.danger {
   color: var(--danger);
+}
+
+.note-menu button.danger:hover {
   background: color-mix(in srgb, var(--danger) 12%, transparent);
+}
+
+/* ---------- 随手记整页编辑（点卡片进入） ---------- */
+.note-editor {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  width: 100%;
+}
+
+.note-editor-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.note-editor-back {
+  flex: none;
+  height: 28px;
+  padding: 0 9px 0 6px;
+  border: none;
+  border-radius: 9px;
+  background: var(--surface-1);
+  color: var(--ink-2);
+  font-size: 11.5px;
+  font-family: inherit;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  cursor: pointer;
+}
+
+.note-editor-back:hover {
+  background: color-mix(in srgb, var(--ink-1) 8%, var(--surface-1));
+}
+
+.note-editor-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+
+.note-editor-title svg {
+  width: 13px;
+  height: 13px;
+  color: var(--ink-3);
+}
+
+.note-editor-time {
+  margin-left: auto;
+  font-size: 10.5px;
+  color: var(--ink-4);
+}
+
+/* 编辑框 + 自绘光标层共用的定位容器 */
+.note-editor-field {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+.note-editor-input {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  resize: none;
+  padding: 10px 12px;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  background: var(--surface-1);
+  color: var(--ink-1);
+  font-size: 13.5px;
+  line-height: 1.5;
+  font-family: inherit;
+  outline: none;
+  /* 原生光标透明，改由 .note-caret-bar 画 2px 强调色竖条 */
+  caret-color: transparent;
+  /* 不要 Windows 原生滚动条的上下箭头；滚轮/方向键仍可滚动 */
+  scrollbar-width: none;
+}
+
+.note-editor-input::-webkit-scrollbar {
+  display: none;
+}
+
+/* ---------- 自绘插入光标（2026-11-28 第五轮） ---------- */
+/* 隐藏镜像层：同字体、同 padding/border 的 pre-wrap 容器，用来量光标坐标 */
+.note-caret-mirror {
+  position: absolute;
+  left: 0;
+  top: 0;
+  margin: 0;
+  visibility: hidden;
+  pointer-events: none;
+  overflow-wrap: break-word;
+}
+
+.note-caret-bar {
+  position: absolute;
+  display: none;
+  width: 3px;
+  border-radius: 1.5px;
+  background: var(--accent);
+  box-shadow: 0 0 3px color-mix(in srgb, var(--accent) 60%, transparent);
+  pointer-events: none;
+  z-index: 2;
+  animation: note-caret-pulse 1.06s ease-in-out infinite;
+}
+
+@keyframes note-caret-pulse {
+  0%,
+  55% {
+    opacity: 1;
+  }
+  70%,
+  100% {
+    opacity: 0.35;
+  }
+}
+
+.note-editor-input::placeholder {
+  color: var(--ink-4);
+}
+
+.note-editor-input:focus {
+  border-color: color-mix(in srgb, var(--accent) 65%, transparent);
+}
+
+/* 底部三个大按钮：40px 高，点击区远大于旧版 20px 小图标 */
+.note-editor-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.note-editor-pin,
+.note-editor-del {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 40px;
+  padding: 0 12px;
+  border: none;
+  border-radius: 11px;
+  background: var(--surface-1);
+  color: var(--ink-2);
+  font-size: 12px;
+  font-family: inherit;
+  cursor: pointer;
+  transition:
+    background 120ms ease,
+    color 120ms ease;
+}
+
+.note-editor-pin svg {
+  width: 14px;
+  height: 14px;
+}
+
+.note-editor-pin:hover,
+.note-editor-del:hover {
+  background: color-mix(in srgb, var(--ink-1) 8%, var(--surface-1));
+}
+
+.note-editor-pin.on {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface-1));
+}
+
+.note-editor-del {
+  color: var(--danger);
+}
+
+.note-editor-del:hover {
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+}
+
+.note-editor-del-x {
+  font-size: 15px;
+  line-height: 1;
+}
+
+.note-editor-save {
+  margin-left: auto;
+  height: 40px;
+  padding: 0 20px;
+  border: none;
+  border-radius: 11px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: 12.5px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background 140ms ease;
+}
+
+.note-editor-save:hover {
+  background: var(--accent-hover);
 }
 
 /* ===== 美化-04：待办页底部完成度进度条 =====

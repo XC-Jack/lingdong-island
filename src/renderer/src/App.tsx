@@ -395,6 +395,22 @@ const IcoNote = (): React.JSX.Element => (
   </IconSvg>
 )
 
+/** 图钉（随手记置顶，SPEC-quick-notes-polish） */
+const IcoPin = (): React.JSX.Element => (
+  <IconSvg>
+    <path d="M9 3.5h6l-1 5 3 3v1.5H7V11.5l3-3z" />
+    <path d="M12 13.5v7" />
+  </IconSvg>
+)
+
+/** 铅笔（随手记编辑） */
+const IcoPencil = (): React.JSX.Element => (
+  <IconSvg>
+    <path d="M4.5 19.5l4-1 9.5-9.5-3-3L5.5 15.5z" />
+    <path d="M14 6l3 3" />
+  </IconSvg>
+)
+
 /** 上一首 / 下一首 / 播放 / 暂停（音乐页控制按钮） */
 const IcoPrev = (): React.JSX.Element => (
   <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="currentColor">
@@ -1432,19 +1448,222 @@ function fmtNoteTime(ms: number): string {
   return `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
 
+/** 便签颜色序号：按 id 稳定取 0..3（纯展示，不落盘；刷新/重启不变） */
+function noteColorIndex(id: string): number {
+  let h = 0
+  for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) >>> 0
+  return h % 4
+}
+
 /**
- * 随手记面板（SPEC-quick-notes，MVP）：一条一个想法，回车即存，最新在上。
+ * 自绘插入光标（2026-11-28 用户反馈「编辑时光标基本看不到」）。
+ * Chromium 的 caret 固定 1px，岛上 zoom 0.75 再缩成 0.75px，几乎看不见，且 CSS 无法加粗。
+ * 做法：用隐藏镜像层量出光标坐标，叠一条 3px 强调色竖条；只在聚焦且没有选区时显示。
+ * 镜像是同一字体的 pre-wrap 容器，所以换行后的坐标也准。原生 caret 在样式里设为透明。
+ */
+function CaretBar({ target }: { target: React.RefObject<HTMLTextAreaElement | null> }): React.JSX.Element {
+  const mirrorRef = useRef<HTMLDivElement | null>(null)
+  const barRef = useRef<HTMLDivElement | null>(null)
+
+  useEffect(() => {
+    const el = target.current
+    const mirror = mirrorRef.current
+    const bar = barRef.current
+    if (!el || !mirror || !bar) return
+
+    let raf = 0
+    const update = (): void => {
+      raf = 0
+      if (document.activeElement !== el || el.selectionStart !== el.selectionEnd) {
+        bar.style.display = 'none'
+        return
+      }
+      const cs = getComputedStyle(el)
+      mirror.style.fontFamily = cs.fontFamily
+      mirror.style.fontSize = cs.fontSize
+      mirror.style.fontWeight = cs.fontWeight
+      mirror.style.fontStyle = cs.fontStyle
+      mirror.style.lineHeight = cs.lineHeight
+      mirror.style.letterSpacing = cs.letterSpacing
+      mirror.style.wordSpacing = cs.wordSpacing
+      mirror.style.padding = cs.padding
+      mirror.style.borderWidth = cs.borderWidth
+      mirror.style.borderStyle = 'solid'
+      mirror.style.borderColor = 'transparent'
+      mirror.style.boxSizing = cs.boxSizing
+      mirror.style.width = `${el.offsetWidth}px`
+      mirror.style.whiteSpace = 'pre-wrap'
+      mirror.style.overflowWrap = cs.overflowWrap
+      mirror.style.wordBreak = cs.wordBreak
+      mirror.style.tabSize = cs.tabSize
+
+      mirror.textContent = el.value.slice(0, el.selectionStart)
+      const marker = document.createElement('span')
+      marker.textContent = '\u200b'
+      mirror.append(marker)
+
+      const left = marker.offsetLeft - el.scrollLeft
+      const top = marker.offsetTop - el.scrollTop
+      const lh = Number.parseFloat(cs.lineHeight) || Number.parseFloat(cs.fontSize) * 1.4
+      if (top < -lh || top > el.clientHeight) {
+        bar.style.display = 'none'
+        return
+      }
+      bar.style.display = 'block'
+      bar.style.left = `${left}px`
+      bar.style.top = `${Math.max(0, top)}px`
+      bar.style.height = `${lh}px`
+    }
+    const schedule = (): void => {
+      if (!raf) raf = requestAnimationFrame(update)
+    }
+
+    el.addEventListener('input', schedule)
+    el.addEventListener('keydown', schedule)
+    el.addEventListener('keyup', schedule)
+    el.addEventListener('click', schedule)
+    el.addEventListener('mouseup', schedule)
+    el.addEventListener('scroll', schedule)
+    el.addEventListener('focus', schedule)
+    el.addEventListener('blur', schedule)
+    el.addEventListener('compositionstart', schedule)
+    el.addEventListener('compositionupdate', schedule)
+    el.addEventListener('compositionend', schedule)
+    document.addEventListener('selectionchange', schedule)
+    const ro = new ResizeObserver(schedule)
+    ro.observe(el)
+    schedule()
+
+    return () => {
+      if (raf) cancelAnimationFrame(raf)
+      el.removeEventListener('input', schedule)
+      el.removeEventListener('keydown', schedule)
+      el.removeEventListener('keyup', schedule)
+      el.removeEventListener('click', schedule)
+      el.removeEventListener('mouseup', schedule)
+      el.removeEventListener('scroll', schedule)
+      el.removeEventListener('focus', schedule)
+      el.removeEventListener('blur', schedule)
+      el.removeEventListener('compositionstart', schedule)
+      el.removeEventListener('compositionupdate', schedule)
+      el.removeEventListener('compositionend', schedule)
+      document.removeEventListener('selectionchange', schedule)
+      ro.disconnect()
+    }
+  }, [target])
+
+  return (
+    <>
+      <div ref={mirrorRef} className="note-caret-mirror" aria-hidden="true" />
+      <div ref={barRef} className="note-caret-bar" aria-hidden="true" />
+    </>
+  )
+}
+
+/**
+ * 随手记面板（SPEC-quick-notes；polish 补编辑/置顶/搜索；wall 改两列便签墙）。
  *
- * 交互取舍：
- * - 用 textarea 而不是 input：想法可能长到一句半，输入时就该看到换行；回车保存、Shift+回车换行。
- * - 不做编辑/分类/搜索：MVP 先把「记下来」这件事跑通，规则见 SPEC「不做什么」。
+ * 交互取舍（SPEC-quick-notes-wall）：
+ * - 旧版「输入两行 + 常驻搜索 + 每条三个小图标」太挤，图标点击区只有 20px；现在搜索收进页头，
+ *   卡片本身是唯一入口，点卡片进整页编辑，置顶/删除放到编辑页底部的大按钮（≥40px）。
+ * - 便签墙两列柔和色卡：短想法一眼扫完；正文最多 3 行，完整内容进编辑页看。
+ * - **输入框同时是搜索框**（2026-11-28 第三轮，用户提议）:边打字边按正文子串过滤墙上的便签；
+ *   不再有单独的放大镜/搜索态；Esc 清空输入。
+ * - **输入框只写标题，回车进编辑页**（2026-11-28 第四轮）：标题作为正文第一行带进整页编辑，
+ *   光标停在末尾，继续写就是正文；不想写标题就直接点 ＋（空编辑页）。保存仍用编辑页的 Enter/保存。
+ * - **输入框可换行 / 光标加粗**（2026-11-28 第五轮）：快速输入恢复成 textarea，Shift+Enter 换行
+ *   （Enter 仍进编辑页），高度随内容长到约 3 行；两处输入框都用自绘的 3px 强调色光标。
+ * - 编辑沿用待办的手感：Enter 保存、Shift+Enter 换行、Esc 取消；清空后保存视为取消，不删原文。
  * - 键盘事件必须 stopPropagation：岛根节点把 Enter/空格当成展开/收起，不拦会在输入时把岛收走
  *   （US-036 的同类踩坑，待办输入框已处理）。
  */
 function NotePanel({ onCount }: { onCount: (n: number) => void }): React.JSX.Element {
   const [notes, setNotes] = useState<Note[]>([])
+  // 输入框同时是搜索框：draft 既有内容就实时过滤便签墙，回车保存后就清空、过滤随之消失
   const [draft, setDraft] = useState('')
-  const listRef = useRef<HTMLUListElement | null>(null)
+  // 正在整页编辑的条目 id + 草稿；null 表示停在便签墙
+  const [openId, setOpenId] = useState<string | null>(null)
+  // 新建便签也走同一个编辑页（输入框右侧的「＋」进入）
+  const [creating, setCreating] = useState(false)
+  const [editDraft, setEditDraft] = useState('')
+  // 便签右键菜单：坐标是相对 .note-panel 的布局 px（已除以 ZOOM）
+  const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null)
+  // 输入法：组合期间的 Enter 是「确认候选」，不能直接保存，也不能让它插换行；
+  // 挡掉默认行为，等 compositionend 把最终文本写进 state 后再保存（2026-11-28 实测：
+  // 组合中按 Enter 会插一个换行且不保存，用户报「回车换行」）。
+  const composingRef = useRef(false)
+  // Enter 在组合期间按下时要执行的保存动作（新建/编辑共用一套输入法处理）
+  const pendingActionRef = useRef<(() => void) | null>(null)
+  const pendingTimerRef = useRef<number | null>(null)
+  const fallbackTimerRef = useRef<number | null>(null)
+  // 组合结束后的那一次换行插入（Enter 的默认动作）要挡掉，否则清空输入框后又冒出一个换行
+  const blockLineBreakRef = useRef(false)
+  const blockTimerRef = useRef<number | null>(null)
+  const inputRef = useRef<HTMLTextAreaElement | null>(null)
+  const editRef = useRef<HTMLTextAreaElement | null>(null)
+  const wallRef = useRef<HTMLDivElement | null>(null)
+  const panelRef = useRef<HTMLDivElement | null>(null)
+  const menuRef = useRef<HTMLDivElement | null>(null)
+
+  // 组合期间收到 Enter：记下要做的保存动作，等组合结束再执行；1.5s 内没结束就作废。
+  // 另外 250ms 时兜底：有些输入法不补 compositionend，但组合已经结束（composingRef 已复位），
+  // 这时直接保存；仍在组合中就继续等，不误存候选词。
+  const markPendingEnter = (after: () => void): void => {
+    pendingActionRef.current = after
+    if (pendingTimerRef.current !== null) window.clearTimeout(pendingTimerRef.current)
+    if (fallbackTimerRef.current !== null) window.clearTimeout(fallbackTimerRef.current)
+    fallbackTimerRef.current = window.setTimeout(() => {
+      fallbackTimerRef.current = null
+      if (!pendingActionRef.current || composingRef.current) return
+      const run = pendingActionRef.current
+      pendingActionRef.current = null
+      window.setTimeout(run, 0)
+    }, 250)
+    pendingTimerRef.current = window.setTimeout(() => {
+      pendingActionRef.current = null
+      pendingTimerRef.current = null
+    }, 1500)
+  }
+
+  // 组合中按 Enter 后，浏览器还会补一次「插入换行」的 beforeinput；只挡它，不挡输入法提交。
+  // 用原生捕获监听：React 的 onBeforeInput 对 textarea 的 insertLineBreak 实测不触发。
+  const blockLineBreakSoon = (): void => {
+    blockLineBreakRef.current = true
+    if (blockTimerRef.current !== null) window.clearTimeout(blockTimerRef.current)
+    blockTimerRef.current = window.setTimeout(() => {
+      blockLineBreakRef.current = false
+      blockTimerRef.current = null
+    }, 400)
+  }
+
+  useEffect(() => {
+    const onBefore = (e: Event): void => {
+      const type = (e as InputEvent).inputType
+      if (blockLineBreakRef.current && (type === 'insertLineBreak' || type === 'insertParagraph')) {
+        e.preventDefault()
+        blockLineBreakRef.current = false
+      }
+    }
+    document.addEventListener('beforeinput', onBefore, true)
+    return () => document.removeEventListener('beforeinput', onBefore, true)
+  }, [])
+
+  const onCompositionEnd = (): void => {
+    composingRef.current = false
+    const action = pendingActionRef.current
+    if (!action) return
+    pendingActionRef.current = null
+    if (pendingTimerRef.current !== null) {
+      window.clearTimeout(pendingTimerRef.current)
+      pendingTimerRef.current = null
+    }
+    if (fallbackTimerRef.current !== null) {
+      window.clearTimeout(fallbackTimerRef.current)
+      fallbackTimerRef.current = null
+    }
+    // 让 React 先吃掉 compositionend 之后的最终 input，再保存
+    window.setTimeout(action, 0)
+  }
 
   useEffect(() => {
     let alive = true
@@ -1460,67 +1679,346 @@ function NotePanel({ onCount }: { onCount: (n: number) => void }): React.JSX.Ele
     onCount(notes.length)
   }, [notes.length, onCount])
 
-  const add = async (): Promise<void> => {
-    const text = draft.trim()
+  // 输入即过滤：每敲一个字把墙滚回顶部，保证匹配项在视野里
+  useEffect(() => {
+    if (draft.trim()) wallRef.current?.scrollTo({ top: 0 })
+  }, [draft])
+
+  // 进入编辑页时聚焦：编辑旧便签全选（与待办双击改名一致）；
+  // 新建（尤其从标题进来的）把光标放到末尾，避免一按键就把刚写的标题覆盖掉
+  useEffect(() => {
+    if (!openId && !creating) return
+    const el = editRef.current
+    if (!el) return
+    el.focus()
+    if (creating) {
+      const end = el.value.length
+      el.setSelectionRange(end, end)
+    } else {
+      el.select()
+    }
+  }, [openId, creating])
+
+  // 右键菜单：点菜单外或 Esc 关闭；Esc 用捕获阶段，避免触发岛根节点的收起
+  useEffect(() => {
+    if (!menu) return
+    const onDown = (e: MouseEvent): void => {
+      if (!menuRef.current?.contains(e.target as Node)) setMenu(null)
+    }
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') {
+        e.stopPropagation()
+        setMenu(null)
+      }
+    }
+    window.addEventListener('mousedown', onDown)
+    window.addEventListener('keydown', onKey, true)
+    return () => {
+      window.removeEventListener('mousedown', onDown)
+      window.removeEventListener('keydown', onKey, true)
+    }
+  }, [menu])
+
+  /** 输入框（标题）回车：带着标题进整页编辑，不直接落盘；空标题不动作 */
+  const composeFromInput = (): void => {
+    const text = (inputRef.current?.value ?? draft).trim()
     if (!text) return
-    const list = await window.island.notesAdd(text)
-    setNotes(list)
-    setDraft('')
-    // 新条目在最上：把列表滚回顶部，用户马上看到自己刚写的
-    requestAnimationFrame(() => {
-      listRef.current?.scrollTo({ top: 0 })
-    })
+    startCompose(text)
+  }
+
+  const closeEditor = (): void => {
+    setOpenId(null)
+    setCreating(false)
   }
 
   const remove = async (id: string): Promise<void> => {
     setNotes(await window.island.notesRemove(id))
+    closeEditor()
   }
 
-  const sorted = [...notes].sort((a, b) => b.createdAt - a.createdAt)
+  const togglePin = async (id: string): Promise<void> => {
+    setNotes(await window.island.notesTogglePin(id))
+  }
 
+  const openNote = (n: Note): void => {
+    setMenu(null)
+    setCreating(false)
+    setEditDraft(n.text)
+    setOpenId(n.id)
+  }
+
+  /** 进整页新建：标题/输入框里已打的字带进编辑页。不在这里清空 draft——
+      取消编辑返回时，用户打的字还在输入框里。 */
+  const startCompose = (text?: string): void => {
+    setMenu(null)
+    setOpenId(null)
+    setEditDraft((text ?? inputRef.current?.value ?? draft).trim())
+    setCreating(true)
+  }
+
+  const saveEdit = async (): Promise<void> => {
+    // 直接读 textarea 的当前值：输入法刚确认的字可能还没进 React state
+    const text = (editRef.current?.value ?? editDraft).trim()
+    // 空白不入库：新建等于放弃，编辑等于取消（不删原文）
+    if (!text) {
+      closeEditor()
+      return
+    }
+    if (creating) {
+      setNotes(await window.island.notesAdd(text))
+      closeEditor()
+      // 从输入框带进来的草稿已经存成便签，清掉过滤
+      setDraft('')
+      requestAnimationFrame(() => wallRef.current?.scrollTo({ top: 0 }))
+      return
+    }
+    const id = openId
+    if (!id) return
+    setNotes(await window.island.notesEdit(id, text))
+    closeEditor()
+  }
+
+  /** 卡片右键：在岛内弹出便签自己的菜单，不再冒泡到岛根节点的应用菜单 */
+  const openNoteMenu = (e: React.MouseEvent, n: Note): void => {
+    e.preventDefault()
+    e.stopPropagation()
+    const rect = panelRef.current?.getBoundingClientRect()
+    if (!rect) return
+    // clientX/Y 与 rect 都是缩放后的视觉 px；菜单用绝对定位写在 zoom 0.75 的容器里，除以 ZOOM
+    const x = (e.clientX - rect.left) / ZOOM
+    const y = (e.clientY - rect.top) / ZOOM
+    const w = panelRef.current?.clientWidth ?? 0
+    const h = panelRef.current?.clientHeight ?? 0
+    setMenu({
+      id: n.id,
+      x: Math.max(4, Math.min(x, w - 104)),
+      y: Math.max(4, Math.min(y, h - 150))
+    })
+  }
+
+  const copyNote = (n: Note): void => {
+    void window.island.clipboardWriteText(n.text)
+    setMenu(null)
+  }
+
+  // 输入框即搜索框：按正文子串过滤（不区分大小写）
+  const q = draft.trim().toLowerCase()
+  const sorted = [...notes]
+    .filter((n) => !q || n.text.toLowerCase().includes(q))
+    .sort((a, b) => {
+      const pa = a.pinned ? 1 : 0
+      const pb = b.pinned ? 1 : 0
+      if (pa !== pb) return pb - pa
+      return b.createdAt - a.createdAt
+    })
+  const current = openId ? notes.find((n) => n.id === openId) : undefined
+
+  // ---------- 整页编辑（新建与编辑共用） ----------
+  if (creating || current) {
+    return (
+      <div className="note-editor">
+        <div className="note-editor-head">
+          <button
+            type="button"
+            className="note-editor-back"
+            title="返回便签墙"
+            aria-label="返回便签墙"
+            onClick={closeEditor}
+          >
+            ‹ 返回
+          </button>
+          <span className="note-editor-title">
+            <IcoPencil />
+            {creating ? '新建便签' : '编辑便签'}
+          </span>
+          {!creating && current && <span className="note-editor-time">{fmtNoteTime(current.createdAt)}</span>}
+        </div>
+        <div className="note-editor-field">
+          <textarea
+            ref={editRef}
+            className="note-editor-input"
+            value={editDraft}
+            placeholder="写点什么…回车保存"
+            aria-label={creating ? '新建随手记' : '编辑随手记'}
+            onChange={(e) => setEditDraft(e.target.value)}
+            onCompositionStart={() => {
+              composingRef.current = true
+            }}
+            onCompositionEnd={onCompositionEnd}
+            onKeyDown={(e) => {
+              e.stopPropagation()
+              if (e.key === 'Enter' && !e.shiftKey) {
+                if (composingRef.current || e.nativeEvent.isComposing) {
+                  // 组合中的 Enter 交给输入法确认候选；只挡随后补进来的换行，组合结束后再保存
+                  markPendingEnter(() => void saveEdit())
+                  blockLineBreakSoon()
+                  return
+                }
+                e.preventDefault()
+                void saveEdit()
+              }
+              if (e.key === 'Escape') {
+                e.stopPropagation() // Esc 另有「收起岛」的全局监听，编辑框内只取消编辑
+                closeEditor()
+              }
+            }}
+          />
+          <CaretBar target={editRef} />
+        </div>
+        <div className="note-editor-actions">
+          {!creating && current && (
+            <>
+              <button
+                type="button"
+                className={`note-editor-pin ${current.pinned ? 'on' : ''}`}
+                title={current.pinned ? '取消置顶' : '置顶'}
+                aria-label={current.pinned ? '取消置顶' : '置顶'}
+                aria-pressed={!!current.pinned}
+                onClick={() => void togglePin(current.id)}
+              >
+                <IcoPin />
+                <span>{current.pinned ? '取消置顶' : '置顶'}</span>
+              </button>
+              <button
+                type="button"
+                className="note-editor-del"
+                title="删除"
+                aria-label="删除这条随手记"
+                onClick={() => void remove(current.id)}
+              >
+                <span className="note-editor-del-x">×</span>
+                <span>删除</span>
+              </button>
+            </>
+          )}
+          <button type="button" className="note-editor-save" onClick={() => void saveEdit()}>
+            保存
+          </button>
+        </div>
+      </div>
+    )
+  }
+
+  // ---------- 便签墙 ----------
   return (
-    <div className="note-panel">
+    <div className="note-panel" ref={panelRef}>
+      {/* 输入框即搜索框：打字实时过滤便签墙；回车带着标题进整页编辑，Shift+回车换行 */}
       <div className="note-add">
-        <textarea
-          className="note-input"
-          value={draft}
-          rows={2}
-          placeholder="记点什么…（回车保存）"
-          aria-label="写一条随手记"
-          onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={(e) => {
-            // 拦住冒泡：岛根节点见到 Enter/空格会 toggle() 收起岛（US-036 踩坑）
-            e.stopPropagation()
-            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-              e.preventDefault()
-              void add()
-            }
-          }}
-        />
-        <button type="button" className="note-add-btn" title="保存" aria-label="保存随手记" onClick={() => void add()}>
-          +
+        <div className="note-field">
+          <textarea
+            ref={inputRef}
+            className="note-input"
+            rows={1}
+            value={draft}
+            placeholder="写点什么…回车编辑"
+            aria-label="写标题，回车进入编辑，Shift+回车换行；输入时同时过滤便签"
+            onChange={(e) => setDraft(e.target.value)}
+            onCompositionStart={() => {
+              composingRef.current = true
+            }}
+            onCompositionEnd={onCompositionEnd}
+            onKeyDown={(e) => {
+              // 拦住冒泡：岛根节点见到 Enter/空格会 toggle() 收起岛（US-036 踩坑）
+              e.stopPropagation()
+              if (e.key === 'Enter' && !e.shiftKey) {
+                if (composingRef.current || e.nativeEvent.isComposing) {
+                  // 输入法组合中：Enter 先确认候选；组合结束后再带着标题进编辑页
+                  markPendingEnter(composeFromInput)
+                  blockLineBreakSoon()
+                  return
+                }
+                e.preventDefault()
+                composeFromInput()
+              }
+              if (e.key === 'Escape') {
+                e.stopPropagation() // 岛根节点把 Esc 当收起；这里只清空输入
+                setDraft('')
+              }
+            }}
+          />
+          <CaretBar target={inputRef} />
+        </div>
+        <button
+          type="button"
+          className="note-compose-btn"
+          title="新建便签"
+          aria-label="新建便签"
+          onClick={() => startCompose()}
+        >
+          ＋
         </button>
       </div>
-      <ul className="note-list" ref={listRef}>
-        {sorted.length === 0 && <li className="note-empty">还没有随手记，想到什么就写下来</li>}
+      <div className={`note-wall ${sorted.length === 0 ? 'empty' : ''}`} ref={wallRef}>
         {sorted.map((n) => (
-          <li key={n.id} className="note-item">
-            <div className="note-body">
-              <span className="note-text">{n.text}</span>
+          <button
+            type="button"
+            key={n.id}
+            className={`note-sticky c${noteColorIndex(n.id)} ${n.pinned ? 'pinned' : ''}`}
+            title={n.text}
+            aria-label={`打开随手记：${n.text}`}
+            onClick={() => openNote(n)}
+            onContextMenu={(e) => openNoteMenu(e, n)}
+          >
+            <span className="note-text">{n.text}</span>
+            <span className="note-foot">
               <span className="note-time">{fmtNoteTime(n.createdAt)}</span>
-            </div>
-            <button
-              type="button"
-              className="note-del"
-              title="删除"
-              aria-label={`删除随手记 ${n.text}`}
-              onClick={() => void remove(n.id)}
-            >
-              ×
-            </button>
-          </li>
+              {n.pinned && (
+                <span className="note-pin-mark" title="已置顶">
+                  <IcoPin />
+                </span>
+              )}
+            </span>
+          </button>
         ))}
-      </ul>
+        {sorted.length === 0 && (
+          <div className="note-empty">
+            {q ? '没有匹配 · 回车进入编辑' : '还没有随手记，想到什么就写下来'}
+          </div>
+        )}
+      </div>
+      {menu &&
+        (() => {
+          const n = notes.find((x) => x.id === menu.id)
+          if (!n) return null
+          return (
+            <div
+              ref={menuRef}
+              className="note-menu"
+              style={{ left: menu.x, top: menu.y }}
+              role="menu"
+              aria-label="便签操作"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <button type="button" role="menuitem" onClick={() => openNote(n)}>
+                编辑
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  void togglePin(n.id)
+                  setMenu(null)
+                }}
+              >
+                {n.pinned ? '取消置顶' : '置顶'}
+              </button>
+              <button type="button" role="menuitem" onClick={() => copyNote(n)}>
+                复制
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="danger"
+                onClick={() => {
+                  void remove(n.id)
+                  setMenu(null)
+                }}
+              >
+                删除
+              </button>
+            </div>
+          )
+        })()}
     </div>
   )
 }
