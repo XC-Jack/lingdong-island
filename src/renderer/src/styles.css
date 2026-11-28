@@ -1876,17 +1876,73 @@ body {
   background: color-mix(in srgb, var(--ink-1) 8%, transparent);
 }
 
-/* 搜索态：输入区位置换成搜索框，保持页面高度不跳 */
-.note-searchbar {
+/* 搜索态：输入区位置换成「搜索框 + 右侧新建」，保持页面高度不跳（SPEC-quick-notes-input-menu）
+   2026-11-28 用户嫌旧搜索条丑：改成内凹底色 + 聚焦描边，右侧单独一颗实心「＋」进编辑页 */
+.note-searchrow {
   flex: none;
   display: flex;
   align-items: center;
   gap: 8px;
+  animation: note-search-in 140ms ease-out;
+}
+
+@keyframes note-search-in {
+  from {
+    opacity: 0.4;
+    transform: translateY(-2px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.note-searchbar {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
   height: 46px;
-  padding: 0 12px;
-  border-radius: 12px;
-  background: var(--surface-1);
+  padding: 0 10px 0 12px;
+  border: 1px solid color-mix(in srgb, var(--ink-1) 9%, transparent);
+  border-radius: 13px;
+  background: color-mix(in srgb, var(--ink-1) 5%, var(--surface-1));
+  box-shadow: inset 0 1px 2px color-mix(in srgb, var(--ink-1) 5%, transparent);
   color: var(--ink-4);
+  transition:
+    border-color 140ms ease,
+    box-shadow 140ms ease;
+}
+
+.note-searchbar:focus-within {
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
+/* 搜索框右侧的「＋」：实心强调色圆钮，点一下进整页编辑 */
+.note-compose-btn {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: 18px;
+  line-height: 1;
+  font-family: inherit;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 140ms ease;
+}
+
+.note-compose-btn:hover {
+  background: var(--accent-hover);
 }
 
 .note-searchbar > svg {

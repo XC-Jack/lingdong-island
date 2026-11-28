@@ -332,11 +332,36 @@ try {
     await sleep(450)
     const empty = await cdp(wsUrl, `document.querySelector('.note-empty')?.textContent || ''`)
     ok('N9d 无匹配显示提示', empty === '没有匹配的随手记', empty)
+    // 搜索框右侧的 ×：有词先清空（仍停在搜索态），空词再点一次才退出
     await cdp(wsUrl, `document.querySelector('.note-search-clear')?.click(); true`)
-    await sleep(450)
+    await sleep(350)
+    const stillSearch = await cdp(wsUrl, `!!document.querySelector('.note-search-input')`)
+    const clearedCount = await cdp(wsUrl, `document.querySelectorAll('.note-sticky').length`)
+    ok('N9e 点 × 清空关键词、仍停在搜索态', stillSearch === true && clearedCount === 3, `卡片 ${clearedCount}，搜索态 ${stillSearch}`)
+    await cdp(wsUrl, `document.querySelector('.note-search-clear')?.click(); true`)
+    await sleep(350)
     const count = await cdp(wsUrl, `document.querySelectorAll('.note-sticky').length`)
     const composerBack = await cdp(wsUrl, `!!document.querySelector('.note-input')`)
-    ok('N9e 关闭搜索恢复全部与输入区', count === 3 && composerBack === true, `卡片 ${count}，输入区 ${composerBack}`)
+    ok('N9f 空词时再点 × 退出搜索、恢复输入区', count === 3 && composerBack === true, `卡片 ${count}，输入区 ${composerBack}`)
+    // 搜索框右侧的「＋」：直接进整页编辑新建
+    await cdp(wsUrl, `document.querySelector('.note-search-toggle')?.click(); true`)
+    await sleep(350)
+    await cdp(wsUrl, `document.querySelector('.note-compose-btn')?.click(); true`)
+    await sleep(450)
+    const title = await cdp(wsUrl, `document.querySelector('.note-editor-title')?.textContent || ''`)
+    ok('N9g 搜索框右侧＋进入新建便签', String(title).includes('新建便签'), title)
+    await cdp(wsUrl, `(() => {
+      const el = document.querySelector('.note-editor-input')
+      const s = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set
+      s.call(el, '从搜索新建的便签')
+      el.dispatchEvent(new Event('input', { bubbles: true }))
+      el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+      return true
+    })()`)
+    await sleep(650)
+    const newFirst = await cdp(wsUrl, `document.querySelector('.note-text')?.textContent || ''`)
+    const afterCreate = await cdp(wsUrl, `document.querySelectorAll('.note-sticky').length`)
+    ok('N9h 新建便签保存后出现在墙上', newFirst === '从搜索新建的便签' && afterCreate === 4, `首条 ${newFirst}，共 ${afterCreate}`)
   }
 
   // ===== N10 便签墙形态 =====
@@ -358,6 +383,24 @@ try {
     ok('N10f 输入行没有加号按钮', plus === 0, `实际 ${plus}`)
     const toggleInRow = await cdp(wsUrl, `!!document.querySelector('.note-add .note-search-toggle')`)
     ok('N10g 搜索开关在输入行右侧', toggleInRow === true)
+
+    // 输入法组合中按 Enter：不能插换行，compositionend 后应自动保存
+    await cdp(wsUrl, `(() => {
+      const el = document.querySelector('.note-input')
+      el.focus()
+      const s = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set
+      el.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+      s.call(el, '组合输入测试')
+      el.dispatchEvent(new Event('input', { bubbles: true }))
+      el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+      el.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '组合输入测试' }))
+      return true
+    })()`)
+    await sleep(800)
+    const composerValue = await cdp(wsUrl, `document.querySelector('.note-input')?.value ?? '<none>'`)
+    ok('N10h 组合中的 Enter 不插换行', !String(composerValue).includes('\n'), JSON.stringify(composerValue))
+    const compSaved = await cdp(wsUrl, `Array.from(document.querySelectorAll('.note-text')).some(e => e.textContent === '组合输入测试')`)
+    ok('N10i 组合结束后自动保存', compSaved === true)
   }
 
   // ===== N12 便签右键菜单 =====

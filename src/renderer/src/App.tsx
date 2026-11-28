@@ -1483,13 +1483,86 @@ function NotePanel({ onCount }: { onCount: (n: number) => void }): React.JSX.Ele
   const [searchOpen, setSearchOpen] = useState(false)
   // 正在整页编辑的条目 id + 草稿；null 表示停在便签墙
   const [openId, setOpenId] = useState<string | null>(null)
+  // 新建便签也走同一个编辑页（搜索框右侧的「＋」进入）
+  const [creating, setCreating] = useState(false)
   const [editDraft, setEditDraft] = useState('')
   // 便签右键菜单：坐标是相对 .note-panel 的布局 px（已除以 ZOOM）
   const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null)
+  // 输入法：组合期间的 Enter 是「确认候选」，不能直接保存，也不能让它插换行；
+  // 挡掉默认行为，等 compositionend 把最终文本写进 state 后再保存（2026-11-28 实测：
+  // 组合中按 Enter 会插一个换行且不保存，用户报「回车换行」）。
+  const composingRef = useRef(false)
+  // Enter 在组合期间按下时要执行的保存动作（新建/编辑共用一套输入法处理）
+  const pendingActionRef = useRef<(() => void) | null>(null)
+  const pendingTimerRef = useRef<number | null>(null)
+  const fallbackTimerRef = useRef<number | null>(null)
+  // 组合结束后的那一次换行插入（Enter 的默认动作）要挡掉，否则清空输入框后又冒出一个换行
+  const blockLineBreakRef = useRef(false)
+  const blockTimerRef = useRef<number | null>(null)
   const editRef = useRef<HTMLTextAreaElement | null>(null)
   const wallRef = useRef<HTMLDivElement | null>(null)
   const panelRef = useRef<HTMLDivElement | null>(null)
   const menuRef = useRef<HTMLDivElement | null>(null)
+
+  // 组合期间收到 Enter：记下要做的保存动作，等组合结束再执行；1.5s 内没结束就作废。
+  // 另外 250ms 时兜底：有些输入法不补 compositionend，但组合已经结束（composingRef 已复位），
+  // 这时直接保存；仍在组合中就继续等，不误存候选词。
+  const markPendingEnter = (after: () => void): void => {
+    pendingActionRef.current = after
+    if (pendingTimerRef.current !== null) window.clearTimeout(pendingTimerRef.current)
+    if (fallbackTimerRef.current !== null) window.clearTimeout(fallbackTimerRef.current)
+    fallbackTimerRef.current = window.setTimeout(() => {
+      fallbackTimerRef.current = null
+      if (!pendingActionRef.current || composingRef.current) return
+      const run = pendingActionRef.current
+      pendingActionRef.current = null
+      window.setTimeout(run, 0)
+    }, 250)
+    pendingTimerRef.current = window.setTimeout(() => {
+      pendingActionRef.current = null
+      pendingTimerRef.current = null
+    }, 1500)
+  }
+
+  // 组合中按 Enter 后，浏览器还会补一次「插入换行」的 beforeinput；只挡它，不挡输入法提交。
+  // 用原生捕获监听：React 的 onBeforeInput 对 textarea 的 insertLineBreak 实测不触发。
+  const blockLineBreakSoon = (): void => {
+    blockLineBreakRef.current = true
+    if (blockTimerRef.current !== null) window.clearTimeout(blockTimerRef.current)
+    blockTimerRef.current = window.setTimeout(() => {
+      blockLineBreakRef.current = false
+      blockTimerRef.current = null
+    }, 400)
+  }
+
+  useEffect(() => {
+    const onBefore = (e: Event): void => {
+      const type = (e as InputEvent).inputType
+      if (blockLineBreakRef.current && (type === 'insertLineBreak' || type === 'insertParagraph')) {
+        e.preventDefault()
+        blockLineBreakRef.current = false
+      }
+    }
+    document.addEventListener('beforeinput', onBefore, true)
+    return () => document.removeEventListener('beforeinput', onBefore, true)
+  }, [])
+
+  const onCompositionEnd = (): void => {
+    composingRef.current = false
+    const action = pendingActionRef.current
+    if (!action) return
+    pendingActionRef.current = null
+    if (pendingTimerRef.current !== null) {
+      window.clearTimeout(pendingTimerRef.current)
+      pendingTimerRef.current = null
+    }
+    if (fallbackTimerRef.current !== null) {
+      window.clearTimeout(fallbackTimerRef.current)
+      fallbackTimerRef.current = null
+    }
+    // 让 React 先吃掉 compositionend 之后的最终 input，再保存
+    window.setTimeout(action, 0)
+  }
 
   useEffect(() => {
     let alive = true
@@ -1505,14 +1578,14 @@ function NotePanel({ onCount }: { onCount: (n: number) => void }): React.JSX.Ele
     onCount(notes.length)
   }, [notes.length, onCount])
 
-  // 进入编辑页时聚焦并全选（与待办双击改名一致）
+  // 进入编辑页（含新建）时聚焦并全选（与待办双击改名一致）
   useEffect(() => {
-    if (!openId) return
+    if (!openId && !creating) return
     const el = editRef.current
     if (!el) return
     el.focus()
     el.select()
-  }, [openId])
+  }, [openId, creating])
 
   // 右键菜单：点菜单外或 Esc 关闭；Esc 用捕获阶段，避免触发岛根节点的收起
   useEffect(() => {
@@ -1546,9 +1619,14 @@ function NotePanel({ onCount }: { onCount: (n: number) => void }): React.JSX.Ele
     })
   }
 
+  const closeEditor = (): void => {
+    setOpenId(null)
+    setCreating(false)
+  }
+
   const remove = async (id: string): Promise<void> => {
     setNotes(await window.island.notesRemove(id))
-    setOpenId(null)
+    closeEditor()
   }
 
   const togglePin = async (id: string): Promise<void> => {
@@ -1559,21 +1637,38 @@ function NotePanel({ onCount }: { onCount: (n: number) => void }): React.JSX.Ele
     setSearchOpen(false)
     setQuery('')
     setMenu(null)
+    setCreating(false)
     setEditDraft(n.text)
     setOpenId(n.id)
   }
 
+  /** 搜索框右侧的「＋」：直接进整页编辑，写完统一保存（SPEC-quick-notes-input-menu） */
+  const startCompose = (): void => {
+    setSearchOpen(false)
+    setQuery('')
+    setMenu(null)
+    setOpenId(null)
+    setEditDraft('')
+    setCreating(true)
+  }
+
   const saveEdit = async (): Promise<void> => {
-    const id = openId
-    if (!id) return
     const text = editDraft.trim()
-    // 清空后保存 = 取消，不删原文
+    // 空白不入库：新建等于放弃，编辑等于取消（不删原文）
     if (!text) {
-      setOpenId(null)
+      closeEditor()
       return
     }
+    if (creating) {
+      setNotes(await window.island.notesAdd(text))
+      closeEditor()
+      requestAnimationFrame(() => wallRef.current?.scrollTo({ top: 0 }))
+      return
+    }
+    const id = openId
+    if (!id) return
     setNotes(await window.island.notesEdit(id, text))
-    setOpenId(null)
+    closeEditor()
   }
 
   const closeSearch = (): void => {
@@ -1615,8 +1710,8 @@ function NotePanel({ onCount }: { onCount: (n: number) => void }): React.JSX.Ele
     })
   const current = openId ? notes.find((n) => n.id === openId) : undefined
 
-  // ---------- 整页编辑 ----------
-  if (current) {
+  // ---------- 整页编辑（新建与编辑共用） ----------
+  if (creating || current) {
     return (
       <div className="note-editor">
         <div className="note-editor-head">
@@ -1625,57 +1720,71 @@ function NotePanel({ onCount }: { onCount: (n: number) => void }): React.JSX.Ele
             className="note-editor-back"
             title="返回便签墙"
             aria-label="返回便签墙"
-            onClick={() => setOpenId(null)}
+            onClick={closeEditor}
           >
             ‹ 返回
           </button>
           <span className="note-editor-title">
             <IcoPencil />
-            编辑便签
+            {creating ? '新建便签' : '编辑便签'}
           </span>
-          <span className="note-editor-time">{fmtNoteTime(current.createdAt)}</span>
+          {!creating && current && <span className="note-editor-time">{fmtNoteTime(current.createdAt)}</span>}
         </div>
         <textarea
           ref={editRef}
           className="note-editor-input"
           value={editDraft}
-          placeholder="写点什么…"
-          aria-label="编辑随手记"
+          placeholder="写点什么…回车保存"
+          aria-label={creating ? '新建随手记' : '编辑随手记'}
           onChange={(e) => setEditDraft(e.target.value)}
+          onCompositionStart={() => {
+            composingRef.current = true
+          }}
+          onCompositionEnd={onCompositionEnd}
           onKeyDown={(e) => {
             e.stopPropagation()
-            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+            if (e.key === 'Enter' && !e.shiftKey) {
+              if (composingRef.current || e.nativeEvent.isComposing) {
+                // 组合中的 Enter 交给输入法确认候选；只挡随后补进来的换行，组合结束后再保存
+                markPendingEnter(() => void saveEdit())
+                blockLineBreakSoon()
+                return
+              }
               e.preventDefault()
               void saveEdit()
             }
             if (e.key === 'Escape') {
               e.stopPropagation() // Esc 另有「收起岛」的全局监听，编辑框内只取消编辑
-              setOpenId(null)
+              closeEditor()
             }
           }}
         />
         <div className="note-editor-actions">
-          <button
-            type="button"
-            className={`note-editor-pin ${current.pinned ? 'on' : ''}`}
-            title={current.pinned ? '取消置顶' : '置顶'}
-            aria-label={current.pinned ? '取消置顶' : '置顶'}
-            aria-pressed={!!current.pinned}
-            onClick={() => void togglePin(current.id)}
-          >
-            <IcoPin />
-            <span>{current.pinned ? '取消置顶' : '置顶'}</span>
-          </button>
-          <button
-            type="button"
-            className="note-editor-del"
-            title="删除"
-            aria-label="删除这条随手记"
-            onClick={() => void remove(current.id)}
-          >
-            <span className="note-editor-del-x">×</span>
-            <span>删除</span>
-          </button>
+          {!creating && current && (
+            <>
+              <button
+                type="button"
+                className={`note-editor-pin ${current.pinned ? 'on' : ''}`}
+                title={current.pinned ? '取消置顶' : '置顶'}
+                aria-label={current.pinned ? '取消置顶' : '置顶'}
+                aria-pressed={!!current.pinned}
+                onClick={() => void togglePin(current.id)}
+              >
+                <IcoPin />
+                <span>{current.pinned ? '取消置顶' : '置顶'}</span>
+              </button>
+              <button
+                type="button"
+                className="note-editor-del"
+                title="删除"
+                aria-label="删除这条随手记"
+                onClick={() => void remove(current.id)}
+              >
+                <span className="note-editor-del-x">×</span>
+                <span>删除</span>
+              </button>
+            </>
+          )}
           <button type="button" className="note-editor-save" onClick={() => void saveEdit()}>
             保存
           </button>
@@ -1688,29 +1797,41 @@ function NotePanel({ onCount }: { onCount: (n: number) => void }): React.JSX.Ele
   return (
     <div className="note-panel" ref={panelRef}>
       {searchOpen ? (
-        <div className="note-searchbar">
-          <IcoSearch />
-          <input
-            type="search"
-            className="note-search-input"
-            value={query}
-            autoFocus
-            placeholder="搜索随手记…"
-            aria-label="搜索随手记"
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => {
-              e.stopPropagation()
-              if (e.key === 'Escape') closeSearch()
-            }}
-          />
+        <div className="note-searchrow">
+          <div className="note-searchbar">
+            <IcoSearch />
+            <input
+              type="search"
+              className="note-search-input"
+              value={query}
+              autoFocus
+              placeholder="搜索随手记…"
+              aria-label="搜索随手记"
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => {
+                e.stopPropagation()
+                if (e.key === 'Escape') closeSearch()
+              }}
+            />
+            <button
+              type="button"
+              className="note-search-clear"
+              title={query ? '清空搜索' : '关闭搜索'}
+              aria-label={query ? '清空搜索' : '关闭搜索'}
+              onClick={() => (query ? setQuery('') : closeSearch())}
+            >
+              ×
+            </button>
+          </div>
+          {/* 搜索框右侧的「＋」：不回到添加行，直接进整页编辑 */}
           <button
             type="button"
-            className="note-search-clear"
-            title="关闭搜索"
-            aria-label="关闭搜索"
-            onClick={closeSearch}
+            className="note-compose-btn"
+            title="新建便签"
+            aria-label="新建便签"
+            onClick={startCompose}
           >
-            ×
+            ＋
           </button>
         </div>
       ) : (
@@ -1722,10 +1843,20 @@ function NotePanel({ onCount }: { onCount: (n: number) => void }): React.JSX.Ele
             placeholder="写点什么…回车保存"
             aria-label="写一条随手记"
             onChange={(e) => setDraft(e.target.value)}
+            onCompositionStart={() => {
+              composingRef.current = true
+            }}
+            onCompositionEnd={onCompositionEnd}
             onKeyDown={(e) => {
               // 拦住冒泡：岛根节点见到 Enter/空格会 toggle() 收起岛（US-036 踩坑）
               e.stopPropagation()
-              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+              if (e.key === 'Enter' && !e.shiftKey) {
+                if (composingRef.current || e.nativeEvent.isComposing) {
+                  // 输入法组合中：Enter 先确认候选；只挡随后补进来的换行，组合结束后再保存
+                  markPendingEnter(() => void add())
+                  blockLineBreakSoon()
+                  return
+                }
                 e.preventDefault()
                 void add()
               }
