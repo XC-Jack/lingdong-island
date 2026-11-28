@@ -7,7 +7,7 @@
 // N6 重启后记录仍在
 // N7 编辑页：Enter 保存 / Esc 取消 / 清空保存不生效
 // N8 编辑页置顶 / 取消置顶：排序、卡片样式、落盘
-// N9 输入框即搜索：实时过滤、大小写、中文子串、无匹配回车直接添加、Esc 清空、＋ 新建
+// N9 输入框即搜索 + 标题回车进编辑：实时过滤、大小写、中文子串、无匹配提示、Esc 清空、＋ 新建
 // N10 便签墙形态：两列、无小图标、编辑按钮 ≥40px、输入行只有输入框和＋
 // N11 便签右键菜单：编辑/置顶/复制/删除、点外面关闭
 // N12 页面管理里能取消随手记页；重启不复活（noteIntro 挡住重复补入）
@@ -103,18 +103,27 @@ async function ensureGrid(wsUrl) {
   }
 }
 
-/** 在随手记输入框里打字并回车 */
+/** 在随手记输入框里写标题并回车（进编辑页），再在编辑页回车保存 */
 async function typeAndEnter(wsUrl, text) {
-  return cdp(wsUrl, `(() => {
+  const r = await cdp(wsUrl, `(() => {
     const el = document.querySelector('.note-input')
     if (!el) return 'no-input'
     el.focus()
-    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
     setter.call(el, ${JSON.stringify(text)})
     el.dispatchEvent(new Event('input', { bubbles: true }))
     el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
     return 'ok'
   })()`)
+  if (r !== 'ok') return r
+  await sleep(350)
+  const saved = await cdp(wsUrl, `(() => {
+    const el = document.querySelector('.note-editor-input')
+    if (!el) return false
+    el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+    return true
+  })()`)
+  return saved ? 'ok' : 'no-editor'
 }
 
 const prefsBackup = existsSync(PREFS) ? readFileSync(PREFS, 'utf8') : null
@@ -157,7 +166,7 @@ try {
   // ===== N3 回车新增 =====
   {
     const r = await typeAndEnter(wsUrl, '第一个想法：做一个随手记 MVP')
-    ok('N3a 输入框里回车能触发保存', r === 'ok', String(r))
+    ok('N3a 标题回车进编辑页、编辑页回车保存', r === 'ok', String(r))
     await sleep(700)
     const items = await cdp(wsUrl, `document.querySelectorAll('.note-sticky').length`)
     ok('N3b 便签墙新增 1 条', items === 1, `实际 ${items}`)
@@ -305,51 +314,75 @@ try {
     ok('N8g 取消置顶后恢复时间排序', first === '第二个想法：先给用户看形态', first)
   }
 
-  // ===== N9 输入框即搜索（SPEC-quick-notes-unified-input） =====
+  // ===== N9 输入框即搜索 + 标题回车进编辑（SPEC-quick-notes-unified-input / title-compose） =====
   {
-    // 先加一条带英文的便签，供大小写过滤用（回车同时验证「输入即添加」）
-    await typeAndEnter(wsUrl, 'MVP idea')
-    await sleep(650)
-    let count = await cdp(wsUrl, `document.querySelectorAll('.note-sticky').length`)
-    ok('N9a 输入框回车保存后墙上有 3 条', count === 3, `实际 ${count}`)
     const noSearchUI = await cdp(wsUrl, `!document.querySelector('.note-search-toggle') && !document.querySelector('.note-search-input')`)
-    ok('N9b 输入框即搜索，没有单独的搜索图标/搜索框', noSearchUI === true)
+    ok('N9a 输入框即搜索，没有单独的搜索图标/搜索框', noSearchUI === true)
 
     const setInput = (text) => cdp(wsUrl, `(() => {
       const el = document.querySelector('.note-input')
-      const s = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set
+      const s = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
       s.call(el, ${JSON.stringify(text)})
       el.dispatchEvent(new Event('input', { bubbles: true }))
       return true
     })()`)
-
-    await setInput('mvp')
-    await sleep(400)
-    let texts = await cdp(wsUrl, `Array.from(document.querySelectorAll('.note-text')).map(e => e.textContent).join('|')`)
-    ok('N9c 打字实时过滤（大小写不敏感）', texts === 'MVP idea', texts)
-    await setInput('第二个')
-    await sleep(400)
-    texts = await cdp(wsUrl, `Array.from(document.querySelectorAll('.note-text')).map(e => e.textContent).join('|')`)
-    ok('N9d 中文子串过滤', texts === '第二个想法：先给用户看形态', texts)
-    await setInput('绝对不存在的词')
-    await sleep(400)
-    const empty = await cdp(wsUrl, `document.querySelector('.note-empty')?.textContent || ''`)
-    ok('N9e 无匹配时提示「回车保存为便签」', empty === '没有匹配 · 回车保存为便签', empty)
-
-    // 无匹配时直接回车 = 直接添加
-    await setInput('无匹配时回车直接添加')
-    await sleep(300)
-    await cdp(wsUrl, `(() => {
+    const enterInput = () => cdp(wsUrl, `(() => {
       const el = document.querySelector('.note-input')
       el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
       return true
     })()`)
+    const enterEditor = () => cdp(wsUrl, `(() => {
+      const el = document.querySelector('.note-editor-input')
+      if (!el) return false
+      el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+      return true
+    })()`)
+    const editorValue = () => cdp(wsUrl, `document.querySelector('.note-editor-input')?.value ?? '<none>'`)
+
+    // 标题回车 → 进编辑页（不直接落盘）
+    await setInput('MVP idea')
+    await sleep(250)
+    await enterInput()
+    await sleep(450)
+    const editorOpen = await cdp(wsUrl, `!!document.querySelector('.note-editor-input')`)
+    const titleVal = await editorValue()
+    ok('N9b 标题回车进入整页编辑页，标题带过去', editorOpen === true && titleVal === 'MVP idea', String(titleVal))
+    const fileDuring = JSON.parse(readFileSync(NOTES, 'utf8'))
+    ok('N9c 标题回车不直接落盘（文件仍是 2 条）', fileDuring?.notes?.length === 2, JSON.stringify(fileDuring?.notes?.length))
+    // 编辑页回车保存
+    ok('N9d 编辑页回车触发保存', (await enterEditor()) === true)
+    await sleep(700)
+    let count = await cdp(wsUrl, `document.querySelectorAll('.note-sticky').length`)
+    let first = await cdp(wsUrl, `document.querySelector('.note-text')?.textContent || ''`)
+    ok('N9e 保存后新便签在墙顶、输入框清空', count === 3 && first === 'MVP idea', `卡片 ${count}，首条 ${first}`)
+
+    // 打字实时过滤
+    await setInput('mvp')
+    await sleep(400)
+    let texts = await cdp(wsUrl, `Array.from(document.querySelectorAll('.note-text')).map(e => e.textContent).join('|')`)
+    ok('N9f 打字实时过滤（大小写不敏感）', texts === 'MVP idea', texts)
+    await setInput('第二个')
+    await sleep(400)
+    texts = await cdp(wsUrl, `Array.from(document.querySelectorAll('.note-text')).map(e => e.textContent).join('|')`)
+    ok('N9g 中文子串过滤', texts === '第二个想法：先给用户看形态', texts)
+    await setInput('绝对不存在的词')
+    await sleep(400)
+    const empty = await cdp(wsUrl, `document.querySelector('.note-empty')?.textContent || ''`)
+    ok('N9h 无匹配时提示「回车进入编辑」', empty === '没有匹配 · 回车进入编辑', empty)
+
+    // 无匹配时回车 = 带着标题进编辑页
+    await setInput('无匹配时回车进入编辑')
+    await sleep(250)
+    await enterInput()
+    await sleep(450)
+    const noMatchTitle = await editorValue()
+    ok('N9i 无匹配时回车带着标题进编辑页', noMatchTitle === '无匹配时回车进入编辑', String(noMatchTitle))
+    await enterEditor()
     await sleep(700)
     count = await cdp(wsUrl, `document.querySelectorAll('.note-sticky').length`)
+    first = await cdp(wsUrl, `document.querySelector('.note-text')?.textContent || ''`)
     const draft = await cdp(wsUrl, `document.querySelector('.note-input')?.value ?? '<none>'`)
-    const first = await cdp(wsUrl, `document.querySelector('.note-text')?.textContent || ''`)
-    ok('N9f 没有匹配时回车直接添加，输入框清空、过滤解除',
-      count === 4 && draft === '' && first === '无匹配时回车直接添加',
+    ok('N9j 保存后输入框清空、过滤解除', count === 4 && draft === '' && first === '无匹配时回车进入编辑',
       `卡片 ${count}，输入 ${JSON.stringify(draft)}，首条 ${first}`)
 
     // Esc 清空输入、恢复完整列表
@@ -363,13 +396,14 @@ try {
     await sleep(350)
     count = await cdp(wsUrl, `document.querySelectorAll('.note-sticky').length`)
     const escDraft = await cdp(wsUrl, `document.querySelector('.note-input')?.value ?? '<none>'`)
-    ok('N9g Esc 清空输入、恢复完整列表', count === 4 && escDraft === '', `卡片 ${count}，输入 ${JSON.stringify(escDraft)}`)
+    ok('N9k Esc 清空输入、恢复完整列表', count === 4 && escDraft === '', `卡片 ${count}，输入 ${JSON.stringify(escDraft)}`)
 
-    // 右侧「＋」：直接进整页新建
+    // 右侧「＋」：直接进空的新建便签
     await cdp(wsUrl, `document.querySelector('.note-compose-btn')?.click(); true`)
     await sleep(450)
     const title = await cdp(wsUrl, `document.querySelector('.note-editor-title')?.textContent || ''`)
-    ok('N9h 输入框右侧＋进入新建便签', String(title).includes('新建便签'), title)
+    const emptyEditor = await editorValue()
+    ok('N9l 输入框右侧＋进入空的新建便签', String(title).includes('新建便签') && emptyEditor === '', `${title} / ${JSON.stringify(emptyEditor)}`)
     await cdp(wsUrl, `(() => {
       const el = document.querySelector('.note-editor-input')
       const s = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set
@@ -381,7 +415,7 @@ try {
     await sleep(650)
     const newFirst = await cdp(wsUrl, `document.querySelector('.note-text')?.textContent || ''`)
     const afterCreate = await cdp(wsUrl, `document.querySelectorAll('.note-sticky').length`)
-    ok('N9i 新建便签保存后出现在墙上', newFirst === '从搜索新建的便签' && afterCreate === 5, `首条 ${newFirst}，共 ${afterCreate}`)
+    ok('N9m 新建便签保存后出现在墙上', newFirst === '从搜索新建的便签' && afterCreate === 5, `首条 ${newFirst}，共 ${afterCreate}`)
   }
 
   // ===== N10 便签墙形态 =====
@@ -404,11 +438,11 @@ try {
     const toggleInRow = await cdp(wsUrl, `!document.querySelector('.note-search-toggle') && !!document.querySelector('.note-add .note-compose-btn')`)
     ok('N10g 输入行只有输入框和右侧＋（没有搜索图标）', toggleInRow === true)
 
-    // 输入法组合中按 Enter：不能插换行，compositionend 后应自动保存
+    // 输入法组合中按 Enter：不能插换行，compositionend 后带着完整标题进编辑页
     await cdp(wsUrl, `(() => {
       const el = document.querySelector('.note-input')
       el.focus()
-      const s = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set
+      const s = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
       el.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
       s.call(el, '组合输入测试')
       el.dispatchEvent(new Event('input', { bubbles: true }))
@@ -416,11 +450,17 @@ try {
       el.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '组合输入测试' }))
       return true
     })()`)
+    await sleep(900)
+    const composerValue = await cdp(wsUrl, `document.querySelector('.note-editor-input')?.value ?? '<none>'`)
+    ok('N10h 组合中的 Enter 不插换行、带着完整标题进编辑页', composerValue === '组合输入测试', JSON.stringify(composerValue))
+    await cdp(wsUrl, `(() => {
+      const el = document.querySelector('.note-editor-input')
+      el?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+      return true
+    })()`)
     await sleep(800)
-    const composerValue = await cdp(wsUrl, `document.querySelector('.note-input')?.value ?? '<none>'`)
-    ok('N10h 组合中的 Enter 不插换行', !String(composerValue).includes('\n'), JSON.stringify(composerValue))
     const compSaved = await cdp(wsUrl, `Array.from(document.querySelectorAll('.note-text')).some(e => e.textContent === '组合输入测试')`)
-    ok('N10i 组合结束后自动保存', compSaved === true)
+    ok('N10i 编辑页保存后便签出现在墙上', compSaved === true)
   }
 
   // ===== N12 便签右键菜单 =====

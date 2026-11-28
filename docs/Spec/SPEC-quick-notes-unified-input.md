@@ -3,6 +3,10 @@
 - 日期：2026-11-28
 - 分支：`quick-notes-polish`
 - 关联：SPEC-quick-notes / polish / wall / input-menu
+- **后续**：同日第四轮用户改为「输入框只写标题，回车进编辑页」，并修光标可见性/滚动条，见
+  [`SPEC-quick-notes-title-compose.md`](SPEC-quick-notes-title-compose.md)。本文档第 3 节里
+  「回车永远保存为新便签」与「输入非空且无匹配时提示『回车保存为便签』」已被取代；
+  「输入即搜索」本身仍有效。
 
 ## 1. 目标
 

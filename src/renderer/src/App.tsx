@@ -1462,9 +1462,10 @@ function noteColorIndex(id: string): number {
  * - 旧版「输入两行 + 常驻搜索 + 每条三个小图标」太挤，图标点击区只有 20px；现在搜索收进页头，
  *   卡片本身是唯一入口，点卡片进整页编辑，置顶/删除放到编辑页底部的大按钮（≥40px）。
  * - 便签墙两列柔和色卡：短想法一眼扫完；正文最多 3 行，完整内容进编辑页看。
- * - **输入框同时是搜索框**（2026-11-28 第三轮，用户提议）:边打字边按正文子串过滤墙上的便签，
- *   没有匹配时空态提示「回车保存为便签」；回车永远保存为新便签，想打开匹配项就点卡片。
+ * - **输入框同时是搜索框**（2026-11-28 第三轮，用户提议）:边打字边按正文子串过滤墙上的便签；
  *   不再有单独的放大镜/搜索态；Esc 清空输入。
+ * - **输入框只写标题，回车进编辑页**（2026-11-28 第四轮）：标题作为正文第一行带进整页编辑，
+ *   光标停在末尾，继续写就是正文；不想写标题就直接点 ＋（空编辑页）。保存仍用编辑页的 Enter/保存。
  * - 编辑沿用待办的手感：Enter 保存、Shift+Enter 换行、Esc 取消；清空后保存视为取消，不删原文。
  * - 键盘事件必须 stopPropagation：岛根节点把 Enter/空格当成展开/收起，不拦会在输入时把岛收走
  *   （US-036 的同类踩坑，待办输入框已处理）。
@@ -1491,6 +1492,7 @@ function NotePanel({ onCount }: { onCount: (n: number) => void }): React.JSX.Ele
   // 组合结束后的那一次换行插入（Enter 的默认动作）要挡掉，否则清空输入框后又冒出一个换行
   const blockLineBreakRef = useRef(false)
   const blockTimerRef = useRef<number | null>(null)
+  const inputRef = useRef<HTMLInputElement | null>(null)
   const editRef = useRef<HTMLTextAreaElement | null>(null)
   const wallRef = useRef<HTMLDivElement | null>(null)
   const panelRef = useRef<HTMLDivElement | null>(null)
@@ -1575,13 +1577,19 @@ function NotePanel({ onCount }: { onCount: (n: number) => void }): React.JSX.Ele
     if (draft.trim()) wallRef.current?.scrollTo({ top: 0 })
   }, [draft])
 
-  // 进入编辑页（含新建）时聚焦并全选（与待办双击改名一致）
+  // 进入编辑页时聚焦：编辑旧便签全选（与待办双击改名一致）；
+  // 新建（尤其从标题进来的）把光标放到末尾，避免一按键就把刚写的标题覆盖掉
   useEffect(() => {
     if (!openId && !creating) return
     const el = editRef.current
     if (!el) return
     el.focus()
-    el.select()
+    if (creating) {
+      const end = el.value.length
+      el.setSelectionRange(end, end)
+    } else {
+      el.select()
+    }
   }, [openId, creating])
 
   // 右键菜单：点菜单外或 Esc 关闭；Esc 用捕获阶段，避免触发岛根节点的收起
@@ -1604,16 +1612,11 @@ function NotePanel({ onCount }: { onCount: (n: number) => void }): React.JSX.Ele
     }
   }, [menu])
 
-  const add = async (): Promise<void> => {
-    const text = draft.trim()
+  /** 输入框（标题）回车：带着标题进整页编辑，不直接落盘；空标题不动作 */
+  const composeFromInput = (): void => {
+    const text = (inputRef.current?.value ?? draft).trim()
     if (!text) return
-    const list = await window.island.notesAdd(text)
-    setNotes(list)
-    setDraft('')
-    // 新条目在墙最上：滚回顶部，用户马上看到自己刚写的
-    requestAnimationFrame(() => {
-      wallRef.current?.scrollTo({ top: 0 })
-    })
+    startCompose(text)
   }
 
   const closeEditor = (): void => {
@@ -1637,17 +1640,18 @@ function NotePanel({ onCount }: { onCount: (n: number) => void }): React.JSX.Ele
     setOpenId(n.id)
   }
 
-  /** 输入框右侧的「＋」：直接进整页编辑，写完统一保存；输入框里已打的字带进编辑页。
-      不在这里清空 draft：取消编辑返回时，用户打的字还在输入框里。 */
-  const startCompose = (): void => {
+  /** 进整页新建：标题/输入框里已打的字带进编辑页。不在这里清空 draft——
+      取消编辑返回时，用户打的字还在输入框里。 */
+  const startCompose = (text?: string): void => {
     setMenu(null)
     setOpenId(null)
-    setEditDraft(draft.trim())
+    setEditDraft((text ?? inputRef.current?.value ?? draft).trim())
     setCreating(true)
   }
 
   const saveEdit = async (): Promise<void> => {
-    const text = editDraft.trim()
+    // 直接读 textarea 的当前值：输入法刚确认的字可能还没进 React state
+    const text = (editRef.current?.value ?? editDraft).trim()
     // 空白不入库：新建等于放弃，编辑等于取消（不删原文）
     if (!text) {
       closeEditor()
@@ -1788,14 +1792,15 @@ function NotePanel({ onCount }: { onCount: (n: number) => void }): React.JSX.Ele
   // ---------- 便签墙 ----------
   return (
     <div className="note-panel" ref={panelRef}>
-      {/* 输入框即搜索框：打字实时过滤便签墙；回车保存；右侧「＋」进整页新建 */}
+      {/* 输入框即搜索框：打字实时过滤便签墙；只写标题，回车带着标题进整页编辑 */}
       <div className="note-add">
-        <textarea
+        <input
+          ref={inputRef}
+          type="text"
           className="note-input"
           value={draft}
-          rows={2}
-          placeholder="写点什么…回车保存"
-          aria-label="写一条随手记，同时也是搜索"
+          placeholder="写个标题…回车编辑"
+          aria-label="写标题，回车进入编辑；输入时同时过滤便签"
           onChange={(e) => setDraft(e.target.value)}
           onCompositionStart={() => {
             composingRef.current = true
@@ -1804,15 +1809,15 @@ function NotePanel({ onCount }: { onCount: (n: number) => void }): React.JSX.Ele
           onKeyDown={(e) => {
             // 拦住冒泡：岛根节点见到 Enter/空格会 toggle() 收起岛（US-036 踩坑）
             e.stopPropagation()
-            if (e.key === 'Enter' && !e.shiftKey) {
+            if (e.key === 'Enter') {
               if (composingRef.current || e.nativeEvent.isComposing) {
-                // 输入法组合中：Enter 先确认候选；只挡随后补进来的换行，组合结束后再保存
-                markPendingEnter(() => void add())
+                // 输入法组合中：Enter 先确认候选；组合结束后再带着标题进编辑页
+                markPendingEnter(composeFromInput)
                 blockLineBreakSoon()
                 return
               }
               e.preventDefault()
-              void add()
+              composeFromInput()
             }
             if (e.key === 'Escape') {
               e.stopPropagation() // 岛根节点把 Esc 当收起；这里只清空输入
@@ -1825,7 +1830,7 @@ function NotePanel({ onCount }: { onCount: (n: number) => void }): React.JSX.Ele
           className="note-compose-btn"
           title="新建便签"
           aria-label="新建便签"
-          onClick={startCompose}
+          onClick={() => startCompose()}
         >
           ＋
         </button>
@@ -1854,7 +1859,7 @@ function NotePanel({ onCount }: { onCount: (n: number) => void }): React.JSX.Ele
         ))}
         {sorted.length === 0 && (
           <div className="note-empty">
-            {q ? '没有匹配 · 回车保存为便签' : '还没有随手记，想到什么就写下来'}
+            {q ? '没有匹配 · 回车进入编辑' : '还没有随手记，想到什么就写下来'}
           </div>
         )}
       </div>

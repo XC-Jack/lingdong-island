@@ -1814,9 +1814,8 @@ body {
   width: 100%;
 }
 
-/* 输入区：单行视觉，输入法换行仍可用（textarea）。
-   输入框同时是搜索框（SPEC-quick-notes-unified-input）：打字即过滤，回车保存，
-   右侧「＋」进整页新建。底色与描边沿用上一轮搜索框的内嵌质感。 */
+/* 输入区（2026-11-28 第四轮）：单行标题输入，打字即过滤；回车带着标题进整页编辑，
+   右侧「＋」进空编辑页。用 input 而不是 textarea，避免多行滚动条那几个上下箭头。 */
 .note-add {
   flex: none;
   display: flex;
@@ -1828,20 +1827,25 @@ body {
   flex: 1;
   min-width: 0;
   height: 46px;
-  resize: none;
-  padding: 10px 12px;
+  padding: 0 12px;
   border: 1px solid color-mix(in srgb, var(--ink-1) 9%, transparent);
   border-radius: 13px;
   background: color-mix(in srgb, var(--ink-1) 5%, var(--surface-1));
   box-shadow: inset 0 1px 2px color-mix(in srgb, var(--ink-1) 5%, transparent);
   color: var(--ink-1);
   font-size: 13px;
-  line-height: 1.4;
   font-family: inherit;
   outline: none;
+  /* 默认黑光标在浅色玻璃上太细/太低对比，用户报「编辑时鼠标基本看不到」 */
+  caret-color: var(--accent);
+  scrollbar-width: none;
   transition:
     border-color 140ms ease,
     box-shadow 140ms ease;
+}
+
+.note-input::-webkit-scrollbar {
+  display: none;
 }
 
 .note-input::placeholder {
@@ -2112,6 +2116,14 @@ body {
   line-height: 1.5;
   font-family: inherit;
   outline: none;
+  /* 光标用强调色，浅色玻璃上更醒目（用户 2026-11-28 反馈） */
+  caret-color: var(--accent);
+  /* 不要 Windows 原生滚动条的上下箭头；滚轮/方向键仍可滚动 */
+  scrollbar-width: none;
+}
+
+.note-editor-input::-webkit-scrollbar {
+  display: none;
 }
 
 .note-editor-input::placeholder {
