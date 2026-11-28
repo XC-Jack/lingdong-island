@@ -204,13 +204,125 @@ try {
     ok('N6b 重启后记录还在', left === '第一个想法：做一个随手记 MVP', left)
   }
 
-  // ===== N7 页面管理可关闭且不复活 =====
+  // ===== N7 编辑 =====
+  {
+    await cdp(wsUrl, `document.querySelector('.note-item .note-act[title="编辑"]')?.click(); true`)
+    await sleep(450)
+    const editing = await cdp(wsUrl, `!!document.querySelector('.note-edit-input')`)
+    ok('N7a 点铅笔进入行内编辑', editing === true)
+    await cdp(wsUrl, `(() => {
+      const el = document.querySelector('.note-edit-input')
+      const s = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set
+      s.call(el, '第一个想法（已补充）')
+      el.dispatchEvent(new Event('input', { bubbles: true }))
+      el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+      return true
+    })()`)
+    await sleep(650)
+    const t = await cdp(wsUrl, `document.querySelector('.note-text')?.textContent || ''`)
+    ok('N7b 回车保存后列表正文更新', t === '第一个想法（已补充）', t)
+    const file = JSON.parse(readFileSync(NOTES, 'utf8'))
+    ok('N7c notes.json 正文同步更新', file.notes[0]?.text === '第一个想法（已补充）', JSON.stringify(file.notes))
+    ok('N7d 编辑不改创建时间', typeof file.notes[0]?.createdAt === 'number')
+    // Esc 取消
+    await cdp(wsUrl, `document.querySelector('.note-item .note-act[title="编辑"]')?.click(); true`)
+    await sleep(350)
+    await cdp(wsUrl, `(() => {
+      const el = document.querySelector('.note-edit-input')
+      const s = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set
+      s.call(el, '不应该保存')
+      el.dispatchEvent(new Event('input', { bubbles: true }))
+      el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+      return true
+    })()`)
+    await sleep(450)
+    const t2 = await cdp(wsUrl, `document.querySelector('.note-text')?.textContent || ''`)
+    ok('N7e Esc 取消不保存', t2 === '第一个想法（已补充）', t2)
+    // 清空后保存不生效
+    await cdp(wsUrl, `document.querySelector('.note-item .note-act[title="编辑"]')?.click(); true`)
+    await sleep(350)
+    await cdp(wsUrl, `(() => {
+      const el = document.querySelector('.note-edit-input')
+      const s = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set
+      s.call(el, '   ')
+      el.dispatchEvent(new Event('input', { bubbles: true }))
+      el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+      return true
+    })()`)
+    await sleep(450)
+    const t3 = await cdp(wsUrl, `document.querySelector('.note-text')?.textContent || ''`)
+    ok('N7f 清空后保存不删除原文', t3 === '第一个想法（已补充）', t3)
+  }
+
+  // ===== N8 置顶 =====
+  {
+    await typeAndEnter(wsUrl, '第二个想法：先给用户看形态')
+    await sleep(650)
+    let first = await cdp(wsUrl, `document.querySelector('.note-text')?.textContent || ''`)
+    ok('N8a 新条默认排最上', first === '第二个想法：先给用户看形态', first)
+    await cdp(wsUrl, `(() => {
+      const items = Array.from(document.querySelectorAll('.note-item'))
+      const target = items.find(i => i.querySelector('.note-text')?.textContent === '第一个想法（已补充）')
+      target?.querySelector('.note-act[title="置顶"]')?.click()
+      return true
+    })()`)
+    await sleep(650)
+    first = await cdp(wsUrl, `document.querySelector('.note-text')?.textContent || ''`)
+    ok('N8b 置顶后排到最上', first === '第一个想法（已补充）', first)
+    const pinnedCls = await cdp(wsUrl, `(document.querySelector('.note-item')?.className || '').includes('pinned')`)
+    ok('N8c 置顶条目带 pinned 样式', pinnedCls === true)
+    const mark = await cdp(wsUrl, `!!document.querySelector('.note-pin-mark')`)
+    ok('N8d 显示常驻小图钉', mark === true)
+    const file = JSON.parse(readFileSync(NOTES, 'utf8'))
+    ok('N8e notes.json 落盘 pinned=true',
+      file.notes.find((n) => n.text === '第一个想法（已补充）')?.pinned === true, JSON.stringify(file.notes))
+    await cdp(wsUrl, `(() => {
+      const items = Array.from(document.querySelectorAll('.note-item'))
+      const target = items.find(i => i.querySelector('.note-text')?.textContent === '第一个想法（已补充）')
+      target?.querySelector('.note-act[title="取消置顶"]')?.click()
+      return true
+    })()`)
+    await sleep(650)
+    first = await cdp(wsUrl, `document.querySelector('.note-text')?.textContent || ''`)
+    ok('N8f 取消置顶后恢复时间排序', first === '第二个想法：先给用户看形态', first)
+  }
+
+  // ===== N9 搜索 =====
+  {
+    await typeAndEnter(wsUrl, 'MVP idea')
+    await sleep(550)
+    const setQuery = (q) => cdp(wsUrl, `(() => {
+      const el = document.querySelector('.note-search-input')
+      const s = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
+      s.call(el, ${JSON.stringify(q)})
+      el.dispatchEvent(new Event('input', { bubbles: true }))
+      return true
+    })()`)
+    await setQuery('mvp')
+    await sleep(450)
+    let texts = await cdp(wsUrl, `Array.from(document.querySelectorAll('.note-text')).map(e => e.textContent).join('|')`)
+    ok('N9a 搜索大小写不敏感、只留匹配项', texts === 'MVP idea', texts)
+    await setQuery('第二个')
+    await sleep(450)
+    texts = await cdp(wsUrl, `Array.from(document.querySelectorAll('.note-text')).map(e => e.textContent).join('|')`)
+    ok('N9b 中文子串过滤', texts === '第二个想法：先给用户看形态', texts)
+    await setQuery('绝对不存在的词')
+    await sleep(450)
+    const empty = await cdp(wsUrl, `document.querySelector('.note-empty')?.textContent || ''`)
+    ok('N9c 无匹配显示提示', empty === '没有匹配的随手记', empty)
+    await cdp(wsUrl, `document.querySelector('.note-search-clear')?.click(); true`)
+    await sleep(450)
+    const count = await cdp(wsUrl, `document.querySelectorAll('.note-item').length`)
+    ok('N9d 清空搜索恢复全部', count === 3, `实际 ${count}`)
+  }
+
+  // ===== N10 页面管理可关闭且不复活 =====
   {
     await cdp(wsUrl, `window.island.openSettings('pages'); true`)
     await sleep(1800)
     const list = (await fetch(`http://127.0.0.1:${CDP_PORT}/json`).then((r) => r.json())).find((t) => t.type === 'page' && t.url.includes('settings.html'))
     if (!list) {
-      fail('N7a 找不到设置窗口')
+      fail('N10a 找不到设置窗口')
     } else {
       const ws = new WebSocket(list.webSocketDebuggerUrl)
       await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej })
@@ -220,12 +332,12 @@ try {
         ws.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression: expr, returnByValue: true } }))
       })
       const rows = await evalSettings(`Array.from(document.querySelectorAll('.pm-row')).filter(r => !r.hasAttribute('data-comp')).map(r => r.textContent).join('|')`)
-      ok('N7a 页面管理里出现「随手记」行', String(rows).includes('随手记'), rows)
+      ok('N10b 页面管理里出现「随手记」行', String(rows).includes('随手记'), rows)
       await evalSettings(`(() => { const row = Array.from(document.querySelectorAll('.pm-row')).find(r => !r.hasAttribute('data-comp') && r.textContent.includes('随手记')); row?.querySelector('input')?.click(); return true })()`)
       await sleep(900)
       ws.close()
       const prefs = JSON.parse(readFileSync(PREFS, 'utf8'))
-      ok('N7b 取消勾选后 prefs 里不再含 5',
+      ok('N10c 取消勾选后 prefs 里不再含 5',
         Array.isArray(prefs?.pagesCustom?.pages) && !prefs.pagesCustom.pages.includes(5),
         JSON.stringify(prefs?.pagesCustom?.pages))
       await stopApp(child)
@@ -235,12 +347,12 @@ try {
       wsUrl = started.wsUrl
       await sleep(600)
       const after = JSON.parse(readFileSync(PREFS, 'utf8'))
-      ok('N7c 关掉后重启不复活（noteIntro 挡住重复补入）',
+      ok('N10d 关掉后重启不复活（noteIntro 挡住重复补入）',
         Array.isArray(after?.pagesCustom?.pages) && !after.pagesCustom.pages.includes(5),
         JSON.stringify(after?.pagesCustom?.pages))
       await ensureGrid(wsUrl)
       const cards = await cdp(wsUrl, `document.querySelectorAll('.widget[data-page]').length`)
-      ok('N7d 岛里只剩 5 张卡', cards === 5, `实际 ${cards}`)
+      ok('N10e 岛里只剩 5 张卡', cards === 5, `实际 ${cards}`)
     }
   }
 } catch (e) {

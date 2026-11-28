@@ -11,8 +11,10 @@ export interface Todo {
 export interface Note {
   id: string
   text: string
-  /** 创建时间戳（毫秒） */
+  /** 创建时间戳（毫秒）。编辑正文不改这个时间 */
   createdAt: number
+  /** 是否置顶（SPEC-quick-notes-polish）；旧数据缺字段按 false 处理，不需要迁移 */
+  pinned?: boolean
 }
 
 /** 置物架里暂存的一个文件（主进程与渲染进程共用） */

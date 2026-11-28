@@ -395,6 +395,30 @@ const IcoNote = (): React.JSX.Element => (
   </IconSvg>
 )
 
+/** 图钉（随手记置顶，SPEC-quick-notes-polish） */
+const IcoPin = (): React.JSX.Element => (
+  <IconSvg>
+    <path d="M9 3.5h6l-1 5 3 3v1.5H7V11.5l3-3z" />
+    <path d="M12 13.5v7" />
+  </IconSvg>
+)
+
+/** 铅笔（随手记编辑） */
+const IcoPencil = (): React.JSX.Element => (
+  <IconSvg>
+    <path d="M4.5 19.5l4-1 9.5-9.5-3-3L5.5 15.5z" />
+    <path d="M14 6l3 3" />
+  </IconSvg>
+)
+
+/** 放大镜（随手记搜索框前缀） */
+const IcoSearch = (): React.JSX.Element => (
+  <IconSvg>
+    <circle cx="10.5" cy="10.5" r="5.5" />
+    <path d="M15 15l4.5 4.5" />
+  </IconSvg>
+)
+
 /** 上一首 / 下一首 / 播放 / 暂停（音乐页控制按钮） */
 const IcoPrev = (): React.JSX.Element => (
   <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="currentColor">
@@ -1433,17 +1457,24 @@ function fmtNoteTime(ms: number): string {
 }
 
 /**
- * 随手记面板（SPEC-quick-notes，MVP）：一条一个想法，回车即存，最新在上。
+ * 随手记面板（SPEC-quick-notes；SPEC-quick-notes-polish 补编辑/置顶/搜索）。
  *
  * 交互取舍：
  * - 用 textarea 而不是 input：想法可能长到一句半，输入时就该看到换行；回车保存、Shift+回车换行。
- * - 不做编辑/分类/搜索：MVP 先把「记下来」这件事跑通，规则见 SPEC「不做什么」。
+ * - 置顶 / 编辑 / 删除放在悬停按钮里，列表默认干净；置顶条目常驻一个小图钉。
+ * - 搜索常驻在输入区下方：记录一多，靠眼睛找不现实；只做正文子串过滤，不引入索引。
+ * - 编辑沿用待办的「行内输入」手感：Enter 保存、Esc 取消；清空后保存视为取消，不删原文。
  * - 键盘事件必须 stopPropagation：岛根节点把 Enter/空格当成展开/收起，不拦会在输入时把岛收走
  *   （US-036 的同类踩坑，待办输入框已处理）。
  */
 function NotePanel({ onCount }: { onCount: (n: number) => void }): React.JSX.Element {
   const [notes, setNotes] = useState<Note[]>([])
   const [draft, setDraft] = useState('')
+  const [query, setQuery] = useState('')
+  // 正在编辑的条目 id + 草稿；同一时间只允许一条
+  const [editingId, setEditingId] = useState<string | null>(null)
+  const [editDraft, setEditDraft] = useState('')
+  const editRef = useRef<HTMLTextAreaElement | null>(null)
   const listRef = useRef<HTMLUListElement | null>(null)
 
   useEffect(() => {
@@ -1460,6 +1491,17 @@ function NotePanel({ onCount }: { onCount: (n: number) => void }): React.JSX.Ele
     onCount(notes.length)
   }, [notes.length, onCount])
 
+  // 进入编辑时聚焦并全选（与待办双击改名一致）
+  useEffect(() => {
+    if (!editingId) return
+    const el = editRef.current
+    if (!el) return
+    el.focus()
+    el.select()
+    // 编辑块比普通条目高（多一行保存/取消）：滚到列表可视区，别让按钮落在裁切线外
+    el.closest('.note-item')?.scrollIntoView({ block: 'nearest' })
+  }, [editingId])
+
   const add = async (): Promise<void> => {
     const text = draft.trim()
     if (!text) return
@@ -1474,9 +1516,40 @@ function NotePanel({ onCount }: { onCount: (n: number) => void }): React.JSX.Ele
 
   const remove = async (id: string): Promise<void> => {
     setNotes(await window.island.notesRemove(id))
+    if (editingId === id) setEditingId(null)
   }
 
-  const sorted = [...notes].sort((a, b) => b.createdAt - a.createdAt)
+  const togglePin = async (id: string): Promise<void> => {
+    setNotes(await window.island.notesTogglePin(id))
+  }
+
+  const startEdit = (n: Note): void => {
+    setEditingId(n.id)
+    setEditDraft(n.text)
+  }
+
+  const commitEdit = async (): Promise<void> => {
+    const id = editingId
+    if (!id) return
+    const text = editDraft.trim()
+    // 清空后保存 = 取消，不删原文
+    if (!text) {
+      setEditingId(null)
+      return
+    }
+    setNotes(await window.island.notesEdit(id, text))
+    setEditingId(null)
+  }
+
+  const q = query.trim().toLowerCase()
+  const sorted = [...notes]
+    .filter((n) => !q || n.text.toLowerCase().includes(q))
+    .sort((a, b) => {
+      const pa = a.pinned ? 1 : 0
+      const pb = b.pinned ? 1 : 0
+      if (pa !== pb) return pb - pa
+      return b.createdAt - a.createdAt
+    })
 
   return (
     <div className="note-panel">
@@ -1501,23 +1574,111 @@ function NotePanel({ onCount }: { onCount: (n: number) => void }): React.JSX.Ele
           +
         </button>
       </div>
+      <div className="note-search">
+        <IcoSearch />
+        <input
+          type="search"
+          className="note-search-input"
+          value={query}
+          placeholder="搜索随手记…"
+          aria-label="搜索随手记"
+          onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={(e) => e.stopPropagation()}
+        />
+        {query !== '' && (
+          <button
+            type="button"
+            className="note-search-clear"
+            title="清空搜索"
+            aria-label="清空搜索"
+            onClick={() => setQuery('')}
+          >
+            ×
+          </button>
+        )}
+      </div>
       <ul className="note-list" ref={listRef}>
-        {sorted.length === 0 && <li className="note-empty">还没有随手记，想到什么就写下来</li>}
+        {sorted.length === 0 && (
+          <li className="note-empty">
+            {notes.length > 0 && q ? '没有匹配的随手记' : '还没有随手记，想到什么就写下来'}
+          </li>
+        )}
         {sorted.map((n) => (
-          <li key={n.id} className="note-item">
-            <div className="note-body">
-              <span className="note-text">{n.text}</span>
-              <span className="note-time">{fmtNoteTime(n.createdAt)}</span>
-            </div>
-            <button
-              type="button"
-              className="note-del"
-              title="删除"
-              aria-label={`删除随手记 ${n.text}`}
-              onClick={() => void remove(n.id)}
-            >
-              ×
-            </button>
+          <li key={n.id} className={`note-item ${n.pinned ? 'pinned' : ''}`}>
+            {editingId === n.id ? (
+              <div className="note-edit">
+                <textarea
+                  ref={editRef}
+                  className="note-edit-input"
+                  value={editDraft}
+                  rows={2}
+                  aria-label="编辑随手记"
+                  onChange={(e) => setEditDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    e.stopPropagation()
+                    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                      e.preventDefault()
+                      void commitEdit()
+                    }
+                    if (e.key === 'Escape') {
+                      e.stopPropagation() // Esc 另有「收起岛」的全局监听，编辑框内只取消编辑
+                      setEditingId(null)
+                    }
+                  }}
+                />
+                <div className="note-edit-actions">
+                  <button type="button" className="note-edit-cancel" onClick={() => setEditingId(null)}>
+                    取消
+                  </button>
+                  <button type="button" className="note-edit-save" onClick={() => void commitEdit()}>
+                    保存
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <>
+                <div className="note-body">
+                  <span className="note-text">{n.text}</span>
+                  <span className="note-foot">
+                    {n.pinned && (
+                      <span className="note-pin-mark" title="已置顶">
+                        <IcoPin />
+                      </span>
+                    )}
+                    <span className="note-time">{fmtNoteTime(n.createdAt)}</span>
+                  </span>
+                </div>
+                <div className="note-actions">
+                  <button
+                    type="button"
+                    className={`note-act ${n.pinned ? 'on' : ''}`}
+                    title={n.pinned ? '取消置顶' : '置顶'}
+                    aria-label={n.pinned ? `取消置顶：${n.text}` : `置顶：${n.text}`}
+                    onClick={() => void togglePin(n.id)}
+                  >
+                    <IcoPin />
+                  </button>
+                  <button
+                    type="button"
+                    className="note-act"
+                    title="编辑"
+                    aria-label={`编辑随手记 ${n.text}`}
+                    onClick={() => startEdit(n)}
+                  >
+                    <IcoPencil />
+                  </button>
+                  <button
+                    type="button"
+                    className="note-act note-del"
+                    title="删除"
+                    aria-label={`删除随手记 ${n.text}`}
+                    onClick={() => void remove(n.id)}
+                  >
+                    ×
+                  </button>
+                </div>
+              </>
+            )}
           </li>
         ))}
       </ul>

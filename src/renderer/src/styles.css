@@ -607,9 +607,10 @@ body {
   height: 292px;
 }
 
-/* 随手记（SPEC-quick-notes）：与音乐页同高，输入框两行 + 列表约 3 条可见，多出内部滚动 */
+/* 随手记（SPEC-quick-notes / polish）：输入框 + 搜索行 + 列表；330 布局 px 给列表留出约 2~3 条可见，
+   多出内部滚动。仍在 .island.expanded 的 420 上限内。 */
 .island.expanded.page-5 {
-  height: 292px;
+  height: 330px;
 }
 
 /* 展开入场期间，岛的宽高由 App 按窗口实际进度逐帧写入（SPEC-expand-clip，2026-11-26）。
@@ -1862,11 +1863,70 @@ body {
   background: var(--accent-hover);
 }
 
+/* 搜索行（SPEC-quick-notes-polish）：常驻在输入区下方，矮一档，不抢主输入区注意力 */
+.note-search {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 10px;
+  background: var(--surface-1);
+  color: var(--ink-4);
+}
+
+.note-search svg {
+  width: 12px;
+  height: 12px;
+  flex: none;
+}
+
+.note-search-input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: var(--ink-1);
+  font-size: 12.5px;
+  font-family: inherit;
+  outline: none;
+}
+
+.note-search-input::placeholder {
+  color: var(--ink-4);
+}
+
+/* 用自绘的清空键，去掉 Chromium 原生那枚（在深色主题下颜色不受控） */
+.note-search-input::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.note-search-clear {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ink-4);
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.note-search-clear:hover {
+  color: var(--ink-1);
+  background: color-mix(in srgb, var(--ink-1) 10%, transparent);
+}
+
 /* 列表随内容撑开；超出页面高度时内部滚动，滚动条不显示（与待办列表同一约定） */
 .note-list {
   flex: 0 1 auto;
   min-height: 0;
-  max-height: 148px;
+  max-height: 180px;
   list-style: none;
   overflow-y: auto;
   scrollbar-width: none;
@@ -1897,6 +1957,11 @@ body {
   background: var(--surface-1);
 }
 
+/* 置顶条目：极淡的强调色底，一眼能和普通条目分开，又不至于抢视线 */
+.note-item.pinned {
+  background: color-mix(in srgb, var(--accent) 7%, var(--surface-1));
+}
+
 .note-body {
   flex: 1;
   min-width: 0;
@@ -1914,15 +1979,49 @@ body {
   word-break: break-word;
 }
 
+.note-foot {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
 .note-time {
   font-size: 11px;
   color: var(--ink-4);
 }
 
-.note-del {
+/* 置顶标识：常驻在时间左边（SPEC-quick-notes-polish），用强调色和悬停按钮里的图钉区分 */
+.note-pin-mark {
+  display: inline-flex;
+  color: var(--accent);
+}
+
+.note-pin-mark svg {
+  width: 11px;
+  height: 11px;
+}
+
+/* 悬停操作组：默认隐藏，hover / 键盘聚焦时出现，列表保持干净 */
+.note-actions {
   flex: none;
+  display: flex;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+.note-item:hover .note-actions,
+.note-item:focus-within .note-actions {
+  opacity: 1;
+}
+
+.note-act {
   width: 20px;
   height: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
   border: none;
   border-radius: 6px;
   background: transparent;
@@ -1932,9 +2031,83 @@ body {
   cursor: pointer;
 }
 
+.note-act svg {
+  width: 13px;
+  height: 13px;
+}
+
+.note-act:hover {
+  color: var(--ink-1);
+  background: color-mix(in srgb, var(--ink-1) 10%, transparent);
+}
+
+/* 已置顶的图钉常亮（按钮本身仍只在悬停时出现） */
+.note-act.on {
+  color: var(--accent);
+}
+
 .note-del:hover {
   color: var(--danger);
   background: color-mix(in srgb, var(--danger) 12%, transparent);
+}
+
+/* 行内编辑（SPEC-quick-notes-polish）：整条变成输入区 + 保存/取消 */
+.note-edit {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.note-edit-input {
+  width: 100%;
+  height: 52px;
+  resize: none;
+  padding: 6px 9px;
+  border: 1px solid color-mix(in srgb, var(--accent) 65%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--ink-1) 6%, transparent);
+  color: var(--ink-1);
+  font-size: 13px;
+  line-height: 1.45;
+  font-family: inherit;
+  outline: none;
+}
+
+.note-edit-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.note-edit-actions button {
+  height: 22px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 7px;
+  font-size: 11.5px;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.note-edit-cancel {
+  background: transparent;
+  color: var(--ink-3);
+}
+
+.note-edit-cancel:hover {
+  background: color-mix(in srgb, var(--ink-1) 8%, transparent);
+  color: var(--ink-1);
+}
+
+.note-edit-save {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+.note-edit-save:hover {
+  background: var(--accent-hover);
 }
 
 /* ===== 美化-04：待办页底部完成度进度条 =====

@@ -438,6 +438,12 @@ const api = {
   notesAdd(text: string): Promise<Note[]> {
     return ipcRenderer.invoke('notes:add', text)
   },
+  notesEdit(id: string, text: string): Promise<Note[]> {
+    return ipcRenderer.invoke('notes:edit', { id, text })
+  },
+  notesTogglePin(id: string): Promise<Note[]> {
+    return ipcRenderer.invoke('notes:toggle-pin', id)
+  },
   notesRemove(id: string): Promise<Note[]> {
     return ipcRenderer.invoke('notes:remove', id)
   },
