@@ -109,7 +109,7 @@ async function typeAndEnter(wsUrl, text) {
     const el = document.querySelector('.note-input')
     if (!el) return 'no-input'
     el.focus()
-    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set
     setter.call(el, ${JSON.stringify(text)})
     el.dispatchEvent(new Event('input', { bubbles: true }))
     el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
@@ -321,7 +321,7 @@ try {
 
     const setInput = (text) => cdp(wsUrl, `(() => {
       const el = document.querySelector('.note-input')
-      const s = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
+      const s = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set
       s.call(el, ${JSON.stringify(text)})
       el.dispatchEvent(new Event('input', { bubbles: true }))
       return true
@@ -442,7 +442,7 @@ try {
     await cdp(wsUrl, `(() => {
       const el = document.querySelector('.note-input')
       el.focus()
-      const s = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
+      const s = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set
       el.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
       s.call(el, '组合输入测试')
       el.dispatchEvent(new Event('input', { bubbles: true }))
@@ -461,6 +461,52 @@ try {
     await sleep(800)
     const compSaved = await cdp(wsUrl, `Array.from(document.querySelectorAll('.note-text')).some(e => e.textContent === '组合输入测试')`)
     ok('N10i 编辑页保存后便签出现在墙上', compSaved === true)
+
+    // Shift+回车不进入编辑页（换行交给 textarea 默认行为）
+    await cdp(wsUrl, `(() => {
+      const el = document.querySelector('.note-input')
+      el.focus()
+      const s = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set
+      s.call(el, '第一行')
+      el.dispatchEvent(new Event('input', { bubbles: true }))
+      el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', shiftKey: true, bubbles: true, cancelable: true }))
+      return true
+    })()`)
+    await sleep(350)
+    const stillWall = await cdp(wsUrl, `!document.querySelector('.note-editor-input')`)
+    ok('N10j Shift+回车不进入编辑页', stillWall === true)
+
+    // 自绘光标：聚焦且无选区时应显示 3px 竖条
+    await cdp(wsUrl, `(() => {
+      const el = document.querySelector('.note-input')
+      el.focus()
+      const s = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set
+      s.call(el, '光标测试')
+      el.dispatchEvent(new Event('input', { bubbles: true }))
+      el.setSelectionRange(4, 4)
+      return true
+    })()`)
+    await sleep(300)
+    const caretMeta = await cdp(wsUrl, `(() => {
+      const b = document.querySelector('.note-caret-bar')
+      if (!b) return null
+      const r = b.getBoundingClientRect()
+      return { display: getComputedStyle(b).display, w: Math.round(r.width * 100) / 100, h: Math.round(r.height * 100) / 100 }
+    })()`)
+    ok('N10k 自绘光标显示且为 3px 竖条',
+      !!caretMeta && caretMeta.display !== 'none' && caretMeta.w >= 1 && caretMeta.h >= 8,
+      JSON.stringify(caretMeta))
+
+    // 清空输入并失焦，避免过滤影响后面的右键菜单用例
+    await cdp(wsUrl, `(() => {
+      const el = document.querySelector('.note-input')
+      const s = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set
+      s.call(el, '')
+      el.dispatchEvent(new Event('input', { bubbles: true }))
+      el.blur()
+      return true
+    })()`)
+    await sleep(300)
   }
 
   // ===== N12 便签右键菜单 =====

@@ -1814,8 +1814,8 @@ body {
   width: 100%;
 }
 
-/* 输入区（2026-11-28 第四轮）：单行标题输入，打字即过滤；回车带着标题进整页编辑，
-   右侧「＋」进空编辑页。用 input 而不是 textarea，避免多行滚动条那几个上下箭头。 */
+/* 输入区（2026-11-28 第五轮）：标题输入可换行（Shift+回车），高度随内容长到约 3 行；
+   回车仍带着标题进整页编辑，右侧「＋」进空编辑页。滚动条隐藏，避免 Windows 那几个上下箭头。 */
 .note-add {
   flex: none;
   display: flex;
@@ -1823,21 +1823,34 @@ body {
   align-items: center;
 }
 
+/* 输入框 + 自绘光标层共用的定位容器 */
+.note-field {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+}
+
 .note-input {
   flex: 1;
   min-width: 0;
-  height: 46px;
-  padding: 0 12px;
+  min-height: 46px;
+  max-height: 92px;
+  padding: 13px 12px;
   border: 1px solid color-mix(in srgb, var(--ink-1) 9%, transparent);
   border-radius: 13px;
   background: color-mix(in srgb, var(--ink-1) 5%, var(--surface-1));
   box-shadow: inset 0 1px 2px color-mix(in srgb, var(--ink-1) 5%, transparent);
   color: var(--ink-1);
   font-size: 13px;
+  line-height: 1.4;
   font-family: inherit;
   outline: none;
-  /* 默认黑光标在浅色玻璃上太细/太低对比，用户报「编辑时鼠标基本看不到」 */
-  caret-color: var(--accent);
+  resize: none;
+  field-sizing: content;
+  overflow-y: auto;
+  /* 原生光标透明，改由 .note-caret-bar 画 2px 强调色竖条（Chromium 无法加粗原生 caret） */
+  caret-color: transparent;
   scrollbar-width: none;
   transition:
     border-color 140ms ease,
@@ -2103,8 +2116,17 @@ body {
   color: var(--ink-4);
 }
 
+/* 编辑框 + 自绘光标层共用的定位容器 */
+.note-editor-field {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
 .note-editor-input {
   flex: 1;
+  min-width: 0;
   min-height: 0;
   resize: none;
   padding: 10px 12px;
@@ -2116,14 +2138,49 @@ body {
   line-height: 1.5;
   font-family: inherit;
   outline: none;
-  /* 光标用强调色，浅色玻璃上更醒目（用户 2026-11-28 反馈） */
-  caret-color: var(--accent);
+  /* 原生光标透明，改由 .note-caret-bar 画 2px 强调色竖条 */
+  caret-color: transparent;
   /* 不要 Windows 原生滚动条的上下箭头；滚轮/方向键仍可滚动 */
   scrollbar-width: none;
 }
 
 .note-editor-input::-webkit-scrollbar {
   display: none;
+}
+
+/* ---------- 自绘插入光标（2026-11-28 第五轮） ---------- */
+/* 隐藏镜像层：同字体、同 padding/border 的 pre-wrap 容器，用来量光标坐标 */
+.note-caret-mirror {
+  position: absolute;
+  left: 0;
+  top: 0;
+  margin: 0;
+  visibility: hidden;
+  pointer-events: none;
+  overflow-wrap: break-word;
+}
+
+.note-caret-bar {
+  position: absolute;
+  display: none;
+  width: 3px;
+  border-radius: 1.5px;
+  background: var(--accent);
+  box-shadow: 0 0 3px color-mix(in srgb, var(--accent) 60%, transparent);
+  pointer-events: none;
+  z-index: 2;
+  animation: note-caret-pulse 1.06s ease-in-out infinite;
+}
+
+@keyframes note-caret-pulse {
+  0%,
+  55% {
+    opacity: 1;
+  }
+  70%,
+  100% {
+    opacity: 0.35;
+  }
 }
 
 .note-editor-input::placeholder {

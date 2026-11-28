@@ -1456,6 +1456,111 @@ function noteColorIndex(id: string): number {
 }
 
 /**
+ * 自绘插入光标（2026-11-28 用户反馈「编辑时光标基本看不到」）。
+ * Chromium 的 caret 固定 1px，岛上 zoom 0.75 再缩成 0.75px，几乎看不见，且 CSS 无法加粗。
+ * 做法：用隐藏镜像层量出光标坐标，叠一条 3px 强调色竖条；只在聚焦且没有选区时显示。
+ * 镜像是同一字体的 pre-wrap 容器，所以换行后的坐标也准。原生 caret 在样式里设为透明。
+ */
+function CaretBar({ target }: { target: React.RefObject<HTMLTextAreaElement | null> }): React.JSX.Element {
+  const mirrorRef = useRef<HTMLDivElement | null>(null)
+  const barRef = useRef<HTMLDivElement | null>(null)
+
+  useEffect(() => {
+    const el = target.current
+    const mirror = mirrorRef.current
+    const bar = barRef.current
+    if (!el || !mirror || !bar) return
+
+    let raf = 0
+    const update = (): void => {
+      raf = 0
+      if (document.activeElement !== el || el.selectionStart !== el.selectionEnd) {
+        bar.style.display = 'none'
+        return
+      }
+      const cs = getComputedStyle(el)
+      mirror.style.fontFamily = cs.fontFamily
+      mirror.style.fontSize = cs.fontSize
+      mirror.style.fontWeight = cs.fontWeight
+      mirror.style.fontStyle = cs.fontStyle
+      mirror.style.lineHeight = cs.lineHeight
+      mirror.style.letterSpacing = cs.letterSpacing
+      mirror.style.wordSpacing = cs.wordSpacing
+      mirror.style.padding = cs.padding
+      mirror.style.borderWidth = cs.borderWidth
+      mirror.style.borderStyle = 'solid'
+      mirror.style.borderColor = 'transparent'
+      mirror.style.boxSizing = cs.boxSizing
+      mirror.style.width = `${el.offsetWidth}px`
+      mirror.style.whiteSpace = 'pre-wrap'
+      mirror.style.overflowWrap = cs.overflowWrap
+      mirror.style.wordBreak = cs.wordBreak
+      mirror.style.tabSize = cs.tabSize
+
+      mirror.textContent = el.value.slice(0, el.selectionStart)
+      const marker = document.createElement('span')
+      marker.textContent = '\u200b'
+      mirror.append(marker)
+
+      const left = marker.offsetLeft - el.scrollLeft
+      const top = marker.offsetTop - el.scrollTop
+      const lh = Number.parseFloat(cs.lineHeight) || Number.parseFloat(cs.fontSize) * 1.4
+      if (top < -lh || top > el.clientHeight) {
+        bar.style.display = 'none'
+        return
+      }
+      bar.style.display = 'block'
+      bar.style.left = `${left}px`
+      bar.style.top = `${Math.max(0, top)}px`
+      bar.style.height = `${lh}px`
+    }
+    const schedule = (): void => {
+      if (!raf) raf = requestAnimationFrame(update)
+    }
+
+    el.addEventListener('input', schedule)
+    el.addEventListener('keydown', schedule)
+    el.addEventListener('keyup', schedule)
+    el.addEventListener('click', schedule)
+    el.addEventListener('mouseup', schedule)
+    el.addEventListener('scroll', schedule)
+    el.addEventListener('focus', schedule)
+    el.addEventListener('blur', schedule)
+    el.addEventListener('compositionstart', schedule)
+    el.addEventListener('compositionupdate', schedule)
+    el.addEventListener('compositionend', schedule)
+    document.addEventListener('selectionchange', schedule)
+    const ro = new ResizeObserver(schedule)
+    ro.observe(el)
+    schedule()
+
+    return () => {
+      if (raf) cancelAnimationFrame(raf)
+      el.removeEventListener('input', schedule)
+      el.removeEventListener('keydown', schedule)
+      el.removeEventListener('keyup', schedule)
+      el.removeEventListener('click', schedule)
+      el.removeEventListener('mouseup', schedule)
+      el.removeEventListener('scroll', schedule)
+      el.removeEventListener('focus', schedule)
+      el.removeEventListener('blur', schedule)
+      el.removeEventListener('compositionstart', schedule)
+      el.removeEventListener('compositionupdate', schedule)
+      el.removeEventListener('compositionend', schedule)
+      document.removeEventListener('selectionchange', schedule)
+      ro.disconnect()
+    }
+  }, [target])
+
+  return (
+    <>
+      <div ref={mirrorRef} className="note-caret-mirror" aria-hidden="true" />
+      <div ref={barRef} className="note-caret-bar" aria-hidden="true" />
+    </>
+  )
+}
+
+/**
  * 随手记面板（SPEC-quick-notes；polish 补编辑/置顶/搜索；wall 改两列便签墙）。
  *
  * 交互取舍（SPEC-quick-notes-wall）：
@@ -1466,6 +1571,8 @@ function noteColorIndex(id: string): number {
  *   不再有单独的放大镜/搜索态；Esc 清空输入。
  * - **输入框只写标题，回车进编辑页**（2026-11-28 第四轮）：标题作为正文第一行带进整页编辑，
  *   光标停在末尾，继续写就是正文；不想写标题就直接点 ＋（空编辑页）。保存仍用编辑页的 Enter/保存。
+ * - **输入框可换行 / 光标加粗**（2026-11-28 第五轮）：快速输入恢复成 textarea，Shift+Enter 换行
+ *   （Enter 仍进编辑页），高度随内容长到约 3 行；两处输入框都用自绘的 3px 强调色光标。
  * - 编辑沿用待办的手感：Enter 保存、Shift+Enter 换行、Esc 取消；清空后保存视为取消，不删原文。
  * - 键盘事件必须 stopPropagation：岛根节点把 Enter/空格当成展开/收起，不拦会在输入时把岛收走
  *   （US-036 的同类踩坑，待办输入框已处理）。
@@ -1492,7 +1599,7 @@ function NotePanel({ onCount }: { onCount: (n: number) => void }): React.JSX.Ele
   // 组合结束后的那一次换行插入（Enter 的默认动作）要挡掉，否则清空输入框后又冒出一个换行
   const blockLineBreakRef = useRef(false)
   const blockTimerRef = useRef<number | null>(null)
-  const inputRef = useRef<HTMLInputElement | null>(null)
+  const inputRef = useRef<HTMLTextAreaElement | null>(null)
   const editRef = useRef<HTMLTextAreaElement | null>(null)
   const wallRef = useRef<HTMLDivElement | null>(null)
   const panelRef = useRef<HTMLDivElement | null>(null)
@@ -1726,35 +1833,38 @@ function NotePanel({ onCount }: { onCount: (n: number) => void }): React.JSX.Ele
           </span>
           {!creating && current && <span className="note-editor-time">{fmtNoteTime(current.createdAt)}</span>}
         </div>
-        <textarea
-          ref={editRef}
-          className="note-editor-input"
-          value={editDraft}
-          placeholder="写点什么…回车保存"
-          aria-label={creating ? '新建随手记' : '编辑随手记'}
-          onChange={(e) => setEditDraft(e.target.value)}
-          onCompositionStart={() => {
-            composingRef.current = true
-          }}
-          onCompositionEnd={onCompositionEnd}
-          onKeyDown={(e) => {
-            e.stopPropagation()
-            if (e.key === 'Enter' && !e.shiftKey) {
-              if (composingRef.current || e.nativeEvent.isComposing) {
-                // 组合中的 Enter 交给输入法确认候选；只挡随后补进来的换行，组合结束后再保存
-                markPendingEnter(() => void saveEdit())
-                blockLineBreakSoon()
-                return
+        <div className="note-editor-field">
+          <textarea
+            ref={editRef}
+            className="note-editor-input"
+            value={editDraft}
+            placeholder="写点什么…回车保存"
+            aria-label={creating ? '新建随手记' : '编辑随手记'}
+            onChange={(e) => setEditDraft(e.target.value)}
+            onCompositionStart={() => {
+              composingRef.current = true
+            }}
+            onCompositionEnd={onCompositionEnd}
+            onKeyDown={(e) => {
+              e.stopPropagation()
+              if (e.key === 'Enter' && !e.shiftKey) {
+                if (composingRef.current || e.nativeEvent.isComposing) {
+                  // 组合中的 Enter 交给输入法确认候选；只挡随后补进来的换行，组合结束后再保存
+                  markPendingEnter(() => void saveEdit())
+                  blockLineBreakSoon()
+                  return
+                }
+                e.preventDefault()
+                void saveEdit()
               }
-              e.preventDefault()
-              void saveEdit()
-            }
-            if (e.key === 'Escape') {
-              e.stopPropagation() // Esc 另有「收起岛」的全局监听，编辑框内只取消编辑
-              closeEditor()
-            }
-          }}
-        />
+              if (e.key === 'Escape') {
+                e.stopPropagation() // Esc 另有「收起岛」的全局监听，编辑框内只取消编辑
+                closeEditor()
+              }
+            }}
+          />
+          <CaretBar target={editRef} />
+        </div>
         <div className="note-editor-actions">
           {!creating && current && (
             <>
@@ -1792,39 +1902,42 @@ function NotePanel({ onCount }: { onCount: (n: number) => void }): React.JSX.Ele
   // ---------- 便签墙 ----------
   return (
     <div className="note-panel" ref={panelRef}>
-      {/* 输入框即搜索框：打字实时过滤便签墙；只写标题，回车带着标题进整页编辑 */}
+      {/* 输入框即搜索框：打字实时过滤便签墙；回车带着标题进整页编辑，Shift+回车换行 */}
       <div className="note-add">
-        <input
-          ref={inputRef}
-          type="text"
-          className="note-input"
-          value={draft}
-          placeholder="写个标题…回车编辑"
-          aria-label="写标题，回车进入编辑；输入时同时过滤便签"
-          onChange={(e) => setDraft(e.target.value)}
-          onCompositionStart={() => {
-            composingRef.current = true
-          }}
-          onCompositionEnd={onCompositionEnd}
-          onKeyDown={(e) => {
-            // 拦住冒泡：岛根节点见到 Enter/空格会 toggle() 收起岛（US-036 踩坑）
-            e.stopPropagation()
-            if (e.key === 'Enter') {
-              if (composingRef.current || e.nativeEvent.isComposing) {
-                // 输入法组合中：Enter 先确认候选；组合结束后再带着标题进编辑页
-                markPendingEnter(composeFromInput)
-                blockLineBreakSoon()
-                return
+        <div className="note-field">
+          <textarea
+            ref={inputRef}
+            className="note-input"
+            rows={1}
+            value={draft}
+            placeholder="写点什么…回车编辑"
+            aria-label="写标题，回车进入编辑，Shift+回车换行；输入时同时过滤便签"
+            onChange={(e) => setDraft(e.target.value)}
+            onCompositionStart={() => {
+              composingRef.current = true
+            }}
+            onCompositionEnd={onCompositionEnd}
+            onKeyDown={(e) => {
+              // 拦住冒泡：岛根节点见到 Enter/空格会 toggle() 收起岛（US-036 踩坑）
+              e.stopPropagation()
+              if (e.key === 'Enter' && !e.shiftKey) {
+                if (composingRef.current || e.nativeEvent.isComposing) {
+                  // 输入法组合中：Enter 先确认候选；组合结束后再带着标题进编辑页
+                  markPendingEnter(composeFromInput)
+                  blockLineBreakSoon()
+                  return
+                }
+                e.preventDefault()
+                composeFromInput()
               }
-              e.preventDefault()
-              composeFromInput()
-            }
-            if (e.key === 'Escape') {
-              e.stopPropagation() // 岛根节点把 Esc 当收起；这里只清空输入
-              setDraft('')
-            }
-          }}
-        />
+              if (e.key === 'Escape') {
+                e.stopPropagation() // 岛根节点把 Esc 当收起；这里只清空输入
+                setDraft('')
+              }
+            }}
+          />
+          <CaretBar target={inputRef} />
+        </div>
         <button
           type="button"
           className="note-compose-btn"
