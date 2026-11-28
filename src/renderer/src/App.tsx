@@ -1456,26 +1456,42 @@ function fmtNoteTime(ms: number): string {
   return `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
 
+/** 便签颜色序号：按 id 稳定取 0..3（纯展示，不落盘；刷新/重启不变） */
+function noteColorIndex(id: string): number {
+  let h = 0
+  for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) >>> 0
+  return h % 4
+}
+
 /**
- * 随手记面板（SPEC-quick-notes；SPEC-quick-notes-polish 补编辑/置顶/搜索）。
+ * 随手记面板（SPEC-quick-notes；polish 补编辑/置顶/搜索；wall 改两列便签墙）。
  *
- * 交互取舍：
- * - 用 textarea 而不是 input：想法可能长到一句半，输入时就该看到换行；回车保存、Shift+回车换行。
- * - 置顶 / 编辑 / 删除放在悬停按钮里，列表默认干净；置顶条目常驻一个小图钉。
- * - 搜索常驻在输入区下方：记录一多，靠眼睛找不现实；只做正文子串过滤，不引入索引。
- * - 编辑沿用待办的「行内输入」手感：Enter 保存、Esc 取消；清空后保存视为取消，不删原文。
+ * 交互取舍（SPEC-quick-notes-wall）：
+ * - 旧版「输入两行 + 常驻搜索 + 每条三个小图标」太挤，图标点击区只有 20px；现在搜索收进页头，
+ *   卡片本身是唯一入口，点卡片进整页编辑，置顶/删除放到编辑页底部的大按钮（≥40px）。
+ * - 便签墙两列柔和色卡：短想法一眼扫完；正文最多 3 行，完整内容进编辑页看。
+ * - 搜索只做正文子串过滤；开着搜索时输入区位置换成搜索框，Esc/× 收起并清空。
+ * - 编辑沿用待办的手感：Enter 保存、Shift+Enter 换行、Esc 取消；清空后保存视为取消，不删原文。
  * - 键盘事件必须 stopPropagation：岛根节点把 Enter/空格当成展开/收起，不拦会在输入时把岛收走
  *   （US-036 的同类踩坑，待办输入框已处理）。
  */
-function NotePanel({ onCount }: { onCount: (n: number) => void }): React.JSX.Element {
+function NotePanel({
+  onCount,
+  searchOpen,
+  onCloseSearch
+}: {
+  onCount: (n: number) => void
+  searchOpen: boolean
+  onCloseSearch: () => void
+}): React.JSX.Element {
   const [notes, setNotes] = useState<Note[]>([])
   const [draft, setDraft] = useState('')
   const [query, setQuery] = useState('')
-  // 正在编辑的条目 id + 草稿；同一时间只允许一条
-  const [editingId, setEditingId] = useState<string | null>(null)
+  // 正在整页编辑的条目 id + 草稿；null 表示停在便签墙
+  const [openId, setOpenId] = useState<string | null>(null)
   const [editDraft, setEditDraft] = useState('')
   const editRef = useRef<HTMLTextAreaElement | null>(null)
-  const listRef = useRef<HTMLUListElement | null>(null)
+  const wallRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
     let alive = true
@@ -1491,16 +1507,19 @@ function NotePanel({ onCount }: { onCount: (n: number) => void }): React.JSX.Ele
     onCount(notes.length)
   }, [notes.length, onCount])
 
-  // 进入编辑时聚焦并全选（与待办双击改名一致）
+  // 进入编辑页时聚焦并全选（与待办双击改名一致）
   useEffect(() => {
-    if (!editingId) return
+    if (!openId) return
     const el = editRef.current
     if (!el) return
     el.focus()
     el.select()
-    // 编辑块比普通条目高（多一行保存/取消）：滚到列表可视区，别让按钮落在裁切线外
-    el.closest('.note-item')?.scrollIntoView({ block: 'nearest' })
-  }, [editingId])
+  }, [openId])
+
+  // 页头只有一个搜索按钮：打开搜索时先从编辑页退回便签墙
+  useEffect(() => {
+    if (searchOpen) setOpenId(null)
+  }, [searchOpen])
 
   const add = async (): Promise<void> => {
     const text = draft.trim()
@@ -1508,37 +1527,44 @@ function NotePanel({ onCount }: { onCount: (n: number) => void }): React.JSX.Ele
     const list = await window.island.notesAdd(text)
     setNotes(list)
     setDraft('')
-    // 新条目在最上：把列表滚回顶部，用户马上看到自己刚写的
+    // 新条目在墙最上：滚回顶部，用户马上看到自己刚写的
     requestAnimationFrame(() => {
-      listRef.current?.scrollTo({ top: 0 })
+      wallRef.current?.scrollTo({ top: 0 })
     })
   }
 
   const remove = async (id: string): Promise<void> => {
     setNotes(await window.island.notesRemove(id))
-    if (editingId === id) setEditingId(null)
+    setOpenId(null)
   }
 
   const togglePin = async (id: string): Promise<void> => {
     setNotes(await window.island.notesTogglePin(id))
   }
 
-  const startEdit = (n: Note): void => {
-    setEditingId(n.id)
+  const openNote = (n: Note): void => {
+    if (searchOpen) onCloseSearch()
+    setQuery('')
     setEditDraft(n.text)
+    setOpenId(n.id)
   }
 
-  const commitEdit = async (): Promise<void> => {
-    const id = editingId
+  const saveEdit = async (): Promise<void> => {
+    const id = openId
     if (!id) return
     const text = editDraft.trim()
     // 清空后保存 = 取消，不删原文
     if (!text) {
-      setEditingId(null)
+      setOpenId(null)
       return
     }
     setNotes(await window.island.notesEdit(id, text))
-    setEditingId(null)
+    setOpenId(null)
+  }
+
+  const closeSearch = (): void => {
+    setQuery('')
+    onCloseSearch()
   }
 
   const q = query.trim().toLowerCase()
@@ -1550,138 +1576,156 @@ function NotePanel({ onCount }: { onCount: (n: number) => void }): React.JSX.Ele
       if (pa !== pb) return pb - pa
       return b.createdAt - a.createdAt
     })
+  const current = openId ? notes.find((n) => n.id === openId) : undefined
 
-  return (
-    <div className="note-panel">
-      <div className="note-add">
+  // ---------- 整页编辑 ----------
+  if (current) {
+    return (
+      <div className="note-editor">
+        <div className="note-editor-head">
+          <button
+            type="button"
+            className="note-editor-back"
+            title="返回便签墙"
+            aria-label="返回便签墙"
+            onClick={() => setOpenId(null)}
+          >
+            ‹ 返回
+          </button>
+          <span className="note-editor-title">
+            <IcoPencil />
+            编辑便签
+          </span>
+          <span className="note-editor-time">{fmtNoteTime(current.createdAt)}</span>
+        </div>
         <textarea
-          className="note-input"
-          value={draft}
-          rows={2}
-          placeholder="记点什么…（回车保存）"
-          aria-label="写一条随手记"
-          onChange={(e) => setDraft(e.target.value)}
+          ref={editRef}
+          className="note-editor-input"
+          value={editDraft}
+          placeholder="写点什么…"
+          aria-label="编辑随手记"
+          onChange={(e) => setEditDraft(e.target.value)}
           onKeyDown={(e) => {
-            // 拦住冒泡：岛根节点见到 Enter/空格会 toggle() 收起岛（US-036 踩坑）
             e.stopPropagation()
             if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault()
-              void add()
+              void saveEdit()
+            }
+            if (e.key === 'Escape') {
+              e.stopPropagation() // Esc 另有「收起岛」的全局监听，编辑框内只取消编辑
+              setOpenId(null)
             }
           }}
         />
-        <button type="button" className="note-add-btn" title="保存" aria-label="保存随手记" onClick={() => void add()}>
-          +
-        </button>
+        <div className="note-editor-actions">
+          <button
+            type="button"
+            className={`note-editor-pin ${current.pinned ? 'on' : ''}`}
+            title={current.pinned ? '取消置顶' : '置顶'}
+            aria-label={current.pinned ? '取消置顶' : '置顶'}
+            aria-pressed={!!current.pinned}
+            onClick={() => void togglePin(current.id)}
+          >
+            <IcoPin />
+            <span>{current.pinned ? '取消置顶' : '置顶'}</span>
+          </button>
+          <button
+            type="button"
+            className="note-editor-del"
+            title="删除"
+            aria-label="删除这条随手记"
+            onClick={() => void remove(current.id)}
+          >
+            <span className="note-editor-del-x">×</span>
+            <span>删除</span>
+          </button>
+          <button type="button" className="note-editor-save" onClick={() => void saveEdit()}>
+            保存
+          </button>
+        </div>
       </div>
-      <div className="note-search">
-        <IcoSearch />
-        <input
-          type="search"
-          className="note-search-input"
-          value={query}
-          placeholder="搜索随手记…"
-          aria-label="搜索随手记"
-          onChange={(e) => setQuery(e.target.value)}
-          onKeyDown={(e) => e.stopPropagation()}
-        />
-        {query !== '' && (
+    )
+  }
+
+  // ---------- 便签墙 ----------
+  return (
+    <div className="note-panel">
+      {searchOpen ? (
+        <div className="note-searchbar">
+          <IcoSearch />
+          <input
+            type="search"
+            className="note-search-input"
+            value={query}
+            autoFocus
+            placeholder="搜索随手记…"
+            aria-label="搜索随手记"
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              e.stopPropagation()
+              if (e.key === 'Escape') closeSearch()
+            }}
+          />
           <button
             type="button"
             className="note-search-clear"
-            title="清空搜索"
-            aria-label="清空搜索"
-            onClick={() => setQuery('')}
+            title="关闭搜索"
+            aria-label="关闭搜索"
+            onClick={closeSearch}
           >
             ×
           </button>
+        </div>
+      ) : (
+        <div className="note-add">
+          <textarea
+            className="note-input"
+            value={draft}
+            rows={2}
+            placeholder="写点什么…"
+            aria-label="写一条随手记"
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => {
+              // 拦住冒泡：岛根节点见到 Enter/空格会 toggle() 收起岛（US-036 踩坑）
+              e.stopPropagation()
+              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                e.preventDefault()
+                void add()
+              }
+            }}
+          />
+          <button type="button" className="note-add-btn" title="保存" aria-label="保存随手记" onClick={() => void add()}>
+            +
+          </button>
+        </div>
+      )}
+      <div className={`note-wall ${sorted.length === 0 ? 'empty' : ''}`} ref={wallRef}>
+        {sorted.map((n) => (
+          <button
+            type="button"
+            key={n.id}
+            className={`note-sticky c${noteColorIndex(n.id)} ${n.pinned ? 'pinned' : ''}`}
+            title={n.text}
+            aria-label={`打开随手记：${n.text}`}
+            onClick={() => openNote(n)}
+          >
+            <span className="note-text">{n.text}</span>
+            <span className="note-foot">
+              <span className="note-time">{fmtNoteTime(n.createdAt)}</span>
+              {n.pinned && (
+                <span className="note-pin-mark" title="已置顶">
+                  <IcoPin />
+                </span>
+              )}
+            </span>
+          </button>
+        ))}
+        {sorted.length === 0 && (
+          <div className="note-empty">
+            {notes.length > 0 && q ? '没有匹配的随手记' : '还没有随手记，想到什么就写下来'}
+          </div>
         )}
       </div>
-      <ul className="note-list" ref={listRef}>
-        {sorted.length === 0 && (
-          <li className="note-empty">
-            {notes.length > 0 && q ? '没有匹配的随手记' : '还没有随手记，想到什么就写下来'}
-          </li>
-        )}
-        {sorted.map((n) => (
-          <li key={n.id} className={`note-item ${n.pinned ? 'pinned' : ''}`}>
-            {editingId === n.id ? (
-              <div className="note-edit">
-                <textarea
-                  ref={editRef}
-                  className="note-edit-input"
-                  value={editDraft}
-                  rows={2}
-                  aria-label="编辑随手记"
-                  onChange={(e) => setEditDraft(e.target.value)}
-                  onKeyDown={(e) => {
-                    e.stopPropagation()
-                    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-                      e.preventDefault()
-                      void commitEdit()
-                    }
-                    if (e.key === 'Escape') {
-                      e.stopPropagation() // Esc 另有「收起岛」的全局监听，编辑框内只取消编辑
-                      setEditingId(null)
-                    }
-                  }}
-                />
-                <div className="note-edit-actions">
-                  <button type="button" className="note-edit-cancel" onClick={() => setEditingId(null)}>
-                    取消
-                  </button>
-                  <button type="button" className="note-edit-save" onClick={() => void commitEdit()}>
-                    保存
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <>
-                <div className="note-body">
-                  <span className="note-text">{n.text}</span>
-                  <span className="note-foot">
-                    {n.pinned && (
-                      <span className="note-pin-mark" title="已置顶">
-                        <IcoPin />
-                      </span>
-                    )}
-                    <span className="note-time">{fmtNoteTime(n.createdAt)}</span>
-                  </span>
-                </div>
-                <div className="note-actions">
-                  <button
-                    type="button"
-                    className={`note-act ${n.pinned ? 'on' : ''}`}
-                    title={n.pinned ? '取消置顶' : '置顶'}
-                    aria-label={n.pinned ? `取消置顶：${n.text}` : `置顶：${n.text}`}
-                    onClick={() => void togglePin(n.id)}
-                  >
-                    <IcoPin />
-                  </button>
-                  <button
-                    type="button"
-                    className="note-act"
-                    title="编辑"
-                    aria-label={`编辑随手记 ${n.text}`}
-                    onClick={() => startEdit(n)}
-                  >
-                    <IcoPencil />
-                  </button>
-                  <button
-                    type="button"
-                    className="note-act note-del"
-                    title="删除"
-                    aria-label={`删除随手记 ${n.text}`}
-                    onClick={() => void remove(n.id)}
-                  >
-                    ×
-                  </button>
-                </div>
-              </>
-            )}
-          </li>
-        ))}
-      </ul>
     </div>
   )
 }
@@ -4869,6 +4913,12 @@ export default function App(): React.JSX.Element {
   const [scheduleCount, setScheduleCount] = useState(0)
   // 随手记条数（SPEC-quick-notes）：网格卡右上角数字用；NotePanel 增删时也会实时上抛
   const [noteCount, setNoteCount] = useState(0)
+  // 随手记搜索态（SPEC-quick-notes-wall）：搜索收进页头图标，开着时输入区位置换成搜索框。
+  // 状态提到 App 是因为按钮在共享页头里，离开随手记页自动收起。
+  const [noteSearchOpen, setNoteSearchOpen] = useState(false)
+  useEffect(() => {
+    if (page !== 5) setNoteSearchOpen(false)
+  }, [page])
   useEffect(() => {
     void window.island
       .shelfList()
@@ -5902,6 +5952,23 @@ export default function App(): React.JSX.Element {
                 <span className="panel-head-spacer" />
                 {/* 音源胶囊只在音乐页出现（SPEC-music-source-picker A 方案） */}
                 {page === 4 && <MusicSourceChip />}
+                {/* 随手记搜索入口（SPEC-quick-notes-wall）：常驻搜索行太挤，收进页头；
+                    点开后输入区位置换成搜索框，再点一次或 Esc 收起。 */}
+                {page === 5 && (
+                  <button
+                    type="button"
+                    className={`panel-icon-btn ${noteSearchOpen ? 'on' : ''}`}
+                    title={noteSearchOpen ? '关闭搜索' : '搜索随手记'}
+                    aria-label={noteSearchOpen ? '关闭搜索' : '搜索随手记'}
+                    aria-pressed={noteSearchOpen}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      setNoteSearchOpen((v) => !v)
+                    }}
+                  >
+                    <IcoSearch />
+                  </button>
+                )}
                 {/* 完成度：美化-04 起左边加一个小圆环（Apple Watch 同心环的单环版），
                     右边仍是纯数字「n/m」。数字节点的类名与文本格式保持原样不动——
                     e2e-todo-today / e2e-collapsed-todo 都对 `.todo-stat .todo-count` 的文本做精确比对。 */}
@@ -5968,7 +6035,11 @@ export default function App(): React.JSX.Element {
                     desktopLyricEnabled={desktopLyricEnabled}
                   />
                 ) : (
-                  <NotePanel onCount={setNoteCount} />
+                  <NotePanel
+                    onCount={setNoteCount}
+                    searchOpen={noteSearchOpen}
+                    onCloseSearch={() => setNoteSearchOpen(false)}
+                  />
                 )}
               </div>
             </div>
