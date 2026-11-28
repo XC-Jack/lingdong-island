@@ -204,8 +204,9 @@ const prefsBackup = existsSync(PREFS) ? readFileSync(PREFS, 'utf8') : null
 try {
   mkdirSync(USER_DATA, { recursive: true })
   killApp(); await sleep(800)
-  // 基线：5 页全开，且带上音乐页已补标记（不测迁移时就该是这样）
-  writePrefs([0, 1, 2, 3, 4], { musicIntro: true })
+  // 基线：5 页全开，且带上音乐页/随手记页已补标记（不测迁移时就该是这样；
+  // 不发 noteIntro 的话 SPEC-quick-notes 的迁移会多补第 6 页，圆点数就不再是 5）
+  writePrefs([0, 1, 2, 3, 4], { musicIntro: true, noteIntro: true })
   child = await startApp()
 
   // ========== M1 第 5 个圆点 ==========
@@ -764,7 +765,8 @@ try {
     await islandEval(`(() => { const el = document.querySelector('.island'); if (el && el.className.includes('expanded')) el.click(); return 'ok' })()`)
     await sleep(400)
     killApp(); await sleep(900)
-    writePrefs([0, 1, 2, 3]) // 故意不写 musicIntro
+    // 故意不写 musicIntro；noteIntro 写 true 把随手记页挡在外面，避免多一个圆点干扰本段
+    writePrefs([0, 1, 2, 3], { noteIntro: true })
     child = await startApp()
     const migrated = readPrefs()
     ok('M5a 老数据（pages 只有 4 页、无 musicIntro）启动后被补上音乐页',

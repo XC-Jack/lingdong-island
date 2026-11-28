@@ -1,0 +1,71 @@
+import { app, ipcMain } from 'electron'
+import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
+import { join } from 'node:path'
+import type { Note } from '../shared/types'
+
+export type { Note }
+
+interface StoreShape {
+  notes: Note[]
+}
+
+const EMPTY: StoreShape = { notes: [] }
+
+/** 单条上限：随手记是「一句想法」，不是长文；超长截断，避免一条把 UI 和文件撑坏 */
+const MAX_NOTE_LEN = 2000
+
+let file: string
+
+function load(): StoreShape {
+  try {
+    const raw = readFileSync(file, 'utf8')
+    const parsed = JSON.parse(raw) as Partial<StoreShape>
+    if (!Array.isArray(parsed.notes)) return { ...EMPTY }
+    const notes = parsed.notes.filter(
+      (n): n is Note =>
+        !!n &&
+        typeof n === 'object' &&
+        typeof n.id === 'string' &&
+        typeof n.text === 'string' &&
+        typeof n.createdAt === 'number'
+    )
+    return { notes }
+  } catch {
+    return { ...EMPTY }
+  }
+}
+
+function save(data: StoreShape): void {
+  writeFileSync(file, JSON.stringify(data, null, 2), 'utf8')
+}
+
+function newId(): string {
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
+}
+
+/**
+ * 随手记存储（SPEC-quick-notes）：JSON 文件持久化在 userData 目录，通过 IPC 供渲染进程读写。
+ * 与 todoStore 同一套约定：每次操作整份读改写、返回最新全量列表、写失败不抛给界面。
+ */
+export function setupNoteStore(): void {
+  file = join(app.getPath('userData'), 'notes.json')
+  mkdirSync(app.getPath('userData'), { recursive: true })
+
+  ipcMain.handle('notes:list', (): Note[] => load().notes)
+
+  ipcMain.handle('notes:add', (_e, text: unknown): Note[] => {
+    const t = String(text ?? '').trim().slice(0, MAX_NOTE_LEN)
+    if (!t) return load().notes
+    const data = load()
+    data.notes.push({ id: newId(), text: t, createdAt: Date.now() })
+    save(data)
+    return data.notes
+  })
+
+  ipcMain.handle('notes:remove', (_e, id: unknown): Note[] => {
+    const data = load()
+    data.notes = data.notes.filter((n) => n.id !== id)
+    save(data)
+    return data.notes
+  })
+}

@@ -1,4 +1,4 @@
-import type { IslandApi, Todo, ShelfItem, NotifyItem, NotifyListResult, ScheduleItem } from './index'
+import type { IslandApi, Note, Todo, ShelfItem, NotifyItem, NotifyListResult, ScheduleItem } from './index'
 
 declare global {
   interface Window {
@@ -6,4 +6,4 @@ declare global {
   }
 }
 
-export type { Todo, ShelfItem, NotifyItem, NotifyListResult, ScheduleItem }
+export type { Note, Todo, ShelfItem, NotifyItem, NotifyListResult, ScheduleItem }

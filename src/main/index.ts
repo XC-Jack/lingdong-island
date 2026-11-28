@@ -9,6 +9,7 @@ import {
 import { join } from 'node:path'
 import { existsSync } from 'node:fs'
 import { setupTodoStore } from './todoStore'
+import { setupNoteStore } from './noteStore'
 import { setupStatus, stopStatus } from './statusStore'
 import { setupShelfStore } from './shelfStore'
 import { setupNotifyStore, stopNotifyStore } from './notifyStore'
@@ -573,6 +574,7 @@ app.whenReady().then(() => {
   // 注册成 ldapp:// 就能跨源加载（协议特权已在模块顶层登记）。
   setupLocalFileProtocol()
   setupTodoStore()
+  setupNoteStore()
   setupStatus()
   setupShelfStore()
   setupNotifyStore()
