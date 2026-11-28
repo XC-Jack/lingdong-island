@@ -1,9 +1,10 @@
-import { app, BrowserWindow, desktopCapturer, dialog, ipcMain, Menu, nativeImage, screen, shell, Tray } from 'electron'
+import { app, BrowserWindow, desktopCapturer, dialog, globalShortcut, ipcMain, Menu, nativeImage, screen, shell, Tray } from 'electron'
 import {
   hideIslandManually,
   initFullscreenWatch,
   isIslandManuallyHidden,
   restoreIslandFromManual,
+  setQuickCaptureHold,
   stopFullscreenWatch
 } from './fullscreenWatch'
 import { join } from 'node:path'
@@ -157,6 +158,8 @@ function buildAppMenu(): Menu {
   return Menu.buildFromTemplate([
     { label: '设置…', click: () => openSettings('general') },
     { label: '页面管理…', click: () => openSettings('pages') },
+    // 点一下等同按 Ctrl+Alt+N：快捷键被占用或用户不知道组合时的兜底入口
+    { label: '随手记…（Ctrl+Alt+N）', click: () => quickCapture() },
     { type: 'separator' },
     // 切 petMode 就够：petWindow.ts 里的 onPrefsWritten 会去开/关窗口，
     // 岛里的岛仔由 App.tsx 跟随 petMode 自行隐藏。这里不直接调 openPetWindow，
@@ -218,6 +221,50 @@ function restoreIsland(): void {
   }
   mainWindow.showInactive()
   refreshTrayMenu()
+}
+
+/** 随手记全局快捷键（SPEC-quick-notes-hotkey）。
+ * 固定 Ctrl+Alt+N：随手记的核心场景是「有想法时立刻记」，不该先找岛、再翻页。
+ * 若被本机其它软件占用，注册失败只写日志；托盘/岛右键菜单里的「随手记…」仍可用
+ * （见 buildAppMenu）。组合键暂不支持自定义。
+ */
+const QUICK_NOTE_ACCELERATOR = 'Control+Alt+N'
+
+/**
+ * 呼出随手记：先让状态机允许岛现身（自动避让中也要留下来让用户写完），
+ * 再恢复手动隐藏、显示并聚焦窗口，最后通知渲染层切到第 6 页。
+ * 展开/切页/输入框聚焦由渲染层负责——它才掌握页面状态。
+ */
+function quickCapture(): void {
+  // 先恢复「手动隐藏」，再挂 hold：restoreIsland 手动路径会置 tempVisible（给托盘找回用），
+  // 挂 hold 时的 apply(false) 会把它清掉，否则光标移开岛后 checkCursor 会把正在写的岛收走。
+  restoreIsland()
+  setQuickCaptureHold(true)
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    setQuickCaptureHold(false)
+    startupLog('WARN quick-capture: no main window')
+    return
+  }
+  if (!mainWindow.isVisible()) mainWindow.show()
+  mainWindow.moveTop()
+  mainWindow.setAlwaysOnTop(true, 'screen-saver')
+  mainWindow.focus()
+  mainWindow.webContents.send('notes:quick-capture')
+}
+
+/** 注册全局快捷键；失败不弹窗、不阻塞启动，只留一条日志。 */
+function registerQuickCaptureShortcut(): void {
+  let ok = false
+  try {
+    ok = globalShortcut.register(QUICK_NOTE_ACCELERATOR, quickCapture)
+  } catch (err) {
+    startupLog('WARN quick-capture hotkey threw: ' + String(err))
+  }
+  if (ok) {
+    startupLog('quick-capture hotkey registered: ' + QUICK_NOTE_ACCELERATOR)
+  } else {
+    startupLog('WARN quick-capture hotkey unavailable (occupied?): ' + QUICK_NOTE_ACCELERATOR)
+  }
 }
 
 /**
@@ -601,6 +648,7 @@ app.whenReady().then(() => {
   // 按当前 petMode 决定要不要把桌宠放出去（偏好缺失时是 island，这里什么都不做）
   syncPetWindow()
   createTray()
+  registerQuickCaptureShortcut()
   // US-041 全屏自动避让：判定辅助进程 + 状态机 + 感应窗
   // 策略（三档，SPEC-avoid-mode-and-latency）每次评估现读一份，改设置后 150ms 内生效
   initFullscreenWatch(
@@ -623,6 +671,11 @@ app.whenReady().then(() => {
   })
 })
 
+app.on('will-quit', () => {
+  // 全局快捷键跟着应用退出一起注销，避免注册表里留下悬挂组合
+  globalShortcut.unregisterAll()
+})
+
 app.on('window-all-closed', () => {
   // 设置窗口是独立窗口（SPEC-settings-shell）：关掉它不能等于退出应用。
   // 岛上窗口（mainWindow）还在时不算「全部窗口关闭」；这里额外兜一层，
@@ -636,6 +689,8 @@ app.on('window-all-closed', () => {
 
 // 渲染进程请求改变展开状态
 ipcMain.on('island:set-expanded', (_event, value: boolean, instant: unknown) => {
+  // 收起 = 用户结束这次随手记：释放快捷键呼出的 hold，交回避让策略（SPEC-quick-notes-hotkey）
+  if (value === false) setQuickCaptureHold(false)
   // 歌词态切换（2026-11-28）：宽度是变窄，旧的入场插值只处理「宽高都变大」，会裁岛；
   // 用户明确要求这一处不要动画，所以直接 setBounds 一步到位。即使已经在补间中也要截停。
   if (instant === true) {

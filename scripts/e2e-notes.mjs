@@ -13,7 +13,7 @@
 // N12 页面管理里能取消随手记页；重启不复活（noteIntro 挡住重复补入）
 // 用法：node scripts/e2e-notes.mjs（需先 npm run build；CDP 端口 9321）
 // 数据隔离：isolate-userdata.mjs 把 userData 指到 .tmp/e2e-userdata
-import { spawn, USER_DATA } from './isolate-userdata.mjs'
+import { execFileSync, spawn, USER_DATA } from './isolate-userdata.mjs'
 import { readFileSync, writeFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -66,6 +66,36 @@ function cdp(wsUrl, expression, awaitPromise = false) {
     }
     ws.onerror = () => { clearTimeout(timer); reject(new Error('ws error')) }
   })
+}
+
+// N13 用系统级 keybd_event 触发 Ctrl+Alt+N（Electron globalShortcut 走 RegisterHotKey，
+// 只有真实的键盘输入才会产生 WM_HOTKEY；CDP 的合成按键到不了主进程）。
+const HOTKEY_PS = `Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public class QuickNoteKey {
+  [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
+}
+'@
+[QuickNoteKey]::keybd_event(0x11,0,0,[UIntPtr]::Zero)
+[QuickNoteKey]::keybd_event(0x12,0,0,[UIntPtr]::Zero)
+[QuickNoteKey]::keybd_event(0x4E,0,0,[UIntPtr]::Zero)
+Start-Sleep -Milliseconds 120
+[QuickNoteKey]::keybd_event(0x4E,0,2,[UIntPtr]::Zero)
+[QuickNoteKey]::keybd_event(0x12,0,2,[UIntPtr]::Zero)
+[QuickNoteKey]::keybd_event(0x11,0,2,[UIntPtr]::Zero)`
+
+function pressQuickHotkey() {
+  try {
+    execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', HOTKEY_PS], {
+      windowsHide: true,
+      stdio: 'ignore'
+    })
+    return true
+  } catch (e) {
+    fail('N13 快捷键模拟失败：' + (e?.message ?? e))
+    return false
+  }
 }
 
 const env = { ...process.env }
@@ -571,6 +601,74 @@ try {
     ok('N11e 菜单编辑进入编辑页', editor === true)
     await cdp(wsUrl, `document.querySelector('.note-editor-back')?.click(); true`)
     await sleep(350)
+  }
+
+  // ===== N13 全局快捷键 Ctrl+Alt+N 呼出随手记 =====
+  {
+    const startupLogFile = join(USER_DATA, 'startup.log')
+    const log = existsSync(startupLogFile) ? readFileSync(startupLogFile, 'utf8') : ''
+    ok('N13a 启动日志确认快捷键注册成功', log.includes('quick-capture hotkey registered'), log.slice(-300))
+
+    // 先收起：Esc 直接收起岛（window 监听，不受输入框 stopPropagation 影响）
+    await cdp(wsUrl, `window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); true`)
+    await sleep(700)
+    const collapsed = await cdp(wsUrl, `!document.querySelector('.island')?.classList.contains('expanded')`)
+    ok('N13b Esc 后岛已收起', collapsed === true)
+
+    pressQuickHotkey()
+    await sleep(1000)
+    const state = await cdp(wsUrl, `(() => ({
+      expanded: document.querySelector('.island')?.classList.contains('expanded') ?? false,
+      notes: !!document.querySelector('.note-panel'),
+      focused: document.activeElement?.classList.contains('note-input') ?? false,
+      title: document.querySelector('.panel-title')?.textContent || ''
+    }))()`)
+    ok('N13c 快捷键后岛展开并直达随手记页', state.expanded && state.notes && state.title === '随手记', JSON.stringify(state))
+    ok('N13d 快捷键后输入框获得焦点', state.focused === true, JSON.stringify(state))
+
+    // 离焦后再按一次：仍在随手记页，只重新聚焦
+    await cdp(wsUrl, `document.activeElement?.blur(); true`)
+    await sleep(200)
+    pressQuickHotkey()
+    await sleep(800)
+    const again = await cdp(wsUrl, `(() => ({
+      notes: !!document.querySelector('.note-panel'),
+      focused: document.activeElement?.classList.contains('note-input') ?? false
+    }))()`)
+    ok('N13e 再按一次仍停在随手记页并重新聚焦', again.notes === true && again.focused === true, JSON.stringify(again))
+
+    // 从别的页呼出：回网格 → 进待办页 → 快捷键应直接跳回随手记
+    await cdp(wsUrl, `document.querySelector('.panel-back')?.click(); true`)
+    await sleep(800)
+    await cdp(wsUrl, `document.querySelector('.widget[data-page="0"]')?.click(); true`)
+    await sleep(1000)
+    const onTodo = await cdp(wsUrl, `!!document.querySelector('.todo-panel')`)
+    pressQuickHotkey()
+    await sleep(1000)
+    const jumped = await cdp(wsUrl, `(() => ({
+      notes: !!document.querySelector('.note-panel'),
+      focused: document.activeElement?.classList.contains('note-input') ?? false,
+      title: document.querySelector('.panel-title')?.textContent || ''
+    }))()`)
+    ok('N13f 从别的页按快捷键直达随手记并聚焦',
+      onTodo === true && jumped.notes === true && jumped.focused === true && jumped.title === '随手记',
+      JSON.stringify({ onTodo, ...jumped }))
+
+    // 手动隐藏（菜单「暂时隐藏灵动岛」同一条路径）后，快捷键要能把岛找回来
+    await cdp(wsUrl, `window.island.manualHide(); true`)
+    await sleep(800)
+    const hiddenState = await cdp(wsUrl, `document.querySelector('.island')?.classList.contains('expanded') ?? false`)
+    pressQuickHotkey()
+    await sleep(1000)
+    const restored = await cdp(wsUrl, `(() => ({
+      expanded: document.querySelector('.island')?.classList.contains('expanded') ?? false,
+      notes: !!document.querySelector('.note-panel'),
+      focused: document.activeElement?.classList.contains('note-input') ?? false,
+      title: document.querySelector('.panel-title')?.textContent || ''
+    }))()`)
+    ok('N13g 手动隐藏后快捷键恢复岛并直达随手记',
+      hiddenState === false && restored.expanded && restored.notes && restored.focused && restored.title === '随手记',
+      JSON.stringify({ hiddenState, ...restored }))
   }
 
   // ===== N12 页面管理可关闭且不复活 =====

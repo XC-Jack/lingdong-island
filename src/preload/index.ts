@@ -605,6 +605,15 @@ const api = {
   onCodeArrived(cb: (code: string) => void): void {
     ipcRenderer.on('island:code-arrived', (_e, code: string) => cb(code))
   },
+  /** 随手记全局快捷键（SPEC-quick-notes-hotkey）：主进程按 Ctrl+Alt+N 或点菜单「随手记…」
+   * 时推送，渲染层负责展开并跳到第 6 页。返回取消订阅函数（与其它 on* 一致）。 */
+  onQuickCapture(cb: () => void): () => void {
+    const handler = (): void => cb()
+    ipcRenderer.on('notes:quick-capture', handler)
+    return () => {
+      ipcRenderer.removeListener('notes:quick-capture', handler)
+    }
+  },
   /** US-039 点击验证码横幅 → 复制验证码到剪贴板（渲染层 clipboard 已弃用，走主进程） */
   clipboardWriteText(text: string): Promise<boolean> {
     return ipcRenderer.invoke('clipboard:write-text', text)

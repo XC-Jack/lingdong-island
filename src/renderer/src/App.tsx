@@ -4355,6 +4355,11 @@ export default function App(): React.JSX.Element {
   const [banner, setBanner] = useState<{ item: NotifyItem; count: number } | null>(null)
   const bannerTimer = useRef<number | null>(null)
   const bannerCountRef = useRef<number>(0)
+  // 随手记全局快捷键（SPEC-quick-notes-hotkey）：每次主进程呼出 +1，App 负责切页，
+  // 切页/聚焦完成后由 pending 标记驱动一次聚焦。
+  const [quickCaptureTick, setQuickCaptureTick] = useState(0)
+  const lastQuickTick = useRef(0)
+  const quickFocusPending = useRef(false)
   const hoverRef = useRef(false)
   /* 组件网格拖动的运行时标记（SPEC-widget-drag）。
      声明在这么早的位置，是因为 scheduleCollapse（下面）要读它决定「拖动中不收起」；
@@ -4598,6 +4603,11 @@ export default function App(): React.JSX.Element {
       if (expandedRef.current) return // 展开态不弹不补弹
       showCode(code)
     })
+  }, [])
+  // 随手记快捷键 / 菜单「随手记…」：主进程已经显示并聚焦窗口，这里只把页面切过去。
+  // 不能直接用 tick 当切页 effect 的依赖——它不会再归零，后续任何切页都会误触发。
+  useEffect(() => {
+    return window.island.onQuickCapture(() => setQuickCaptureTick((n) => n + 1))
   }, [])
   const showCode = (code: string): void => {
     if (codeBannerTimer.current !== null) window.clearTimeout(codeBannerTimer.current)
@@ -5871,6 +5881,49 @@ export default function App(): React.JSX.Element {
     // 铃铛是直达通知页的入口：不管刚才在网格还是别的页，都直接进通知页
     setView(2)
   }, [beginNavSnap, clearCollapseTimer, page, primeWindowSize])
+
+  // 随手记快捷键 → 展开并直达第 6 页（SPEC-quick-notes-hotkey），与铃铛直达通知页同一套路。
+  // 已在随手记页时不重放切页动画，只让下面的聚焦 effect 把光标送回输入框。
+  const openQuickNotePage = useCallback(() => {
+    clearCollapseTimer()
+    beginNavSnap()
+    if (!expandedRef.current) {
+      window.island.setExpanded(true)
+      expandedRef.current = true
+      setExpanded(true)
+    }
+    if (page !== 5) {
+      primeWindowSize(5)
+      setPage(5)
+      setPageAnim((n) => n + 1)
+    }
+    setView(5)
+  }, [beginNavSnap, clearCollapseTimer, page, primeWindowSize])
+
+  useEffect(() => {
+    if (quickCaptureTick === 0 || quickCaptureTick === lastQuickTick.current) return
+    lastQuickTick.current = quickCaptureTick
+    quickFocusPending.current = true
+    openQuickNotePage()
+  }, [quickCaptureTick, openQuickNotePage])
+
+  // 切页渲染完成后再聚焦：输入框/编辑框都是 textarea，直接 focus 即可让自绘光标接管。
+  // 编辑页开着时优先聚焦编辑框，不打断已有草稿；否则聚焦底部输入框，光标放末尾。
+  useEffect(() => {
+    if (!quickFocusPending.current) return
+    if (!expandedRef.current || view !== 5) return
+    quickFocusPending.current = false
+    const id = window.requestAnimationFrame(() => {
+      const el =
+        document.querySelector<HTMLTextAreaElement>('.note-editor-input') ??
+        document.querySelector<HTMLTextAreaElement>('.note-input')
+      if (!el) return
+      el.focus()
+      const end = el.value.length
+      el.setSelectionRange(end, end)
+    })
+    return () => window.cancelAnimationFrame(id)
+  }, [quickCaptureTick, view])
 
   const onDragOverRoot = (e: React.DragEvent): void => {
     e.preventDefault()

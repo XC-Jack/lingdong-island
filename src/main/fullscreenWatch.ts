@@ -122,6 +122,10 @@ let tempVisible = false
 let bannerHold = false
 /** bannerHold 置 true 的时刻（看门狗用：横幅最长 8 秒，超时说明结束事件丢了） */
 let bannerHoldAt = 0
+/** 随手记快捷键呼出中：用户主动叫出来的岛不许被自动避让收走 */
+let quickHold = false
+/** quickHold 置 true 的时刻（看门狗兜底，见 quickHoldImpl） */
+let quickHoldAt = 0
 /** 当前「按策略应该避让」的期望值；-1 表示还没算过 */
 let wantHidden: boolean | null = null
 /** 最近一次判定码 */
@@ -172,6 +176,20 @@ export function hideIslandManually(): void {
  * 渲染层没有监听者，消息发出去等于扔掉：窗口被 showInactive 亮出来了，状态机却还停在
  * manual，避让判定整个失效，岛会一直压在最上层（[实测] 2026-11-25 探针 E/F 步）。 */
 let manualRestoreImpl: (() => void) | null = null
+
+/** 随手记全局快捷键的显式现身（SPEC-quick-notes-hotkey）。
+ *
+ * 快捷键是**用户主动呼出**，与「自动避让」的立场相反：正在最大化窗口/全屏前打字时按快捷键，
+ * 岛必须留下来让用户把字写完，不能在 150ms 后被 reconcile 再藏回去。所以单独一个 hold，
+ * 语义接近 tempVisible/bannerHold，但由渲染层「收起岛」时释放（用户 Esc/点别处/切走），
+ * 并带 10 分钟看门狗兜底，避免事件丢失后岛永远盖在全屏应用上。
+ */
+let quickHoldImpl: ((on: boolean) => void) | null = null
+
+/** 开始/结束「快捷键呼出」的显式现身。主进程 quickCapture 开始，渲染层收起时结束。 */
+export function setQuickCaptureHold(on: boolean): void {
+  quickHoldImpl?.(on)
+}
 
 /** 供 index.ts 的托盘恢复调用：退出 manual 态并按当前判定重算一次。 */
 export function restoreIslandFromManual(): void {
@@ -348,6 +366,8 @@ export function initFullscreenWatch(
   judge = 'N'
   tempVisible = false
   bannerHold = false
+  quickHold = false
+  quickHoldAt = 0
   lastBeatTs = 0
   staleReads = 0
   fallbackProbing = false
@@ -418,10 +438,11 @@ export function initFullscreenWatch(
           // 手动恢复刚把岛亮出来（tempVisible），这时别立刻收掉：交给光标回隐那条路，
           // 否则用户点「显示灵动岛」只会看到闪一下。判定码在菜单弹出瞬间常是 N，
           // 菜单关掉才变 Z，所以在恢复那一刻判不出来，只能在这里兜一次。
-          if (tempVisible) return
+          // 快捷键呼出（quickHold）同理：用户正在写，别被避让收走。
+          if (tempVisible || bannerHold || quickHold) return
           apply(true, 'judge:' + judge)
         }
-      } else if (state === 'avoided' && !tempVisible && !bannerHold) {
+      } else if (state === 'avoided' && !tempVisible && !bannerHold && !quickHold) {
         state = 'normal'
         apply(false, 'judge:' + judge)
       }
@@ -440,7 +461,7 @@ export function initFullscreenWatch(
   const reconcile = (want: boolean): void => {
     const win = getMain()
     if (!win || win.isDestroyed()) return
-    if (state === 'manual' || tempVisible || bannerHold) return
+    if (state === 'manual' || tempVisible || bannerHold || quickHold) return
     const visible = win.isVisible()
     if (want) {
       if (state === 'normal') state = 'avoided'
@@ -495,6 +516,13 @@ export function initFullscreenWatch(
       console.log('[fullscreen] 横幅临时现身超时未结束，强制清除 bannerHold')
       bannerHold = false
       bannerHoldAt = 0
+    }
+    // 快捷键 hold 看门狗（10 分钟）：正常路径由渲染层收起时释放；这里只防事件丢失后
+    // 岛一直压在全屏应用上。释放后本轮的 evaluate 会按避让策略决定是留还是藏。
+    if (quickHold && quickHoldAt > 0 && Date.now() - quickHoldAt > 10 * 60 * 1000) {
+      console.log('[fullscreen] 快捷键呼出超时未收起，释放 quickHold')
+      quickHold = false
+      quickHoldAt = 0
     }
     // 摸边唤回 / 移开回隐：都只看心跳文件里的光标坐标，不创建窗口、不额外起进程
     if (tempVisible) checkCursor()
@@ -740,6 +768,8 @@ export function initFullscreenWatch(
 
   // 手动隐藏（右键/托盘菜单，以及渲染层的 island:manual-hide IPC）
   manualHideImpl = () => {
+    // 手动隐藏优先于快捷键 hold：用户明确要藏，就不该再被 hold 钉在屏幕上
+    quickHold = false
     state = 'manual'
     apply(true, 'manual-hide')
   }
@@ -775,6 +805,22 @@ export function initFullscreenWatch(
     if (!bannerHold && state === 'avoided' && !tempVisible && decision(judge)) apply(true, 'banner-off')
     if (!bannerHold && state === 'manual' && getMain()?.isVisible()) apply(true, 'banner-off')
   })
+
+  // 随手记快捷键的显式现身（SPEC-quick-notes-hotkey）。
+  // true：用户主动呼出，即使正在避让也把岛亮出来并挂上 hold；
+  // false：渲染层收起岛时释放，交给 evaluate 重新按避让策略决定去留。
+  quickHoldImpl = (on: boolean): void => {
+    if (on) {
+      quickHold = true
+      quickHoldAt = Date.now()
+      apply(false, 'quick-capture')
+      return
+    }
+    if (!quickHold) return
+    quickHold = false
+    quickHoldAt = 0
+    evaluate()
+  }
 
   // ⚠ 启动计时器/首轮读心跳必须放在这个函数的**最末尾**：`readBeat()` 会立刻跑一轮，
   // 而它要调用的 `checkCursor` / `maybeRevealByCursor` 都是下面才定义的 const，
