@@ -1805,6 +1805,7 @@ body {
    旧版「两行输入 + 常驻搜索 + 每条三个小图标」被用户指「太挤、图标太小、老土」。
    现在：搜索收进页头，卡片本身是唯一入口，点卡片进整页编辑，置顶/删除放编辑页大按钮。 */
 .note-panel {
+  position: relative;
   flex: 1;
   min-height: 0;
   display: flex;
@@ -1813,45 +1814,12 @@ body {
   width: 100%;
 }
 
-/* 页头搜索按钮（只在随手记页出现） */
-.panel-icon-btn {
-  flex: none;
-  width: 30px;
-  height: 30px;
-  padding: 0;
-  border: none;
-  border-radius: 9px;
-  background: transparent;
-  color: var(--ink-3);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  transition:
-    background 120ms ease,
-    color 120ms ease;
-}
-
-.panel-icon-btn svg {
-  width: 15px;
-  height: 15px;
-}
-
-.panel-icon-btn:hover {
-  color: var(--ink-1);
-  background: color-mix(in srgb, var(--ink-1) 8%, transparent);
-}
-
-.panel-icon-btn.on {
-  color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
-}
-
-/* 输入区：单行视觉，输入法换行仍可用（textarea） */
+/* 输入区：单行视觉，输入法换行仍可用（textarea）。
+   不加号——回车即保存；右侧放大镜把同一行切成搜索（SPEC-quick-notes-input-menu）。 */
 .note-add {
   flex: none;
   display: flex;
-  gap: 8px;
+  gap: 6px;
   align-items: center;
 }
 
@@ -1879,26 +1847,33 @@ body {
   border-color: color-mix(in srgb, var(--accent) 65%, transparent);
 }
 
-/* 保存键沿用待办页那颗全岛唯一的实心强调色圆钮；36px 比旧版 32px 更好点 */
-.note-add-btn {
+/* 输入行右侧的搜索开关：平时是「添加」行，点它切成搜索 */
+.note-search-toggle {
   flex: none;
-  width: 36px;
-  height: 36px;
+  width: 34px;
+  height: 34px;
   padding: 0;
   border: none;
   border-radius: 50%;
-  background: var(--accent);
-  color: var(--accent-ink);
-  font-size: 19px;
-  line-height: 1;
-  font-family: inherit;
-  font-weight: 600;
+  background: transparent;
+  color: var(--ink-3);
+  display: flex;
+  align-items: center;
+  justify-content: center;
   cursor: pointer;
-  transition: background 140ms ease;
+  transition:
+    background 120ms ease,
+    color 120ms ease;
 }
 
-.note-add-btn:hover {
-  background: var(--accent-hover);
+.note-search-toggle svg {
+  width: 16px;
+  height: 16px;
+}
+
+.note-search-toggle:hover {
+  color: var(--ink-1);
+  background: color-mix(in srgb, var(--ink-1) 8%, transparent);
 }
 
 /* 搜索态：输入区位置换成搜索框，保持页面高度不跳 */
@@ -1907,7 +1882,7 @@ body {
   display: flex;
   align-items: center;
   gap: 8px;
-  height: 40px;
+  height: 46px;
   padding: 0 12px;
   border-radius: 12px;
   background: var(--surface-1);
@@ -2079,6 +2054,47 @@ body {
   color: var(--ink-4);
   text-align: center;
   padding: 22px 0;
+}
+
+/* 便签右键菜单（SPEC-quick-notes-input-menu）：岛内自绘，盖住应用菜单；
+   坐标由 App 按 0.75 zoom 换算后写在内联 left/top 上 */
+.note-menu {
+  position: absolute;
+  z-index: 30;
+  width: 100px;
+  padding: 4px;
+  border-radius: 12px;
+  background: var(--bg-pop);
+  border: 1px solid color-mix(in srgb, var(--ink-1) 10%, transparent);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.28);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.note-menu button {
+  height: 32px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink-1);
+  font-size: 12px;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.note-menu button:hover {
+  background: color-mix(in srgb, var(--ink-1) 9%, transparent);
+}
+
+.note-menu button.danger {
+  color: var(--danger);
+}
+
+.note-menu button.danger:hover {
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
 }
 
 /* ---------- 随手记整页编辑（点卡片进入） ---------- */

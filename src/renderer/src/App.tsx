@@ -1475,23 +1475,21 @@ function noteColorIndex(id: string): number {
  * - 键盘事件必须 stopPropagation：岛根节点把 Enter/空格当成展开/收起，不拦会在输入时把岛收走
  *   （US-036 的同类踩坑，待办输入框已处理）。
  */
-function NotePanel({
-  onCount,
-  searchOpen,
-  onCloseSearch
-}: {
-  onCount: (n: number) => void
-  searchOpen: boolean
-  onCloseSearch: () => void
-}): React.JSX.Element {
+function NotePanel({ onCount }: { onCount: (n: number) => void }): React.JSX.Element {
   const [notes, setNotes] = useState<Note[]>([])
   const [draft, setDraft] = useState('')
   const [query, setQuery] = useState('')
+  // 搜索态：输入行右侧的放大镜切换；搜索时同一行变成搜索框
+  const [searchOpen, setSearchOpen] = useState(false)
   // 正在整页编辑的条目 id + 草稿；null 表示停在便签墙
   const [openId, setOpenId] = useState<string | null>(null)
   const [editDraft, setEditDraft] = useState('')
+  // 便签右键菜单：坐标是相对 .note-panel 的布局 px（已除以 ZOOM）
+  const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null)
   const editRef = useRef<HTMLTextAreaElement | null>(null)
   const wallRef = useRef<HTMLDivElement | null>(null)
+  const panelRef = useRef<HTMLDivElement | null>(null)
+  const menuRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
     let alive = true
@@ -1516,10 +1514,25 @@ function NotePanel({
     el.select()
   }, [openId])
 
-  // 页头只有一个搜索按钮：打开搜索时先从编辑页退回便签墙
+  // 右键菜单：点菜单外或 Esc 关闭；Esc 用捕获阶段，避免触发岛根节点的收起
   useEffect(() => {
-    if (searchOpen) setOpenId(null)
-  }, [searchOpen])
+    if (!menu) return
+    const onDown = (e: MouseEvent): void => {
+      if (!menuRef.current?.contains(e.target as Node)) setMenu(null)
+    }
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') {
+        e.stopPropagation()
+        setMenu(null)
+      }
+    }
+    window.addEventListener('mousedown', onDown)
+    window.addEventListener('keydown', onKey, true)
+    return () => {
+      window.removeEventListener('mousedown', onDown)
+      window.removeEventListener('keydown', onKey, true)
+    }
+  }, [menu])
 
   const add = async (): Promise<void> => {
     const text = draft.trim()
@@ -1543,8 +1556,9 @@ function NotePanel({
   }
 
   const openNote = (n: Note): void => {
-    if (searchOpen) onCloseSearch()
+    setSearchOpen(false)
     setQuery('')
+    setMenu(null)
     setEditDraft(n.text)
     setOpenId(n.id)
   }
@@ -1564,7 +1578,30 @@ function NotePanel({
 
   const closeSearch = (): void => {
     setQuery('')
-    onCloseSearch()
+    setSearchOpen(false)
+  }
+
+  /** 卡片右键：在岛内弹出便签自己的菜单，不再冒泡到岛根节点的应用菜单 */
+  const openNoteMenu = (e: React.MouseEvent, n: Note): void => {
+    e.preventDefault()
+    e.stopPropagation()
+    const rect = panelRef.current?.getBoundingClientRect()
+    if (!rect) return
+    // clientX/Y 与 rect 都是缩放后的视觉 px；菜单用绝对定位写在 zoom 0.75 的容器里，除以 ZOOM
+    const x = (e.clientX - rect.left) / ZOOM
+    const y = (e.clientY - rect.top) / ZOOM
+    const w = panelRef.current?.clientWidth ?? 0
+    const h = panelRef.current?.clientHeight ?? 0
+    setMenu({
+      id: n.id,
+      x: Math.max(4, Math.min(x, w - 104)),
+      y: Math.max(4, Math.min(y, h - 150))
+    })
+  }
+
+  const copyNote = (n: Note): void => {
+    void window.island.clipboardWriteText(n.text)
+    setMenu(null)
   }
 
   const q = query.trim().toLowerCase()
@@ -1649,7 +1686,7 @@ function NotePanel({
 
   // ---------- 便签墙 ----------
   return (
-    <div className="note-panel">
+    <div className="note-panel" ref={panelRef}>
       {searchOpen ? (
         <div className="note-searchbar">
           <IcoSearch />
@@ -1682,7 +1719,7 @@ function NotePanel({
             className="note-input"
             value={draft}
             rows={2}
-            placeholder="写点什么…"
+            placeholder="写点什么…回车保存"
             aria-label="写一条随手记"
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={(e) => {
@@ -1694,8 +1731,15 @@ function NotePanel({
               }
             }}
           />
-          <button type="button" className="note-add-btn" title="保存" aria-label="保存随手记" onClick={() => void add()}>
-            +
+          {/* 不再放加号：输入框回车即保存；右侧放大镜把同一行切成搜索 */}
+          <button
+            type="button"
+            className="note-search-toggle"
+            title="搜索随手记"
+            aria-label="搜索随手记"
+            onClick={() => setSearchOpen(true)}
+          >
+            <IcoSearch />
           </button>
         </div>
       )}
@@ -1708,6 +1752,7 @@ function NotePanel({
             title={n.text}
             aria-label={`打开随手记：${n.text}`}
             onClick={() => openNote(n)}
+            onContextMenu={(e) => openNoteMenu(e, n)}
           >
             <span className="note-text">{n.text}</span>
             <span className="note-foot">
@@ -1726,6 +1771,49 @@ function NotePanel({
           </div>
         )}
       </div>
+      {menu &&
+        (() => {
+          const n = notes.find((x) => x.id === menu.id)
+          if (!n) return null
+          return (
+            <div
+              ref={menuRef}
+              className="note-menu"
+              style={{ left: menu.x, top: menu.y }}
+              role="menu"
+              aria-label="便签操作"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <button type="button" role="menuitem" onClick={() => openNote(n)}>
+                编辑
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  void togglePin(n.id)
+                  setMenu(null)
+                }}
+              >
+                {n.pinned ? '取消置顶' : '置顶'}
+              </button>
+              <button type="button" role="menuitem" onClick={() => copyNote(n)}>
+                复制
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="danger"
+                onClick={() => {
+                  void remove(n.id)
+                  setMenu(null)
+                }}
+              >
+                删除
+              </button>
+            </div>
+          )
+        })()}
     </div>
   )
 }
@@ -4913,12 +5001,6 @@ export default function App(): React.JSX.Element {
   const [scheduleCount, setScheduleCount] = useState(0)
   // 随手记条数（SPEC-quick-notes）：网格卡右上角数字用；NotePanel 增删时也会实时上抛
   const [noteCount, setNoteCount] = useState(0)
-  // 随手记搜索态（SPEC-quick-notes-wall）：搜索收进页头图标，开着时输入区位置换成搜索框。
-  // 状态提到 App 是因为按钮在共享页头里，离开随手记页自动收起。
-  const [noteSearchOpen, setNoteSearchOpen] = useState(false)
-  useEffect(() => {
-    if (page !== 5) setNoteSearchOpen(false)
-  }, [page])
   useEffect(() => {
     void window.island
       .shelfList()
@@ -5952,23 +6034,6 @@ export default function App(): React.JSX.Element {
                 <span className="panel-head-spacer" />
                 {/* 音源胶囊只在音乐页出现（SPEC-music-source-picker A 方案） */}
                 {page === 4 && <MusicSourceChip />}
-                {/* 随手记搜索入口（SPEC-quick-notes-wall）：常驻搜索行太挤，收进页头；
-                    点开后输入区位置换成搜索框，再点一次或 Esc 收起。 */}
-                {page === 5 && (
-                  <button
-                    type="button"
-                    className={`panel-icon-btn ${noteSearchOpen ? 'on' : ''}`}
-                    title={noteSearchOpen ? '关闭搜索' : '搜索随手记'}
-                    aria-label={noteSearchOpen ? '关闭搜索' : '搜索随手记'}
-                    aria-pressed={noteSearchOpen}
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      setNoteSearchOpen((v) => !v)
-                    }}
-                  >
-                    <IcoSearch />
-                  </button>
-                )}
                 {/* 完成度：美化-04 起左边加一个小圆环（Apple Watch 同心环的单环版），
                     右边仍是纯数字「n/m」。数字节点的类名与文本格式保持原样不动——
                     e2e-todo-today / e2e-collapsed-todo 都对 `.todo-stat .todo-count` 的文本做精确比对。 */}
@@ -6035,11 +6100,7 @@ export default function App(): React.JSX.Element {
                     desktopLyricEnabled={desktopLyricEnabled}
                   />
                 ) : (
-                  <NotePanel
-                    onCount={setNoteCount}
-                    searchOpen={noteSearchOpen}
-                    onCloseSearch={() => setNoteSearchOpen(false)}
-                  />
+                  <NotePanel onCount={setNoteCount} />
                 )}
               </div>
             </div>

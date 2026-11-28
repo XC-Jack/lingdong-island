@@ -8,8 +8,9 @@
 // N7 编辑页：Enter 保存 / Esc 取消 / 清空保存不生效
 // N8 编辑页置顶 / 取消置顶：排序、卡片样式、落盘
 // N9 页头搜索：大小写、中文子串、无匹配、关闭恢复
-// N10 便签墙形态：两列、无小图标、编辑按钮 ≥40px
-// N11 页面管理里能取消随手记页；重启不复活（noteIntro 挡住重复补入）
+// N10 便签墙形态：两列、无小图标、编辑按钮 ≥40px、输入行无加号
+// N11 便签右键菜单：编辑/置顶/复制/删除、点外面关闭
+// N12 页面管理里能取消随手记页；重启不复活（noteIntro 挡住重复补入）
 // 用法：node scripts/e2e-notes.mjs（需先 npm run build；CDP 端口 9321）
 // 数据隔离：isolate-userdata.mjs 把 userData 指到 .tmp/e2e-userdata
 import { spawn, USER_DATA } from './isolate-userdata.mjs'
@@ -308,10 +309,10 @@ try {
   {
     await typeAndEnter(wsUrl, 'MVP idea')
     await sleep(550)
-    await cdp(wsUrl, `document.querySelector('.panel-icon-btn')?.click(); true`)
+    await cdp(wsUrl, `document.querySelector('.note-search-toggle')?.click(); true`)
     await sleep(400)
     const hasSearch = await cdp(wsUrl, `!!document.querySelector('.note-search-input')`)
-    ok('N9a 点页头放大镜打开搜索', hasSearch === true)
+    ok('N9a 点输入行右侧放大镜打开搜索', hasSearch === true)
     const setQuery = (q) => cdp(wsUrl, `(() => {
       const el = document.querySelector('.note-search-input')
       const s = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
@@ -353,15 +354,83 @@ try {
       return innerWidth >= Math.round(i.width) && innerHeight >= Math.round(i.height)
     })()`)
     ok('N10e 岛不超出窗口', noClip === true)
+    const plus = await cdp(wsUrl, `document.querySelectorAll('.note-add-btn').length`)
+    ok('N10f 输入行没有加号按钮', plus === 0, `实际 ${plus}`)
+    const toggleInRow = await cdp(wsUrl, `!!document.querySelector('.note-add .note-search-toggle')`)
+    ok('N10g 搜索开关在输入行右侧', toggleInRow === true)
   }
 
-  // ===== N11 页面管理可关闭且不复活 =====
+  // ===== N12 便签右键菜单 =====
+  {
+    const rightClick = (text) => cdp(wsUrl, `(() => {
+      const cards = Array.from(document.querySelectorAll('.note-sticky'))
+      const target = cards.find(c => c.querySelector('.note-text')?.textContent === ${JSON.stringify(text)})
+      if (!target) return false
+      const r = target.getBoundingClientRect()
+      target.dispatchEvent(new MouseEvent('contextmenu', {
+        bubbles: true, cancelable: true,
+        clientX: Math.round(r.left + 20), clientY: Math.round(r.top + 20)
+      }))
+      return true
+    })()`)
+    const menuText = () => cdp(wsUrl, `Array.from(document.querySelectorAll('.note-menu button')).map(b => b.textContent.trim()).join('|')`)
+
+    await rightClick('第一个想法（已补充）')
+    await sleep(300)
+    const items = await menuText()
+    ok('N11a 便签右键弹自己的菜单（编辑/置顶/复制/删除）',
+      items === '编辑|置顶|复制|删除', items)
+    // 点菜单里的「置顶」
+    await cdp(wsUrl, `(() => {
+      const b = Array.from(document.querySelectorAll('.note-menu button')).find(x => x.textContent.trim() === '置顶')
+      b?.click()
+      return !!b
+    })()`)
+    await sleep(600)
+    const menuGone = await cdp(wsUrl, `!document.querySelector('.note-menu')`)
+    const first = await cdp(wsUrl, `document.querySelector('.note-text')?.textContent || ''`)
+    ok('N11b 菜单置顶生效并自动关闭', menuGone === true && first === '第一个想法（已补充）', `关闭 ${menuGone}，首条 ${first}`)
+    // 右键 → 点外面关闭
+    await rightClick('第一个想法（已补充）')
+    await sleep(250)
+    await cdp(wsUrl, `document.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })); true`)
+    await sleep(250)
+    const closed = await cdp(wsUrl, `!document.querySelector('.note-menu')`)
+    ok('N11c 点菜单外自动关闭', closed === true)
+    // 右键 → 取消置顶（恢复原排序，给后面的页面管理用例留干净状态）
+    await rightClick('第一个想法（已补充）')
+    await sleep(250)
+    await cdp(wsUrl, `(() => {
+      const b = Array.from(document.querySelectorAll('.note-menu button')).find(x => x.textContent.trim() === '取消置顶')
+      b?.click()
+      return !!b
+    })()`)
+    await sleep(600)
+    const file = JSON.parse(readFileSync(NOTES, 'utf8'))
+    ok('N11d 菜单取消置顶写回文件',
+      file.notes.find((n) => n.text === '第一个想法（已补充）')?.pinned === false, JSON.stringify(file.notes))
+    // 右键 → 编辑，进入编辑页
+    await rightClick('第一个想法（已补充）')
+    await sleep(250)
+    await cdp(wsUrl, `(() => {
+      const b = Array.from(document.querySelectorAll('.note-menu button')).find(x => x.textContent.trim() === '编辑')
+      b?.click()
+      return !!b
+    })()`)
+    await sleep(350)
+    const editor = await cdp(wsUrl, `!!document.querySelector('.note-editor-input')`)
+    ok('N11e 菜单编辑进入编辑页', editor === true)
+    await cdp(wsUrl, `document.querySelector('.note-editor-back')?.click(); true`)
+    await sleep(350)
+  }
+
+  // ===== N12 页面管理可关闭且不复活 =====
   {
     await cdp(wsUrl, `window.island.openSettings('pages'); true`)
     await sleep(1800)
     const list = (await fetch(`http://127.0.0.1:${CDP_PORT}/json`).then((r) => r.json())).find((t) => t.type === 'page' && t.url.includes('settings.html'))
     if (!list) {
-      fail('N11a 找不到设置窗口')
+      fail('N12a 找不到设置窗口')
     } else {
       const ws = new WebSocket(list.webSocketDebuggerUrl)
       await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej })
@@ -371,12 +440,12 @@ try {
         ws.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression: expr, returnByValue: true } }))
       })
       const rows = await evalSettings(`Array.from(document.querySelectorAll('.pm-row')).filter(r => !r.hasAttribute('data-comp')).map(r => r.textContent).join('|')`)
-      ok('N11b 页面管理里出现「随手记」行', String(rows).includes('随手记'), rows)
+      ok('N12b 页面管理里出现「随手记」行', String(rows).includes('随手记'), rows)
       await evalSettings(`(() => { const row = Array.from(document.querySelectorAll('.pm-row')).find(r => !r.hasAttribute('data-comp') && r.textContent.includes('随手记')); row?.querySelector('input')?.click(); return true })()`)
       await sleep(900)
       ws.close()
       const prefs = JSON.parse(readFileSync(PREFS, 'utf8'))
-      ok('N11c 取消勾选后 prefs 里不再含 5',
+      ok('N12c 取消勾选后 prefs 里不再含 5',
         Array.isArray(prefs?.pagesCustom?.pages) && !prefs.pagesCustom.pages.includes(5),
         JSON.stringify(prefs?.pagesCustom?.pages))
       await stopApp(child)
@@ -386,12 +455,12 @@ try {
       wsUrl = started.wsUrl
       await sleep(600)
       const after = JSON.parse(readFileSync(PREFS, 'utf8'))
-      ok('N11d 关掉后重启不复活（noteIntro 挡住重复补入）',
+      ok('N12d 关掉后重启不复活（noteIntro 挡住重复补入）',
         Array.isArray(after?.pagesCustom?.pages) && !after.pagesCustom.pages.includes(5),
         JSON.stringify(after?.pagesCustom?.pages))
       await ensureGrid(wsUrl)
       const cards = await cdp(wsUrl, `document.querySelectorAll('.widget[data-page]').length`)
-      ok('N11e 岛里只剩 5 张卡', cards === 5, `实际 ${cards}`)
+      ok('N12e 岛里只剩 5 张卡', cards === 5, `实际 ${cards}`)
     }
   }
 } catch (e) {

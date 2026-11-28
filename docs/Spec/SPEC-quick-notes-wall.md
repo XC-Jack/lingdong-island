@@ -3,6 +3,7 @@
 - 日期：2026-11-28
 - 分支：`quick-notes-polish`（随手记整体尚未合入 `main`，本轮按同功能延续在本分支上做；不另开分支）
 - 关联：SPEC-quick-notes（MVP）、SPEC-quick-notes-polish（编辑/置顶/搜索）
+- 后续：本 SPEC 里的「搜索收进页头」在 `SPEC-quick-notes-input-menu` 中改为「输入行右侧放大镜、与添加同一行」，以该 SPEC 与事实文档为准。
 
 ## 1. 目标
 
