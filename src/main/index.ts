@@ -17,7 +17,7 @@ import { setupNotifyStore, stopNotifyStore } from './notifyStore'
 import { setupScheduleStore, stopScheduleStore } from './scheduleStore'
 import { setupExportStore } from './exportStore'
 import { setupImportStore } from './importStore'
-import { setupPrefsStore, getPrefs, patchPrefs } from './prefsStore'
+import { setupPrefsStore, getPrefs, patchPrefs, onPrefsWritten, normalizeAccelerator } from './prefsStore'
 import { setupMusicStore, stopMusicStore } from './musicStore'
 import { setupLyricStore } from './lyricStore'
 import { openSettings, setupSettingsWindow } from './settingsWindow'
@@ -31,7 +31,8 @@ import { setIslandWindow } from './islandWindowRef'
 import { setupLocalFileProtocol } from './localFileProtocol'
 import { startupLog, startupLogSync } from './startupLog'
 import { setupUpdater } from './updater'
-import type { ShelfOpenResult, ShelfRevealResult } from '../shared/types'
+import { SHORTCUT_PAGES } from '../shared/types'
+import type { ShelfOpenResult, ShelfRevealResult, ShortcutKey, ShortcutMap } from '../shared/types'
 
 /**
  * 收起态窗口总高：胶囊 52（渲染层 .island.collapsed 的固定高）+ 下方横幅预留区 24。
@@ -159,8 +160,9 @@ function buildAppMenu(): Menu {
     { label: '设置…', click: () => openSettings('general') },
     { label: '页面管理…', click: () => openSettings('pages') },
     // 点一下等同按快捷键：快捷键被占用或用户不知道组合时的兜底入口。
-    // 组合键可在设置里改（SPEC-native-caret-shortcut-setting），标签跟着当前值走。
-    { label: `随手记…（${displayAccelerator(currentQuickAccelerator())}）`, click: () => quickCapture() },
+    // 组合键可在 设置 → 快捷键 里改（SPEC-page-shortcuts），标签跟着当前值走；
+    // 页面管理里关了随手记时不再显示组合（快捷键此刻也不会注册）。
+    { label: quickCaptureMenuLabel(), click: () => quickCapture() },
     { type: 'separator' },
     // 切 petMode 就够：petWindow.ts 里的 onPrefsWritten 会去开/关窗口，
     // 岛里的岛仔由 App.tsx 跟随 petMode 自行隐藏。这里不直接调 openPetWindow，
@@ -224,19 +226,33 @@ function restoreIsland(): void {
   refreshTrayMenu()
 }
 
-/** 随手记全局快捷键（SPEC-quick-notes-hotkey / SPEC-native-caret-shortcut-setting）。
- * 默认 Ctrl+Alt+N：随手记的核心场景是「有想法时立刻记」，不该先找岛、再翻页。
- * 组合键在设置里可改（存 prefs.quickNoteShortcut），改完立即重新注册、重启保留。
- * 若被本机其它软件占用，注册失败只写日志；托盘/岛右键菜单里的「随手记…」仍可用
- * （见 buildAppMenu）。
+/**
+ * 组件全局快捷键（SPEC-quick-notes-hotkey / SPEC-page-shortcuts）。
+ *
+ * 前身是只有随手记一条的 `quickNoteShortcut`；用户第二轮澄清要「六个组件都能设，
+ * 默认只有便签有」。现在按 `SHORTCUT_PAGES` 逐条维护：
+ * - 偏好缺失 = 用组件默认（只有随手记 `Ctrl+Alt+N`）；
+ * - 页面管理里关掉的组件不注册（快捷键指向一个看不到的页面没有意义），重新打开后自动恢复；
+ * - 被其它程序占用时只写日志，托盘/右键菜单里的「随手记…」仍是兜底入口。
+ *
+ * 注册采用「先注册新组合、成功才注销旧组合」：改键失败时旧键继续可用。
  */
-const DEFAULT_QUICK_ACCELERATOR = 'Control+Alt+N'
-/** 当前真正注册成功的组合键；null = 还没注册上 */
-let activeQuickAccelerator: string | null = null
+const registeredShortcuts = new Map<ShortcutKey, string>()
 
-/** 偏好里的组合键（缺失/为空时用默认值） */
-function currentQuickAccelerator(): string {
-  return getPrefs().quickNoteShortcut || DEFAULT_QUICK_ACCELERATOR
+function shortcutDef(key: ShortcutKey): (typeof SHORTCUT_PAGES)[number] | undefined {
+  return SHORTCUT_PAGES.find((d) => d.key === key)
+}
+
+/** 某组件当前该用的组合键：用户设置优先，否则组件默认；都没有 = 未设置 */
+function preferredShortcut(key: ShortcutKey): string | undefined {
+  return getPrefs().shortcuts?.[key] ?? shortcutDef(key)?.defaultAccelerator
+}
+
+/** 页面是否在「页面管理」里启用；没有自定义记录（全新安装）= 全部启用 */
+function shortcutPageEnabled(page: number): boolean {
+  const pages = getPrefs().pagesCustom?.pages
+  if (!Array.isArray(pages) || pages.length === 0) return true
+  return pages.includes(page)
 }
 
 /** 给人看的写法：Control→Ctrl、Super→Win（存盘仍用 Electron accelerator 规范） */
@@ -247,90 +263,155 @@ function displayAccelerator(accel: string): string {
     .join(' + ')
 }
 
-type QuickShortcutResult = { ok: boolean; accelerator: string; error?: 'occupied' | 'invalid' | 'failed' }
+/** 菜单标签：当前随手记组合可用时带上；页面被关或没组合时只写「随手记…」 */
+function quickCaptureMenuLabel(): string {
+  const accel = preferredShortcut('notes')
+  const page = shortcutDef('notes')?.page ?? 5
+  if (!accel || !shortcutPageEnabled(page)) return '随手记…'
+  return `随手记…（${displayAccelerator(accel)}）`
+}
+
+type ShortcutResult = {
+  ok: boolean
+  /** 处理后的组合键；null = 该组件未设置（清除后且没有默认） */
+  accelerator: string | null
+  error?: 'occupied' | 'invalid' | 'failed' | 'used'
+  /** error=used 时，占用这个组合的组件 */
+  usedBy?: ShortcutKey
+  /** 已保存但组件页面在「页面管理」里被关闭，重新打开页面后才会注册 */
+  inactive?: boolean
+}
 
 /**
- * 呼出随手记：先让状态机允许岛现身（自动避让中也要留下来让用户写完），
- * 再恢复手动隐藏、显示并聚焦窗口，最后通知渲染层切到第 6 页。
+ * 呼出某个组件页：先让状态机允许岛现身（自动避让中也要留下来让用户操作），
+ * 再恢复手动隐藏、显示并聚焦窗口，最后通知渲染层切页。
  * 展开/切页/输入框聚焦由渲染层负责——它才掌握页面状态。
  */
-function quickCapture(): void {
+function openComponentPage(key: ShortcutKey): void {
+  const def = shortcutDef(key)
+  if (!def) return
   // 先恢复「手动隐藏」，再挂 hold：restoreIsland 手动路径会置 tempVisible（给托盘找回用），
   // 挂 hold 时的 apply(false) 会把它清掉，否则光标移开岛后 checkCursor 会把正在写的岛收走。
   restoreIsland()
   setQuickCaptureHold(true)
   if (!mainWindow || mainWindow.isDestroyed()) {
     setQuickCaptureHold(false)
-    startupLog('WARN quick-capture: no main window')
+    startupLog('WARN component-shortcut: no main window')
     return
   }
   if (!mainWindow.isVisible()) mainWindow.show()
   mainWindow.moveTop()
   mainWindow.setAlwaysOnTop(true, 'screen-saver')
   mainWindow.focus()
-  mainWindow.webContents.send('notes:quick-capture')
+  mainWindow.webContents.send('island:open-page', def.page)
+}
+
+/** 菜单「随手记…」：与快捷键走同一条路径 */
+function quickCapture(): void {
+  openComponentPage('notes')
 }
 
 /**
- * 注册/切换随手记快捷键：先注册新组合，成功后才注销旧组合——失败时旧组合继续可用，
- * 不会出现「改失败一次，快捷键全没了」。
+ * 尝试把一个组件快捷键注册到系统。
+ * 只在页面启用时注册；成功写入 registeredShortcuts，失败返回 false。
+ * 先注册再注销旧值可以让「改键失败」不损失旧键。
  */
-function applyQuickCaptureShortcut(accel: string): QuickShortcutResult {
-  const next = accel.trim()
-  if (!next || next.length > 40 || !/^[A-Za-z0-9+]+$/.test(next)) {
-    return {
-      ok: false,
-      accelerator: activeQuickAccelerator ?? currentQuickAccelerator(),
-      error: 'invalid'
-    }
+function tryRegisterShortcut(key: ShortcutKey, accel: string): boolean {
+  if (!shortcutPageEnabled(shortcutDef(key)!.page)) {
+    // 页面被关：不注册，但记住用户设置（页面重新打开时 sync 会注册）
+    return false
   }
-  if (activeQuickAccelerator === next) return { ok: true, accelerator: next }
+  const prev = registeredShortcuts.get(key)
+  if (prev === accel) return true
   let ok = false
   try {
-    ok = globalShortcut.register(next, quickCapture)
+    ok = globalShortcut.register(accel, () => openComponentPage(key))
   } catch (err) {
-    startupLog('WARN quick-capture hotkey threw: ' + String(err))
+    startupLog(`WARN shortcut ${key} threw: ` + String(err))
   }
   if (!ok) {
-    startupLog('WARN quick-capture hotkey unavailable (occupied?): ' + next)
-    return {
-      ok: false,
-      accelerator: activeQuickAccelerator ?? currentQuickAccelerator(),
-      error: 'occupied'
-    }
+    startupLog(`WARN shortcut ${key} unavailable (occupied?): ` + accel)
+    return false
   }
-  const prev = activeQuickAccelerator
-  activeQuickAccelerator = next
-  if (prev && prev !== next) globalShortcut.unregister(prev)
-  startupLog('quick-capture hotkey registered: ' + next)
-  return { ok: true, accelerator: next }
+  if (prev) globalShortcut.unregister(prev)
+  registeredShortcuts.set(key, accel)
+  startupLog(`shortcut ${key} registered: ` + accel)
+  return true
 }
 
-/** 启动时按偏好注册；失败不弹窗、不阻塞启动，只留一条日志。 */
-function registerQuickCaptureShortcut(): void {
-  const accel = currentQuickAccelerator()
-  const r = applyQuickCaptureShortcut(accel)
-  if (!r.ok) startupLog('WARN quick-capture hotkey unavailable (occupied?): ' + accel)
+/**
+ * 让系统注册表和偏好保持一致：启动、偏好变化（设置页改键/页面管理开关）都走这里。
+ * 只做差量：已经一致的键不重复注册，避免每写一次偏好就闪一下全局热键。
+ */
+function syncShortcuts(): void {
+  for (const def of SHORTCUT_PAGES) {
+    const want = preferredShortcut(def.key)
+    const current = registeredShortcuts.get(def.key)
+    const enabled = shortcutPageEnabled(def.page)
+    if (!want || !enabled) {
+      if (current) {
+        globalShortcut.unregister(current)
+        registeredShortcuts.delete(def.key)
+      }
+      continue
+    }
+    if (current === want) continue
+    // 改键：tryRegisterShortcut 内部先注册新的、成功才注销旧的
+    tryRegisterShortcut(def.key, want)
+  }
 }
 
-/** 设置窗口改快捷键：注册成功才写偏好并刷新菜单标签；失败返回旧组合。 */
-ipcMain.handle('island:set-quick-shortcut', (_e, accel: unknown): QuickShortcutResult => {
-  if (typeof accel !== 'string') {
-    return {
-      ok: false,
-      accelerator: activeQuickAccelerator ?? currentQuickAccelerator(),
-      error: 'invalid'
-    }
-  }
-  const result = applyQuickCaptureShortcut(accel)
-  if (result.ok) {
-    // 与默认值相同就删字段（缺失=默认），避免 prefs 里多一条无意义的显式值
-    patchPrefs({
-      quickNoteShortcut: result.accelerator === DEFAULT_QUICK_ACCELERATOR ? '' : result.accelerator
-    })
+/** 启动时按偏好注册；失败不弹窗、不阻塞启动，只留日志。 */
+function registerComponentShortcuts(): void {
+  syncShortcuts()
+}
+
+/**
+ * 设置窗口改某个组件的快捷键（SPEC-page-shortcuts）。
+ * accelerator=null/'' 表示清除：回到组件默认（随手记会回到 Control+Alt+N）。
+ * 校验顺序：组件键 → 格式 → 是否已被其它组件占用 → 系统能否注册。
+ * 成功才落盘；失败返回旧值供界面回显。
+ */
+ipcMain.handle('island:set-shortcut', (_e, keyRaw: unknown, accelRaw: unknown): ShortcutResult => {
+  const key = SHORTCUT_PAGES.find((d) => d.key === keyRaw)?.key
+  if (!key) return { ok: false, accelerator: null, error: 'invalid' }
+  const def = shortcutDef(key)!
+  const previous = preferredShortcut(key) ?? null
+  const currentMap: ShortcutMap = { ...(getPrefs().shortcuts ?? {}) }
+
+  // 清除：删掉显式值，回到组件默认（没有默认 = 未设置）
+  if (accelRaw === null || accelRaw === '') {
+    delete currentMap[key]
+    patchPrefs({ shortcuts: currentMap })
+    syncShortcuts()
     refreshTrayMenu()
+    return { ok: true, accelerator: def.defaultAccelerator ?? null }
   }
-  return result
+
+  const accel = normalizeAccelerator(accelRaw)
+  if (!accel) return { ok: false, accelerator: previous, error: 'invalid' }
+
+  // 与其它组件的组合键冲突：先拦下，避免 globalShortcut.register 返回一句模糊的 occupied
+  for (const other of SHORTCUT_PAGES) {
+    if (other.key === key) continue
+    const otherAccel = currentMap[other.key] ?? other.defaultAccelerator
+    if (otherAccel === accel) {
+      return { ok: false, accelerator: previous, error: 'used', usedBy: other.key }
+    }
+  }
+
+  // 注册成功才落盘；页面被关闭时 tryRegisterShortcut 返回 false 但值仍应保存，
+  // 这样用户重新打开该页时快捷键自动回来（界面上会提示「该组件已关闭」由渲染层判断）。
+  const pageEnabled = shortcutPageEnabled(def.page)
+  if (pageEnabled && !tryRegisterShortcut(key, accel)) {
+    return { ok: false, accelerator: previous, error: 'occupied' }
+  }
+  // 与组件默认值相同就删字段（缺失 = 默认），避免 prefs 里多一条无意义的显式值
+  if (accel === def.defaultAccelerator) delete currentMap[key]
+  else currentMap[key] = accel
+  patchPrefs({ shortcuts: currentMap })
+  refreshTrayMenu()
+  return pageEnabled ? { ok: true, accelerator: accel } : { ok: true, accelerator: accel, inactive: true }
 })
 
 /**
@@ -714,7 +795,7 @@ app.whenReady().then(() => {
   // 按当前 petMode 决定要不要把桌宠放出去（偏好缺失时是 island，这里什么都不做）
   syncPetWindow()
   createTray()
-  registerQuickCaptureShortcut()
+  registerComponentShortcuts()
   // US-041 全屏自动避让：判定辅助进程 + 状态机 + 感应窗
   // 策略（三档，SPEC-avoid-mode-and-latency）每次评估现读一份，改设置后 150ms 内生效
   initFullscreenWatch(
@@ -726,6 +807,11 @@ app.whenReady().then(() => {
     },
     () => getPrefs().avoidMode ?? 'maximized'
   )
+  // 页面管理开关会影响「哪些组件的快捷键该注册」：任何偏好写入后做一次差量同步
+  // （不含快捷键改动也只是一次 Map 比较，代价可忽略）。
+  onPrefsWritten(() => {
+    syncShortcuts()
+  })
   // 渲染层菜单发起的手动隐藏由 fullscreenWatch 自己接（island:manual-hide 同一个频道）；
   // 这里只跟着刷托盘文案，避免「状态已变、菜单还写暂时隐藏」。
   ipcMain.on('island:manual-hide', () => {

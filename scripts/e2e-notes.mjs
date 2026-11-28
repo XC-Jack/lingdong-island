@@ -623,7 +623,7 @@ try {
   {
     const startupLogFile = join(USER_DATA, 'startup.log')
     const log = existsSync(startupLogFile) ? readFileSync(startupLogFile, 'utf8') : ''
-    ok('N13a 启动日志确认快捷键注册成功', log.includes('quick-capture hotkey registered'), log.slice(-300))
+    ok('N13a 启动日志确认随手记快捷键注册成功', log.includes('shortcut notes registered'), log.slice(-300))
 
     // 先收起：Esc 直接收起岛（window 监听，不受输入框 stopPropagation 影响）
     await cdp(wsUrl, `window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); true`)
@@ -699,10 +699,11 @@ try {
       gridGeo.grid && Math.abs(gridGeo.innerH - gridGeo.islandH) <= 1,
       JSON.stringify(gridGeo))
 
-    // N13i–N13l 快捷键可自定义（SPEC-native-caret-shortcut-setting）：
-    // 改成 Ctrl+Alt+M → 系统级按键能呼出笔记；非法组合被拒绝且旧组合保留；恢复默认
-    const setM = await cdp(wsUrl, `window.island.setQuickShortcut('Control+Alt+M')`, true)
-    ok('N13i 自定义快捷键注册成功', setM?.ok === true && setM.accelerator === 'Control+Alt+M', JSON.stringify(setM))
+    // N13i–N13o 每个组件各有一条快捷键（SPEC-page-shortcuts）：
+    // 改随手记 → 系统级按键能呼出笔记；非法组合被拒绝且旧值保留；恢复默认；
+    // 给待办设一条 → 按键直达待办页；重复分配被拦下；最后清掉待办。
+    const setM = await cdp(wsUrl, `window.island.setShortcut('notes', 'Control+Alt+M')`, true)
+    ok('N13i 自定义随手记快捷键注册成功', setM?.ok === true && setM.accelerator === 'Control+Alt+M', JSON.stringify(setM))
     pressHotkey(0x4d)
     await sleep(1000)
     const jumpedM = await cdp(wsUrl, `(() => ({
@@ -710,12 +711,36 @@ try {
       focused: document.activeElement?.classList.contains('note-input') ?? false
     }))()`)
     ok('N13j 新快捷键 Ctrl+Alt+M 能呼出随手记并聚焦', jumpedM.notes === true && jumpedM.focused === true, JSON.stringify(jumpedM))
-    const bad = await cdp(wsUrl, `window.island.setQuickShortcut('NotAKey+')`, true)
+    const bad = await cdp(wsUrl, `window.island.setShortcut('notes', 'NotAKey+')`, true)
     ok('N13k 非法组合被拒绝、旧组合保留',
       bad?.ok === false && bad.error === 'invalid' && bad.accelerator === 'Control+Alt+M',
       JSON.stringify(bad))
-    const reset = await cdp(wsUrl, `window.island.setQuickShortcut('Control+Alt+N')`, true)
-    ok('N13l 恢复默认快捷键', reset?.ok === true && reset.accelerator === 'Control+Alt+N', JSON.stringify(reset))
+    const reset = await cdp(wsUrl, `window.island.setShortcut('notes', null)`, true)
+    ok('N13l 清除随手记自定义、回到默认 Ctrl+Alt+N',
+      reset?.ok === true && reset.accelerator === 'Control+Alt+N', JSON.stringify(reset))
+
+    // 非随手记组件：待办设 Ctrl+Alt+T，收起岛后按键应直达待办页
+    const setT = await cdp(wsUrl, `window.island.setShortcut('todo', 'Control+Alt+T')`, true)
+    ok('N13m 待办快捷键注册成功', setT?.ok === true && setT.accelerator === 'Control+Alt+T', JSON.stringify(setT))
+    await cdp(wsUrl, `window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); true`)
+    await sleep(700)
+    pressHotkey(0x54)
+    await sleep(1000)
+    const jumpedTodo = await cdp(wsUrl, `(() => ({
+      expanded: document.querySelector('.island')?.classList.contains('expanded') ?? false,
+      todo: !!document.querySelector('.todo-panel'),
+      title: document.querySelector('.panel-title')?.textContent || ''
+    }))()`)
+    ok('N13n 待办快捷键 Ctrl+Alt+T 直达待办页',
+      jumpedTodo.expanded && jumpedTodo.todo && jumpedTodo.title === '待办', JSON.stringify(jumpedTodo))
+
+    // 同一个组合不能分给两个组件
+    const dup = await cdp(wsUrl, `window.island.setShortcut('shelf', 'Control+Alt+T')`, true)
+    ok('N13o 重复分配给其它组件被拦下',
+      dup?.ok === false && dup.error === 'used' && dup.usedBy === 'todo',
+      JSON.stringify(dup))
+    const clearTodo = await cdp(wsUrl, `window.island.setShortcut('todo', null)`, true)
+    ok('N13p 清除待办快捷键', clearTodo?.ok === true && clearTodo.accelerator === null, JSON.stringify(clearTodo))
   }
 
   // ===== N12 页面管理可关闭且不复活 =====

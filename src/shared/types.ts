@@ -52,9 +52,38 @@ export interface ShelfRevealResult {
 }
 
 /**
+ * 可配全局快捷键的组件（SPEC-page-shortcuts，2026-11-28 用户第二轮澄清）。
+ *
+ * 用户原话：「整体的快捷键，快捷键可以给每个组件设置，单独弄一块是快捷键的，
+ * 六个组件都可以弄快捷，只是默认都没有设置，只有便签设置了」。
+ * key 存 prefs.shortcuts；page 是岛内页面索引；defaultAccelerator 只有随手记有。
+ */
+export type ShortcutKey = 'todo' | 'shelf' | 'notify' | 'schedule' | 'music' | 'notes'
+
+export interface ShortcutPageDef {
+  key: ShortcutKey
+  page: number
+  label: string
+  defaultAccelerator?: string
+}
+
+export const SHORTCUT_PAGES: ShortcutPageDef[] = [
+  { key: 'todo', page: 0, label: '待办' },
+  { key: 'shelf', page: 1, label: '置物架' },
+  { key: 'notify', page: 2, label: '通知' },
+  { key: 'schedule', page: 3, label: '日程' },
+  { key: 'music', page: 4, label: '音乐' },
+  // 默认只给随手记一条；其余五个默认为「未设置」
+  { key: 'notes', page: 5, label: '随手记', defaultAccelerator: 'Control+Alt+N' }
+]
+
+/** 用户显式设置的快捷键（缺失 = 各组件自己的默认，见 SHORTCUT_PAGES） */
+export type ShortcutMap = Partial<Record<ShortcutKey, string>>
+
+/**
  * 设置窗口的左导航分区（SPEC-settings-shell）。
- * general=常规（自启/版本/数据目录）、appearance=外观（SPEC-settings-theme，换岛的主题）、
- * pages=页面管理（US-032 能力搬过来）、
+ * general=常规（自启/版本/数据目录）、shortcuts=快捷键（SPEC-page-shortcuts，六个组件各一条）、
+ * appearance=外观（SPEC-settings-theme，换岛的主题）、pages=页面管理（US-032 能力搬过来）、
  * space=空间（SPEC-space-cleanup，清理本应用自己的缓存）、focus=专注·喝水（占位）、
  * pet=桌宠（SPEC-deskpet-skin）、about=关于（SPEC-settings-about）
  */
@@ -62,7 +91,7 @@ export interface ShelfRevealResult {
  * 分区清单必须与类型同一处维护：主进程 openSettings 用它校验菜单/外部传入的分区名，
  * 漏加一次就会出现「菜单点了却落在常规」（2026-11-24 加「外观」时踩过）。
  */
-export const SETTINGS_SECTIONS = ['general', 'appearance', 'pages', 'space', 'focus', 'pet', 'about'] as const
+export const SETTINGS_SECTIONS = ['general', 'shortcuts', 'appearance', 'pages', 'space', 'focus', 'pet', 'about'] as const
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number]
 
 /**

@@ -3,7 +3,7 @@
  * e2e SPEC-settings-shell：带左导航的独立设置窗口
  *
  * S1 设置窗口能打开：调 window.island.openSettings('pages') 后 CDP 里出现 url 含 settings.html 的 target
- * S2 左导航七项齐全（常规/外观/页面管理/空间/桌宠/专注/关于），openSettings('pages') 落在「页面管理」
+ * S2 左导航八项齐全（常规/快捷键/外观/页面管理/空间/桌宠/专注/关于），openSettings('pages') 落在「页面管理」
  * S3 常规页：版本号非空、数据目录路径是 userData、自启开关在场
  * S4 页面管理页：页面区 6 行（含音乐、随手记）+ 收起态组件区 6 行
  * S5 设置窗口改偏好 → 岛立刻同步（取消铃铛勾选后收起态不再渲染，勾回恢复）
@@ -170,9 +170,9 @@ try {
   // ========== S2 左导航 ==========
   {
     const nav = await settingsEval(`Array.from(document.querySelectorAll('.set-nav-item')).map(e => e.textContent.trim())`)
-    // 2026-11-24：导航增至七项（外观是这一天加的，SPEC-settings-theme），断言跟着更新
-    ok('S2a 左导航七项齐全', Array.isArray(nav) && nav.length === 7 &&
-      ['常规', '外观', '页面管理', '空间', '桌宠', '专注', '关于'].every((name) => nav.some((s) => s.includes(name))),
+    // 2026-11-24：导航增至七项（外观）；2026-11-28 增至八项（快捷键，SPEC-page-shortcuts）
+    ok('S2a 左导航八项齐全', Array.isArray(nav) && nav.length === 8 &&
+      ['常规', '快捷键', '外观', '页面管理', '空间', '桌宠', '专注', '关于'].every((name) => nav.some((s) => s.includes(name))),
       JSON.stringify(nav))
 
     // openSettings('pages') 落点：页面管理分区可见（6 行页面 + 6 行组件）

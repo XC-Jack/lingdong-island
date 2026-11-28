@@ -4245,10 +4245,11 @@ export default function App(): React.JSX.Element {
   const [banner, setBanner] = useState<{ item: NotifyItem; count: number } | null>(null)
   const bannerTimer = useRef<number | null>(null)
   const bannerCountRef = useRef<number>(0)
-  // 随手记全局快捷键（SPEC-quick-notes-hotkey）：每次主进程呼出 +1，App 负责切页，
-  // 切页/聚焦完成后由 pending 标记驱动一次聚焦。
-  const [quickCaptureTick, setQuickCaptureTick] = useState(0)
-  const lastQuickTick = useRef(0)
+  // 组件全局快捷键（SPEC-page-shortcuts）：主进程每推来一个页面索引 +1，App 负责切页；
+  // 目标页写在 ref 里，tick 只当「有事发生」的信号。切到随手记时由 pending 标记驱动一次聚焦。
+  const [openPageTick, setOpenPageTick] = useState(0)
+  const lastOpenPageTick = useRef(0)
+  const openPageTarget = useRef<number | null>(null)
   const quickFocusPending = useRef(false)
   const hoverRef = useRef(false)
   /* 组件网格拖动的运行时标记（SPEC-widget-drag）。
@@ -4494,10 +4495,13 @@ export default function App(): React.JSX.Element {
       showCode(code)
     })
   }, [])
-  // 随手记快捷键 / 菜单「随手记…」：主进程已经显示并聚焦窗口，这里只把页面切过去。
+  // 组件快捷键 / 菜单「随手记…」：主进程已经显示并聚焦窗口，这里只把页面切过去。
   // 不能直接用 tick 当切页 effect 的依赖——它不会再归零，后续任何切页都会误触发。
   useEffect(() => {
-    return window.island.onQuickCapture(() => setQuickCaptureTick((n) => n + 1))
+    return window.island.onOpenPage((target) => {
+      openPageTarget.current = target
+      setOpenPageTick((n) => n + 1)
+    })
   }, [])
   const showCode = (code: string): void => {
     if (codeBannerTimer.current !== null) window.clearTimeout(codeBannerTimer.current)
@@ -5787,32 +5791,40 @@ export default function App(): React.JSX.Element {
     setView(2)
   }, [beginNavSnap, clearCollapseTimer, page, primeWindowSize])
 
-  // 随手记快捷键 → 展开并直达第 6 页（SPEC-quick-notes-hotkey），与铃铛直达通知页同一套路。
-  // 已在随手记页时不重放切页动画，只让下面的聚焦 effect 把光标送回输入框。
-  const openQuickNotePage = useCallback(() => {
-    clearCollapseTimer()
-    beginNavSnap()
-    if (!expandedRef.current) {
-      window.island.setExpanded(true)
-      expandedRef.current = true
-      setExpanded(true)
-    }
-    if (page !== 5) {
-      primeWindowSize(5)
-      setPage(5)
-      setPageAnim((n) => n + 1)
-    }
-    setView(5)
-  }, [beginNavSnap, clearCollapseTimer, page, primeWindowSize])
+  // 组件快捷键 → 展开并直达目标页（SPEC-page-shortcuts），与铃铛直达通知页同一套路。
+  // 已在目标页时不重放切页动画，只让下面的聚焦 effect 把光标送回输入框（随手记）。
+  const openComponentPage = useCallback(
+    (target: number) => {
+      clearCollapseTimer()
+      beginNavSnap()
+      if (!expandedRef.current) {
+        window.island.setExpanded(true)
+        expandedRef.current = true
+        setExpanded(true)
+      }
+      if (page !== target) {
+        primeWindowSize(target)
+        setPage(target)
+        setPageAnim((n) => n + 1)
+      }
+      setView(target)
+    },
+    [beginNavSnap, clearCollapseTimer, page, primeWindowSize]
+  )
 
   useEffect(() => {
-    if (quickCaptureTick === 0 || quickCaptureTick === lastQuickTick.current) return
-    lastQuickTick.current = quickCaptureTick
-    quickFocusPending.current = true
-    openQuickNotePage()
-  }, [quickCaptureTick, openQuickNotePage])
+    if (openPageTick === 0 || openPageTick === lastOpenPageTick.current) return
+    lastOpenPageTick.current = openPageTick
+    const target = openPageTarget.current
+    if (target === null) return
+    // 页面管理里关掉的组件：主进程本不该注册它的快捷键，这里再兜一层，
+    // 避免按到「看不到的页面」把岛弄成空面板。
+    if (!enabledPages.includes(target)) return
+    quickFocusPending.current = target === 5 // 随手记才有输入框要聚焦
+    openComponentPage(target)
+  }, [openPageTick, openComponentPage, enabledPages])
 
-  // 切页渲染完成后再聚焦：输入框/编辑框都是 textarea，直接 focus 即可让自绘光标接管。
+  // 切页渲染完成后再聚焦：输入框/编辑框都是 textarea，直接 focus 即可让原生光标接管。
   // 编辑页开着时优先聚焦编辑框，不打断已有草稿；否则聚焦底部输入框，光标放末尾。
   useEffect(() => {
     if (!quickFocusPending.current) return
@@ -5828,7 +5840,7 @@ export default function App(): React.JSX.Element {
       el.setSelectionRange(end, end)
     })
     return () => window.cancelAnimationFrame(id)
-  }, [quickCaptureTick, view])
+  }, [openPageTick, view])
 
   const onDragOverRoot = (e: React.DragEvent): void => {
     e.preventDefault()

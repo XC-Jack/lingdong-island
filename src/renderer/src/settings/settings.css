@@ -382,6 +382,17 @@ body {
   color: #7dd87d;
   background: rgba(125, 216, 125, 0.08);
 }
+/* 未设置的组件：键帽里写「未设置」，压暗一点，和真的组合键区分开 */
+.set-shortcut-key.empty {
+  color: rgba(242, 243, 245, 0.4);
+}
+/* 快捷键分区底部的说明（在卡片外，与页面标题同列） */
+.set-shortcuts-tip {
+  font-size: 12px;
+  line-height: 1.6;
+  color: rgba(242, 243, 245, 0.45);
+  padding: 0 2px;
+}
 /* 结果提示紧跟在快捷键行下面（同一张卡片里），不占一整行高度 */
 .set-shortcut-msg {
   margin: -2px 0 8px;
