@@ -1815,11 +1815,12 @@ body {
 }
 
 /* 输入区：单行视觉，输入法换行仍可用（textarea）。
-   不加号——回车即保存；右侧放大镜把同一行切成搜索（SPEC-quick-notes-input-menu）。 */
+   输入框同时是搜索框（SPEC-quick-notes-unified-input）：打字即过滤，回车保存，
+   右侧「＋」进整页新建。底色与描边沿用上一轮搜索框的内嵌质感。 */
 .note-add {
   flex: none;
   display: flex;
-  gap: 6px;
+  gap: 8px;
   align-items: center;
 }
 
@@ -1829,14 +1830,18 @@ body {
   height: 46px;
   resize: none;
   padding: 10px 12px;
-  border: 1px solid transparent;
-  border-radius: 12px;
-  background: var(--surface-1);
+  border: 1px solid color-mix(in srgb, var(--ink-1) 9%, transparent);
+  border-radius: 13px;
+  background: color-mix(in srgb, var(--ink-1) 5%, var(--surface-1));
+  box-shadow: inset 0 1px 2px color-mix(in srgb, var(--ink-1) 5%, transparent);
   color: var(--ink-1);
   font-size: 13px;
   line-height: 1.4;
   font-family: inherit;
   outline: none;
+  transition:
+    border-color 140ms ease,
+    box-shadow 140ms ease;
 }
 
 .note-input::placeholder {
@@ -1844,83 +1849,11 @@ body {
 }
 
 .note-input:focus {
-  border-color: color-mix(in srgb, var(--accent) 65%, transparent);
-}
-
-/* 输入行右侧的搜索开关：平时是「添加」行，点它切成搜索 */
-.note-search-toggle {
-  flex: none;
-  width: 34px;
-  height: 34px;
-  padding: 0;
-  border: none;
-  border-radius: 50%;
-  background: transparent;
-  color: var(--ink-3);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  transition:
-    background 120ms ease,
-    color 120ms ease;
-}
-
-.note-search-toggle svg {
-  width: 16px;
-  height: 16px;
-}
-
-.note-search-toggle:hover {
-  color: var(--ink-1);
-  background: color-mix(in srgb, var(--ink-1) 8%, transparent);
-}
-
-/* 搜索态：输入区位置换成「搜索框 + 右侧新建」，保持页面高度不跳（SPEC-quick-notes-input-menu）
-   2026-11-28 用户嫌旧搜索条丑：改成内凹底色 + 聚焦描边，右侧单独一颗实心「＋」进编辑页 */
-.note-searchrow {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  animation: note-search-in 140ms ease-out;
-}
-
-@keyframes note-search-in {
-  from {
-    opacity: 0.4;
-    transform: translateY(-2px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-
-.note-searchbar {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  height: 46px;
-  padding: 0 10px 0 12px;
-  border: 1px solid color-mix(in srgb, var(--ink-1) 9%, transparent);
-  border-radius: 13px;
-  background: color-mix(in srgb, var(--ink-1) 5%, var(--surface-1));
-  box-shadow: inset 0 1px 2px color-mix(in srgb, var(--ink-1) 5%, transparent);
-  color: var(--ink-4);
-  transition:
-    border-color 140ms ease,
-    box-shadow 140ms ease;
-}
-
-.note-searchbar:focus-within {
   border-color: color-mix(in srgb, var(--accent) 55%, transparent);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent);
 }
 
-/* 搜索框右侧的「＋」：实心强调色圆钮，点一下进整页编辑 */
+/* 输入框右侧的「＋」：实心强调色圆钮，点一下进整页编辑 */
 .note-compose-btn {
   flex: none;
   width: 34px;
@@ -1943,52 +1876,6 @@ body {
 
 .note-compose-btn:hover {
   background: var(--accent-hover);
-}
-
-.note-searchbar > svg {
-  width: 14px;
-  height: 14px;
-  flex: none;
-}
-
-.note-search-input {
-  flex: 1;
-  min-width: 0;
-  border: none;
-  background: transparent;
-  color: var(--ink-1);
-  font-size: 13px;
-  font-family: inherit;
-  outline: none;
-}
-
-.note-search-input::placeholder {
-  color: var(--ink-4);
-}
-
-/* 用自绘的关闭键，去掉 Chromium 原生那枚（在深色主题下颜色不受控） */
-.note-search-input::-webkit-search-cancel-button {
-  -webkit-appearance: none;
-  appearance: none;
-}
-
-.note-search-clear {
-  flex: none;
-  width: 26px;
-  height: 26px;
-  padding: 0;
-  border: none;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--ink-4);
-  font-size: 15px;
-  line-height: 1;
-  cursor: pointer;
-}
-
-.note-search-clear:hover {
-  color: var(--ink-1);
-  background: color-mix(in srgb, var(--ink-1) 10%, transparent);
 }
 
 /* 便签墙：两列，卡片固定高度；超出在墙内滚动、不显示滚动条 */

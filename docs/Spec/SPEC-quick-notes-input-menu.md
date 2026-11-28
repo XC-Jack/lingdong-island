@@ -3,6 +3,9 @@
 - 日期：2026-11-28（同日第二轮：输入法回车、搜索框改版、右侧新建按钮）
 - 分支：`quick-notes-polish`（随手记整体尚未合入 `main`，按同功能延续）
 - 关联：SPEC-quick-notes / polish / wall
+- **后续**：同日第三轮用户提出「输入框本身就是搜索」，放大镜/搜索态已取消，见
+  [`SPEC-quick-notes-unified-input.md`](SPEC-quick-notes-unified-input.md)；本文档第 3 节
+  「输入与搜索」中的搜索框描述已被取代，输入法回车与右键菜单部分仍然有效。
 
 ## 1. 目标
 

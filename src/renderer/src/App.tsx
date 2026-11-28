@@ -411,14 +411,6 @@ const IcoPencil = (): React.JSX.Element => (
   </IconSvg>
 )
 
-/** 放大镜（随手记搜索框前缀） */
-const IcoSearch = (): React.JSX.Element => (
-  <IconSvg>
-    <circle cx="10.5" cy="10.5" r="5.5" />
-    <path d="M15 15l4.5 4.5" />
-  </IconSvg>
-)
-
 /** 上一首 / 下一首 / 播放 / 暂停（音乐页控制按钮） */
 const IcoPrev = (): React.JSX.Element => (
   <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="currentColor">
@@ -1470,20 +1462,20 @@ function noteColorIndex(id: string): number {
  * - 旧版「输入两行 + 常驻搜索 + 每条三个小图标」太挤，图标点击区只有 20px；现在搜索收进页头，
  *   卡片本身是唯一入口，点卡片进整页编辑，置顶/删除放到编辑页底部的大按钮（≥40px）。
  * - 便签墙两列柔和色卡：短想法一眼扫完；正文最多 3 行，完整内容进编辑页看。
- * - 搜索只做正文子串过滤；开着搜索时输入区位置换成搜索框，Esc/× 收起并清空。
+ * - **输入框同时是搜索框**（2026-11-28 第三轮，用户提议）:边打字边按正文子串过滤墙上的便签，
+ *   没有匹配时空态提示「回车保存为便签」；回车永远保存为新便签，想打开匹配项就点卡片。
+ *   不再有单独的放大镜/搜索态；Esc 清空输入。
  * - 编辑沿用待办的手感：Enter 保存、Shift+Enter 换行、Esc 取消；清空后保存视为取消，不删原文。
  * - 键盘事件必须 stopPropagation：岛根节点把 Enter/空格当成展开/收起，不拦会在输入时把岛收走
  *   （US-036 的同类踩坑，待办输入框已处理）。
  */
 function NotePanel({ onCount }: { onCount: (n: number) => void }): React.JSX.Element {
   const [notes, setNotes] = useState<Note[]>([])
+  // 输入框同时是搜索框：draft 既有内容就实时过滤便签墙，回车保存后就清空、过滤随之消失
   const [draft, setDraft] = useState('')
-  const [query, setQuery] = useState('')
-  // 搜索态：输入行右侧的放大镜切换；搜索时同一行变成搜索框
-  const [searchOpen, setSearchOpen] = useState(false)
   // 正在整页编辑的条目 id + 草稿；null 表示停在便签墙
   const [openId, setOpenId] = useState<string | null>(null)
-  // 新建便签也走同一个编辑页（搜索框右侧的「＋」进入）
+  // 新建便签也走同一个编辑页（输入框右侧的「＋」进入）
   const [creating, setCreating] = useState(false)
   const [editDraft, setEditDraft] = useState('')
   // 便签右键菜单：坐标是相对 .note-panel 的布局 px（已除以 ZOOM）
@@ -1578,6 +1570,11 @@ function NotePanel({ onCount }: { onCount: (n: number) => void }): React.JSX.Ele
     onCount(notes.length)
   }, [notes.length, onCount])
 
+  // 输入即过滤：每敲一个字把墙滚回顶部，保证匹配项在视野里
+  useEffect(() => {
+    if (draft.trim()) wallRef.current?.scrollTo({ top: 0 })
+  }, [draft])
+
   // 进入编辑页（含新建）时聚焦并全选（与待办双击改名一致）
   useEffect(() => {
     if (!openId && !creating) return
@@ -1634,21 +1631,18 @@ function NotePanel({ onCount }: { onCount: (n: number) => void }): React.JSX.Ele
   }
 
   const openNote = (n: Note): void => {
-    setSearchOpen(false)
-    setQuery('')
     setMenu(null)
     setCreating(false)
     setEditDraft(n.text)
     setOpenId(n.id)
   }
 
-  /** 搜索框右侧的「＋」：直接进整页编辑，写完统一保存（SPEC-quick-notes-input-menu） */
+  /** 输入框右侧的「＋」：直接进整页编辑，写完统一保存；输入框里已打的字带进编辑页。
+      不在这里清空 draft：取消编辑返回时，用户打的字还在输入框里。 */
   const startCompose = (): void => {
-    setSearchOpen(false)
-    setQuery('')
     setMenu(null)
     setOpenId(null)
-    setEditDraft('')
+    setEditDraft(draft.trim())
     setCreating(true)
   }
 
@@ -1662,6 +1656,8 @@ function NotePanel({ onCount }: { onCount: (n: number) => void }): React.JSX.Ele
     if (creating) {
       setNotes(await window.island.notesAdd(text))
       closeEditor()
+      // 从输入框带进来的草稿已经存成便签，清掉过滤
+      setDraft('')
       requestAnimationFrame(() => wallRef.current?.scrollTo({ top: 0 }))
       return
     }
@@ -1669,11 +1665,6 @@ function NotePanel({ onCount }: { onCount: (n: number) => void }): React.JSX.Ele
     if (!id) return
     setNotes(await window.island.notesEdit(id, text))
     closeEditor()
-  }
-
-  const closeSearch = (): void => {
-    setQuery('')
-    setSearchOpen(false)
   }
 
   /** 卡片右键：在岛内弹出便签自己的菜单，不再冒泡到岛根节点的应用菜单 */
@@ -1699,7 +1690,8 @@ function NotePanel({ onCount }: { onCount: (n: number) => void }): React.JSX.Ele
     setMenu(null)
   }
 
-  const q = query.trim().toLowerCase()
+  // 输入框即搜索框：按正文子串过滤（不区分大小写）
+  const q = draft.trim().toLowerCase()
   const sorted = [...notes]
     .filter((n) => !q || n.text.toLowerCase().includes(q))
     .sort((a, b) => {
@@ -1796,84 +1788,48 @@ function NotePanel({ onCount }: { onCount: (n: number) => void }): React.JSX.Ele
   // ---------- 便签墙 ----------
   return (
     <div className="note-panel" ref={panelRef}>
-      {searchOpen ? (
-        <div className="note-searchrow">
-          <div className="note-searchbar">
-            <IcoSearch />
-            <input
-              type="search"
-              className="note-search-input"
-              value={query}
-              autoFocus
-              placeholder="搜索随手记…"
-              aria-label="搜索随手记"
-              onChange={(e) => setQuery(e.target.value)}
-              onKeyDown={(e) => {
-                e.stopPropagation()
-                if (e.key === 'Escape') closeSearch()
-              }}
-            />
-            <button
-              type="button"
-              className="note-search-clear"
-              title={query ? '清空搜索' : '关闭搜索'}
-              aria-label={query ? '清空搜索' : '关闭搜索'}
-              onClick={() => (query ? setQuery('') : closeSearch())}
-            >
-              ×
-            </button>
-          </div>
-          {/* 搜索框右侧的「＋」：不回到添加行，直接进整页编辑 */}
-          <button
-            type="button"
-            className="note-compose-btn"
-            title="新建便签"
-            aria-label="新建便签"
-            onClick={startCompose}
-          >
-            ＋
-          </button>
-        </div>
-      ) : (
-        <div className="note-add">
-          <textarea
-            className="note-input"
-            value={draft}
-            rows={2}
-            placeholder="写点什么…回车保存"
-            aria-label="写一条随手记"
-            onChange={(e) => setDraft(e.target.value)}
-            onCompositionStart={() => {
-              composingRef.current = true
-            }}
-            onCompositionEnd={onCompositionEnd}
-            onKeyDown={(e) => {
-              // 拦住冒泡：岛根节点见到 Enter/空格会 toggle() 收起岛（US-036 踩坑）
-              e.stopPropagation()
-              if (e.key === 'Enter' && !e.shiftKey) {
-                if (composingRef.current || e.nativeEvent.isComposing) {
-                  // 输入法组合中：Enter 先确认候选；只挡随后补进来的换行，组合结束后再保存
-                  markPendingEnter(() => void add())
-                  blockLineBreakSoon()
-                  return
-                }
-                e.preventDefault()
-                void add()
+      {/* 输入框即搜索框：打字实时过滤便签墙；回车保存；右侧「＋」进整页新建 */}
+      <div className="note-add">
+        <textarea
+          className="note-input"
+          value={draft}
+          rows={2}
+          placeholder="写点什么…回车保存"
+          aria-label="写一条随手记，同时也是搜索"
+          onChange={(e) => setDraft(e.target.value)}
+          onCompositionStart={() => {
+            composingRef.current = true
+          }}
+          onCompositionEnd={onCompositionEnd}
+          onKeyDown={(e) => {
+            // 拦住冒泡：岛根节点见到 Enter/空格会 toggle() 收起岛（US-036 踩坑）
+            e.stopPropagation()
+            if (e.key === 'Enter' && !e.shiftKey) {
+              if (composingRef.current || e.nativeEvent.isComposing) {
+                // 输入法组合中：Enter 先确认候选；只挡随后补进来的换行，组合结束后再保存
+                markPendingEnter(() => void add())
+                blockLineBreakSoon()
+                return
               }
-            }}
-          />
-          {/* 不再放加号：输入框回车即保存；右侧放大镜把同一行切成搜索 */}
-          <button
-            type="button"
-            className="note-search-toggle"
-            title="搜索随手记"
-            aria-label="搜索随手记"
-            onClick={() => setSearchOpen(true)}
-          >
-            <IcoSearch />
-          </button>
-        </div>
-      )}
+              e.preventDefault()
+              void add()
+            }
+            if (e.key === 'Escape') {
+              e.stopPropagation() // 岛根节点把 Esc 当收起；这里只清空输入
+              setDraft('')
+            }
+          }}
+        />
+        <button
+          type="button"
+          className="note-compose-btn"
+          title="新建便签"
+          aria-label="新建便签"
+          onClick={startCompose}
+        >
+          ＋
+        </button>
+      </div>
       <div className={`note-wall ${sorted.length === 0 ? 'empty' : ''}`} ref={wallRef}>
         {sorted.map((n) => (
           <button
@@ -1898,7 +1854,7 @@ function NotePanel({ onCount }: { onCount: (n: number) => void }): React.JSX.Ele
         ))}
         {sorted.length === 0 && (
           <div className="note-empty">
-            {notes.length > 0 && q ? '没有匹配的随手记' : '还没有随手记，想到什么就写下来'}
+            {q ? '没有匹配 · 回车保存为便签' : '还没有随手记，想到什么就写下来'}
           </div>
         )}
       </div>

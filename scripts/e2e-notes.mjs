@@ -7,8 +7,8 @@
 // N6 重启后记录仍在
 // N7 编辑页：Enter 保存 / Esc 取消 / 清空保存不生效
 // N8 编辑页置顶 / 取消置顶：排序、卡片样式、落盘
-// N9 页头搜索：大小写、中文子串、无匹配、关闭恢复
-// N10 便签墙形态：两列、无小图标、编辑按钮 ≥40px、输入行无加号
+// N9 输入框即搜索：实时过滤、大小写、中文子串、无匹配回车直接添加、Esc 清空、＋ 新建
+// N10 便签墙形态：两列、无小图标、编辑按钮 ≥40px、输入行只有输入框和＋
 // N11 便签右键菜单：编辑/置顶/复制/删除、点外面关闭
 // N12 页面管理里能取消随手记页；重启不复活（noteIntro 挡住重复补入）
 // 用法：node scripts/e2e-notes.mjs（需先 npm run build；CDP 端口 9321）
@@ -305,51 +305,71 @@ try {
     ok('N8g 取消置顶后恢复时间排序', first === '第二个想法：先给用户看形态', first)
   }
 
-  // ===== N9 搜索（页头图标 → 输入区位置换成搜索框） =====
+  // ===== N9 输入框即搜索（SPEC-quick-notes-unified-input） =====
   {
+    // 先加一条带英文的便签，供大小写过滤用（回车同时验证「输入即添加」）
     await typeAndEnter(wsUrl, 'MVP idea')
-    await sleep(550)
-    await cdp(wsUrl, `document.querySelector('.note-search-toggle')?.click(); true`)
-    await sleep(400)
-    const hasSearch = await cdp(wsUrl, `!!document.querySelector('.note-search-input')`)
-    ok('N9a 点输入行右侧放大镜打开搜索', hasSearch === true)
-    const setQuery = (q) => cdp(wsUrl, `(() => {
-      const el = document.querySelector('.note-search-input')
-      const s = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
-      s.call(el, ${JSON.stringify(q)})
+    await sleep(650)
+    let count = await cdp(wsUrl, `document.querySelectorAll('.note-sticky').length`)
+    ok('N9a 输入框回车保存后墙上有 3 条', count === 3, `实际 ${count}`)
+    const noSearchUI = await cdp(wsUrl, `!document.querySelector('.note-search-toggle') && !document.querySelector('.note-search-input')`)
+    ok('N9b 输入框即搜索，没有单独的搜索图标/搜索框', noSearchUI === true)
+
+    const setInput = (text) => cdp(wsUrl, `(() => {
+      const el = document.querySelector('.note-input')
+      const s = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set
+      s.call(el, ${JSON.stringify(text)})
       el.dispatchEvent(new Event('input', { bubbles: true }))
       return true
     })()`)
-    await setQuery('mvp')
-    await sleep(450)
+
+    await setInput('mvp')
+    await sleep(400)
     let texts = await cdp(wsUrl, `Array.from(document.querySelectorAll('.note-text')).map(e => e.textContent).join('|')`)
-    ok('N9b 搜索大小写不敏感、只留匹配项', texts === 'MVP idea', texts)
-    await setQuery('第二个')
-    await sleep(450)
+    ok('N9c 打字实时过滤（大小写不敏感）', texts === 'MVP idea', texts)
+    await setInput('第二个')
+    await sleep(400)
     texts = await cdp(wsUrl, `Array.from(document.querySelectorAll('.note-text')).map(e => e.textContent).join('|')`)
-    ok('N9c 中文子串过滤', texts === '第二个想法：先给用户看形态', texts)
-    await setQuery('绝对不存在的词')
-    await sleep(450)
+    ok('N9d 中文子串过滤', texts === '第二个想法：先给用户看形态', texts)
+    await setInput('绝对不存在的词')
+    await sleep(400)
     const empty = await cdp(wsUrl, `document.querySelector('.note-empty')?.textContent || ''`)
-    ok('N9d 无匹配显示提示', empty === '没有匹配的随手记', empty)
-    // 搜索框右侧的 ×：有词先清空（仍停在搜索态），空词再点一次才退出
-    await cdp(wsUrl, `document.querySelector('.note-search-clear')?.click(); true`)
+    ok('N9e 无匹配时提示「回车保存为便签」', empty === '没有匹配 · 回车保存为便签', empty)
+
+    // 无匹配时直接回车 = 直接添加
+    await setInput('无匹配时回车直接添加')
+    await sleep(300)
+    await cdp(wsUrl, `(() => {
+      const el = document.querySelector('.note-input')
+      el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+      return true
+    })()`)
+    await sleep(700)
+    count = await cdp(wsUrl, `document.querySelectorAll('.note-sticky').length`)
+    const draft = await cdp(wsUrl, `document.querySelector('.note-input')?.value ?? '<none>'`)
+    const first = await cdp(wsUrl, `document.querySelector('.note-text')?.textContent || ''`)
+    ok('N9f 没有匹配时回车直接添加，输入框清空、过滤解除',
+      count === 4 && draft === '' && first === '无匹配时回车直接添加',
+      `卡片 ${count}，输入 ${JSON.stringify(draft)}，首条 ${first}`)
+
+    // Esc 清空输入、恢复完整列表
+    await setInput('第')
     await sleep(350)
-    const stillSearch = await cdp(wsUrl, `!!document.querySelector('.note-search-input')`)
-    const clearedCount = await cdp(wsUrl, `document.querySelectorAll('.note-sticky').length`)
-    ok('N9e 点 × 清空关键词、仍停在搜索态', stillSearch === true && clearedCount === 3, `卡片 ${clearedCount}，搜索态 ${stillSearch}`)
-    await cdp(wsUrl, `document.querySelector('.note-search-clear')?.click(); true`)
+    await cdp(wsUrl, `(() => {
+      const el = document.querySelector('.note-input')
+      el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+      return true
+    })()`)
     await sleep(350)
-    const count = await cdp(wsUrl, `document.querySelectorAll('.note-sticky').length`)
-    const composerBack = await cdp(wsUrl, `!!document.querySelector('.note-input')`)
-    ok('N9f 空词时再点 × 退出搜索、恢复输入区', count === 3 && composerBack === true, `卡片 ${count}，输入区 ${composerBack}`)
-    // 搜索框右侧的「＋」：直接进整页编辑新建
-    await cdp(wsUrl, `document.querySelector('.note-search-toggle')?.click(); true`)
-    await sleep(350)
+    count = await cdp(wsUrl, `document.querySelectorAll('.note-sticky').length`)
+    const escDraft = await cdp(wsUrl, `document.querySelector('.note-input')?.value ?? '<none>'`)
+    ok('N9g Esc 清空输入、恢复完整列表', count === 4 && escDraft === '', `卡片 ${count}，输入 ${JSON.stringify(escDraft)}`)
+
+    // 右侧「＋」：直接进整页新建
     await cdp(wsUrl, `document.querySelector('.note-compose-btn')?.click(); true`)
     await sleep(450)
     const title = await cdp(wsUrl, `document.querySelector('.note-editor-title')?.textContent || ''`)
-    ok('N9g 搜索框右侧＋进入新建便签', String(title).includes('新建便签'), title)
+    ok('N9h 输入框右侧＋进入新建便签', String(title).includes('新建便签'), title)
     await cdp(wsUrl, `(() => {
       const el = document.querySelector('.note-editor-input')
       const s = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set
@@ -361,7 +381,7 @@ try {
     await sleep(650)
     const newFirst = await cdp(wsUrl, `document.querySelector('.note-text')?.textContent || ''`)
     const afterCreate = await cdp(wsUrl, `document.querySelectorAll('.note-sticky').length`)
-    ok('N9h 新建便签保存后出现在墙上', newFirst === '从搜索新建的便签' && afterCreate === 4, `首条 ${newFirst}，共 ${afterCreate}`)
+    ok('N9i 新建便签保存后出现在墙上', newFirst === '从搜索新建的便签' && afterCreate === 5, `首条 ${newFirst}，共 ${afterCreate}`)
   }
 
   // ===== N10 便签墙形态 =====
@@ -381,8 +401,8 @@ try {
     ok('N10e 岛不超出窗口', noClip === true)
     const plus = await cdp(wsUrl, `document.querySelectorAll('.note-add-btn').length`)
     ok('N10f 输入行没有加号按钮', plus === 0, `实际 ${plus}`)
-    const toggleInRow = await cdp(wsUrl, `!!document.querySelector('.note-add .note-search-toggle')`)
-    ok('N10g 搜索开关在输入行右侧', toggleInRow === true)
+    const toggleInRow = await cdp(wsUrl, `!document.querySelector('.note-search-toggle') && !!document.querySelector('.note-add .note-compose-btn')`)
+    ok('N10g 输入行只有输入框和右侧＋（没有搜索图标）', toggleInRow === true)
 
     // 输入法组合中按 Enter：不能插换行，compositionend 后应自动保存
     await cdp(wsUrl, `(() => {
