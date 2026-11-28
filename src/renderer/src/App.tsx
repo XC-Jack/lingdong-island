@@ -4673,6 +4673,8 @@ export default function App(): React.JSX.Element {
     const lyricToggle = lyricModeRef.current
     let snapTimer = 0
     let releaseClamp: (() => void) | null = null
+    /** 这次展开上报尺寸的 Promise：歌词态切换要等主进程收到后才能一步 setBounds */
+    let reportPromise: Promise<unknown> | null = null
     if (el) {
       // 量目标尺寸而不是过渡起点：`.island` 有 220ms 的宽高过渡，切到 expanded 的
       // 这一刻量到的是旧的收起尺寸（39），会把窗口开到 114 高、面板底部被裁。
@@ -4693,7 +4695,7 @@ export default function App(): React.JSX.Element {
           const h = Math.ceil(r.height)
           if (viewRef.current === 'grid') gridSizeCache.current = { w, h }
           intendedWinSize.current = { w, h }
-          reportExpandedSize(w, h)
+          reportPromise = reportExpandedSize(w, h)
           if (lyricToggle) {
             releaseClamp = clampIslandToWindow(el, w, h)
           } else {
@@ -4715,8 +4717,21 @@ export default function App(): React.JSX.Element {
     }
     if (lyricToggle) {
       setEntrance(null)
-      window.island?.setExpanded(expanded, true)
+      // 从收起歌词条展开到普通页时，宽度是变窄（400 → 255），常规入场插值不生效，
+      // 只能走主进程的一步 setBounds。但这一步必须等「新尺寸」先到主进程：
+      // 否则会用上一页/初始的尺寸（实测 255×113），岛被 clamp 在窗口里近 1 秒，
+      // 用户看到的是「展开后只剩页面顶部一条」（2026-11-28 用户截图报障）。
+      // 收起方向没有这个问题（setCollapsedWidth 与 setExpanded 同信道、顺序稳定）。
+      let cancelled = false
+      if (expanded && reportPromise) {
+        void reportPromise.finally(() => {
+          if (!cancelled) window.island?.setExpanded(true, true)
+        })
+      } else {
+        window.island?.setExpanded(expanded, true)
+      }
       return () => {
+        cancelled = true
         window.clearTimeout(snapTimer)
         releaseClamp?.()
         if (el) el.style.transition = ''

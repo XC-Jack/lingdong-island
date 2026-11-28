@@ -99,6 +99,7 @@ interface PrefsShape {
   /**
    * 各组件全局快捷键（SPEC-page-shortcuts），键见 SHORTCUT_PAGES、值是 Electron accelerator。
    * 只存用户显式设置的值；缺失 = 各组件自己的默认（目前只有随手记默认 Control+Alt+N）。
+   * 值为 `null` = 用户明确不要快捷键（不回落默认）。
    * 旧版单条 `quickNoteShortcut` 在 load() 里迁移到 shortcuts.notes。
    */
   shortcuts?: ShortcutMap
@@ -237,6 +238,11 @@ function normalizeShortcuts(v: unknown): ShortcutMap | undefined {
   const src = v as Record<string, unknown>
   const out: ShortcutMap = {}
   for (const def of SHORTCUT_PAGES) {
+    // null 是有效值：用户明确关掉这条快捷键，不能当缺失回落默认
+    if (src[def.key] === null) {
+      out[def.key] = null
+      continue
+    }
     const accel = normalizeAccelerator(src[def.key])
     if (accel) out[def.key] = accel
   }

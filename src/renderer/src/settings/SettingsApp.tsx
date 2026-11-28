@@ -346,18 +346,18 @@ export default function SettingsApp(): ReactElement {
       try {
         const r = await window.island.setShortcut(key, accel)
         if (r.ok) {
-          // 落盘结果与默认值相同就当作「没设置」，与主进程删字段的策略保持一致
+          // 清除要记成 null（明确不要），否则有默认值的组件会立刻回默认；
+          // 设置成默认值本身则删字段（与主进程策略一致，显示仍走默认）
           setShortcutMap((prev) => {
             const next = { ...prev }
-            if (r.accelerator && r.accelerator !== def.defaultAccelerator) next[key] = r.accelerator
+            if (accel === null) next[key] = null
+            else if (r.accelerator && r.accelerator !== def.defaultAccelerator) next[key] = r.accelerator
             else delete next[key]
             return next
           })
           const text =
             accel === null
-              ? def.defaultAccelerator
-                ? `已恢复默认（${displayAccelerator(def.defaultAccelerator)}）`
-                : '已清除'
+              ? '已取消，不再占用快捷键'
               : `${displayAccelerator(r.accelerator ?? accel)} 已生效`
           setShortcutMsg({
             kind: 'ok',
@@ -953,9 +953,10 @@ export default function SettingsApp(): ReactElement {
               <h2 className="set-page-title">快捷键</h2>
               <div className="set-card">
                 {SHORTCUT_PAGES.map((def) => {
-                  const accel = shortcutMap[def.key] ?? def.defaultAccelerator
+                  // null = 用户明确关掉；不能写 `?? 默认`，否则关掉随手记会又显示默认组合
+                  const explicit = shortcutMap[def.key]
+                  const accel = explicit === null ? undefined : (explicit ?? def.defaultAccelerator)
                   const recording = recordingKey === def.key
-                  const atDefault = !!def.defaultAccelerator && accel === def.defaultAccelerator
                   return (
                     <Row
                       key={def.key}
@@ -985,11 +986,11 @@ export default function SettingsApp(): ReactElement {
                         <button
                           type="button"
                           className="set-btn set-btn-quiet"
-                          disabled={shortcutBusy || recording || !accel || atDefault}
-                          title={def.defaultAccelerator ? '清除自定义，回到默认组合' : '清除这个快捷键'}
+                          disabled={shortcutBusy || recording || !accel}
+                          title="清除这个组件的快捷键（不强制保留默认）"
                           onClick={() => void applyShortcut(def.key, null)}
                         >
-                          {def.defaultAccelerator ? '恢复默认' : '清除'}
+                          清除
                         </button>
                       </div>
                     </Row>
@@ -1001,7 +1002,7 @@ export default function SettingsApp(): ReactElement {
               </div>
               <p className="set-shortcuts-tip">
                 组合键至少包含一个修饰键，或直接按 F1–F24；被其它程序占用的组合无法保存。
-                默认只有随手记有快捷键，其余组件按需设置。
+                初始只有随手记有快捷键，其余组件按需设置；点「清除」可把任何组件设成没有快捷键。
               </p>
             </section>
           ) : section === 'appearance' ? (

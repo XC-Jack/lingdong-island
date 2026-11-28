@@ -24,8 +24,9 @@
   - `SETTINGS_SECTIONS` 增加 `'shortcuts'`。
 - `src/main/prefsStore.ts`
   - `PrefsShape.quickNoteShortcut?: string` 换成 `shortcuts?: ShortcutMap`；
+  - `ShortcutMap` 的值允许 `string | null`：`null` = 用户明确不要快捷键（不回落默认）；
   - `normalizeAccelerator()` 导出（设置 IPC 也用同一套格式校验），`normalizeShortcuts()`
-    只保留六个合法键；`applyPatch` 对 `shortcuts` 做整表替换（空表 = 删字段）；
+    只保留六个合法键并保留 `null`；`applyPatch` 对 `shortcuts` 做整表替换（空表 = 删字段）；
   - `load()` 兼容本轮分支里试过的单条字段：没有 `shortcuts` 但有 `quickNoteShortcut` 时
     迁移成 `{ notes: 旧值 }`，不主动写盘。
 - `src/main/index.ts`
@@ -35,7 +36,7 @@
   - `tryRegisterShortcut()` 仍是「先注册新组合、成功才注销旧组合」；
   - 新 IPC `island:set-shortcut(key, accelerator|null)`：校验组件键 → 格式 → 是否已被
     其它组件占用（`used` + `usedBy`）→ 系统能否注册（`occupied`）；成功才落盘；
-    `null`/空串 = 清除（回组件默认）；
+    `null`/空串 = 清除并写成 `null`（不再回落默认）；
   - 快捷键触发时向渲染层发 `island:open-page`（页面索引），托盘/右键菜单「随手记…」走同一条路径。
 - `src/preload/index.ts`
   - `PrefsShape.shortcuts?: ShortcutMap`；
@@ -46,7 +47,7 @@
   - 只有目标是随手记（第 6 页）时才把焦点送进输入框/编辑框。
 - `src/renderer/src/settings/SettingsApp.tsx` + `settings.css`
   - 左导航新增「快捷键」分区（常规之后），六行组件；
-  - 每行：键帽（未设置时显示「未设置」）+「修改/取消」+「清除」（随手记显示「恢复默认」）；
+  - 每行：键帽（未设置时显示「未设置」）+「修改/取消」+「清除」（六行一致，不强制保留默认）；
   - 录入态要求至少一个修饰键或 F1–F24，Esc 取消；成功/被占用/已被其它组件占用分别提示；
   - 常规分区不再保留「随手记快捷键」行。
 - 文档：`docs/facts/功能清单.md`、`docs/facts/视觉设计规范.md`、`docs/facts/技术方案.md`、
@@ -57,7 +58,8 @@
 - 设置 → 快捷键：六个组件各一行；随手记显示 `Ctrl + Alt + N`，其余显示「未设置」。
 - 给待办录入 `Ctrl+Alt+T`：立即注册，任何应用在前台时按下，岛展开并直达待办页。
 - 同一组合再分配给置物架：被拦下，提示「这个组合已经分配给『待办』了」，待办的原快捷键不变。
-- 清除随手记的自定义：回到默认 `Ctrl+Alt+N`；清除其它组件：变成「未设置」，系统热键注销。
+- 点「清除」：该组件变成「未设置」，系统热键注销；**随手记也不会回默认**（用户 2026-11-28
+  反馈「不要强制有快捷键」）。默认只在从未设置过时生效。
 - 被本机其它软件占用的组合：保存失败并提示，旧快捷键继续可用。
 - 页面管理里关掉的组件：其快捷键暂停注册；重新打开页面后自动恢复。
 - 重启后快捷键保持（存 `prefs.json` 的 `shortcuts`）。
@@ -72,9 +74,10 @@
 1. `npm run typecheck`、`npm run build` 通过。
 2. `prefs.json` 的 `shortcuts` 只含六个合法键；旧 `quickNoteShortcut` 能迁移到 `shortcuts.notes`。
 3. e2e：`setShortcut('notes','Control+Alt+M')` 后系统级按键呼出随手记并聚焦；
-   非法组合返回 `invalid` 且旧值保留；`setShortcut('notes', null)` 回到 `Control+Alt+N`；
-   `setShortcut('todo','Control+Alt+T')` 后系统级按键直达待办页；重复分配返回
-   `used` + `usedBy`；`setShortcut('todo', null)` 返回 `accelerator:null`。
+   非法组合返回 `invalid` 且旧值保留；`setShortcut('notes', null)` 返回 `accelerator:null`
+   且随后按 `Control+Alt+N` 不再呼出；`setShortcut('todo','Control+Alt+T')` 后系统级按键
+   直达待办页；重复分配返回 `used` + `usedBy`；`setShortcut('todo', null)` 返回
+   `accelerator:null`。
 4. 设置窗口「快捷键」分区六行齐全，随手记默认显示，其它显示「未设置」；
    录入后键帽更新、`prefs.json` 同步；清除后恢复。
 5. `e2e-settings-shell` 不回归；`e2e-notes` 其余用例不回归。

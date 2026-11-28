@@ -243,9 +243,22 @@ function shortcutDef(key: ShortcutKey): (typeof SHORTCUT_PAGES)[number] | undefi
   return SHORTCUT_PAGES.find((d) => d.key === key)
 }
 
-/** 某组件当前该用的组合键：用户设置优先，否则组件默认；都没有 = 未设置 */
+/**
+ * 某组件当前该用的组合键：用户设置优先，否则组件默认；都没有 = 未设置。
+ * `shortcuts[key] === null` 表示用户明确关闭，不能回落默认（2026-11-28「不要强制有快捷键」）。
+ */
 function preferredShortcut(key: ShortcutKey): string | undefined {
-  return getPrefs().shortcuts?.[key] ?? shortcutDef(key)?.defaultAccelerator
+  const map = getPrefs().shortcuts
+  if (map && Object.prototype.hasOwnProperty.call(map, key)) {
+    return map[key] ?? undefined
+  }
+  return shortcutDef(key)?.defaultAccelerator
+}
+
+/** 在待写入的 map 上算某组件的组合键（用于查重，不读盘） */
+function shortcutFromMap(map: ShortcutMap, def: (typeof SHORTCUT_PAGES)[number]): string | undefined {
+  if (Object.prototype.hasOwnProperty.call(map, def.key)) return map[def.key] ?? undefined
+  return def.defaultAccelerator
 }
 
 /** 页面是否在「页面管理」里启用；没有自定义记录（全新安装）= 全部启用 */
@@ -379,13 +392,14 @@ ipcMain.handle('island:set-shortcut', (_e, keyRaw: unknown, accelRaw: unknown): 
   const previous = preferredShortcut(key) ?? null
   const currentMap: ShortcutMap = { ...(getPrefs().shortcuts ?? {}) }
 
-  // 清除：删掉显式值，回到组件默认（没有默认 = 未设置）
+  // 清除：写 null 明确「不要快捷键」——不能删字段，否则有默认值的组件会立刻回默认，
+  // 用户点「清除」等于没清（2026-11-28「不要强制有快捷键」）。
   if (accelRaw === null || accelRaw === '') {
-    delete currentMap[key]
+    currentMap[key] = null
     patchPrefs({ shortcuts: currentMap })
     syncShortcuts()
     refreshTrayMenu()
-    return { ok: true, accelerator: def.defaultAccelerator ?? null }
+    return { ok: true, accelerator: null }
   }
 
   const accel = normalizeAccelerator(accelRaw)
@@ -394,7 +408,7 @@ ipcMain.handle('island:set-shortcut', (_e, keyRaw: unknown, accelRaw: unknown): 
   // 与其它组件的组合键冲突：先拦下，避免 globalShortcut.register 返回一句模糊的 occupied
   for (const other of SHORTCUT_PAGES) {
     if (other.key === key) continue
-    const otherAccel = currentMap[other.key] ?? other.defaultAccelerator
+    const otherAccel = shortcutFromMap(currentMap, other)
     if (otherAccel === accel) {
       return { ok: false, accelerator: previous, error: 'used', usedBy: other.key }
     }

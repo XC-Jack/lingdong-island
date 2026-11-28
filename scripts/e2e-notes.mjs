@@ -716,8 +716,22 @@ try {
       bad?.ok === false && bad.error === 'invalid' && bad.accelerator === 'Control+Alt+M',
       JSON.stringify(bad))
     const reset = await cdp(wsUrl, `window.island.setShortcut('notes', null)`, true)
-    ok('N13l 清除随手记自定义、回到默认 Ctrl+Alt+N',
-      reset?.ok === true && reset.accelerator === 'Control+Alt+N', JSON.stringify(reset))
+    ok('N13l 清除随手记快捷键（可为空，不强制回默认）',
+      reset?.ok === true && reset.accelerator === null, JSON.stringify(reset))
+    // 清除后系统里也不该再响应：收起岛按 Ctrl+Alt+N 应保持收起
+    await cdp(wsUrl, `window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); true`)
+    await sleep(700)
+    pressHotkey(0x4e)
+    await sleep(800)
+    const afterClear = await cdp(wsUrl, `(() => ({
+      expanded: document.querySelector('.island')?.classList.contains('expanded') ?? false,
+      notes: !!document.querySelector('.note-panel')
+    }))()`)
+    ok('N13l2 清除后 Ctrl+Alt+N 不再呼出随手记',
+      afterClear.expanded === false && afterClear.notes === false, JSON.stringify(afterClear))
+    const prefsAfterClear = JSON.parse(readFileSync(PREFS, 'utf8'))
+    ok('N13l3 prefs 记为显式关闭（notes=null，不回落默认）',
+      prefsAfterClear.shortcuts?.notes === null, JSON.stringify(prefsAfterClear.shortcuts))
 
     // 非随手记组件：待办设 Ctrl+Alt+T，收起岛后按键应直达待办页
     const setT = await cdp(wsUrl, `window.island.setShortcut('todo', 'Control+Alt+T')`, true)

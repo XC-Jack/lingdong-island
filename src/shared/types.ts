@@ -77,8 +77,13 @@ export const SHORTCUT_PAGES: ShortcutPageDef[] = [
   { key: 'notes', page: 5, label: '随手记', defaultAccelerator: 'Control+Alt+N' }
 ]
 
-/** 用户显式设置的快捷键（缺失 = 各组件自己的默认，见 SHORTCUT_PAGES） */
-export type ShortcutMap = Partial<Record<ShortcutKey, string>>
+/**
+ * 用户显式设置的快捷键：
+ * - 字符串 = 用户设置的组合键；
+ * - `null` = 用户明确「不要快捷键」（不能回落到默认，见用户 2026-11-28「不要强制有快捷键」）；
+ * - 缺失 = 各组件自己的默认（见 SHORTCUT_PAGES）。
+ */
+export type ShortcutMap = Partial<Record<ShortcutKey, string | null>>
 
 /**
  * 设置窗口的左导航分区（SPEC-settings-shell）。
