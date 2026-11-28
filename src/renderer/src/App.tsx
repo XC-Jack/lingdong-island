@@ -5564,18 +5564,33 @@ export default function App(): React.JSX.Element {
     const fromLyric = lyricPanelOpen
     zoomFromRef.current = pageFadeRef.current?.getBoundingClientRect() ?? null
     zoomFromLyricRef.current = fromLyric
+    const enterGrid = (): void => {
+      beginNavSnap()
+      setView('grid')
+    }
     if (fromLyric) {
       // 宽页返回：窗口先不缩，等岛自己收窄到网格尺寸后再落窗口（morphIslandSize）。
       // 这里只记下岛当前（宽页）的尺寸作为补间起点。
       const r = islandRef.current?.getBoundingClientRect()
       morphStartRef.current = r ? { w: r.width, h: r.height } : null
-    } else {
-      morphStartRef.current = null
-      growWindowTo(gridSizeCache.current)
+      enterGrid()
+      return
     }
-    beginNavSnap()
-    setView('grid')
-  }, [beginNavSnap, growWindowTo, lyricPanelOpen])
+    morphStartRef.current = null
+    const grid = gridSizeCache.current
+    growWindowTo(grid)
+    // 收缩方向要先收窗口、再切视图（2026-11-28，用户报「下黑边」）。
+    // 岛在切视图那一帧就跳到网格的 271.5，窗口却要等这次上报 + 主进程 setBounds 才从
+    // 随手记页的 285 收到 272；中间窗口底部露出约 13px 透明带，深色桌面上就是一条黑边，
+    // 主进程被抓屏/重合成卡住时能持续几百毫秒。随手记页的可操作内容到 269 为止，
+    // 先收窗口只会裁掉底部内边距，看不见内容跳动。变大方向仍由上面的 growWindowTo 先扩。
+    if (grid && (grid.w < window.innerWidth - 2 || grid.h < window.innerHeight - 2)) {
+      intendedWinSize.current = grid
+      void reportExpandedSize(grid.w, grid.h).then(enterGrid, enterGrid)
+      return
+    }
+    enterGrid()
+  }, [beginNavSnap, growWindowTo, lyricPanelOpen, reportExpandedSize])
 
   /* ---------- 组件网格拖动换位（SPEC-widget-drag，2026-11-27） ----------
      用户原话「按着它的时候鼠标可以拖动」：**按下就能拖**，不需要先按住等 350ms。

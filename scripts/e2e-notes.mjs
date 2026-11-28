@@ -669,6 +669,19 @@ try {
     ok('N13g 手动隐藏后快捷键恢复岛并直达随手记',
       hiddenState === false && restored.expanded && restored.notes && restored.focused && restored.title === '随手记',
       JSON.stringify({ hiddenState, ...restored }))
+
+    // N13h 返回网格后岛高与窗口高一致（SPEC-notes-bottom-edge-caret：
+    // 收缩方向若先切视图再收窗，窗口底部会露出十几像素透明缝 = 用户报的「下黑边」）
+    await cdp(wsUrl, `document.querySelector('.panel-back')?.click(); true`)
+    await sleep(600)
+    const gridGeo = await cdp(wsUrl, `(() => {
+      const i = document.querySelector('.island')
+      const r = i?.getBoundingClientRect()
+      return { grid: i?.classList.contains('view-grid') ?? false, innerH: innerHeight, islandH: r ? +r.height.toFixed(1) : 0 }
+    })()`)
+    ok('N13h 回网格后岛高与窗口高一致（无底部透明缝）',
+      gridGeo.grid && Math.abs(gridGeo.innerH - gridGeo.islandH) <= 1,
+      JSON.stringify(gridGeo))
   }
 
   // ===== N12 页面管理可关闭且不复活 =====

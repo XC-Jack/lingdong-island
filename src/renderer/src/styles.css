@@ -1849,7 +1849,7 @@ body {
   resize: none;
   field-sizing: content;
   overflow-y: auto;
-  /* 原生光标透明，改由 .note-caret-bar 画 2px 强调色竖条（Chromium 无法加粗原生 caret） */
+  /* 原生光标透明，改由 .note-caret-bar 画 4px 强调色竖条（Chromium 无法加粗原生 caret） */
   caret-color: transparent;
   scrollbar-width: none;
   transition:
@@ -2138,7 +2138,7 @@ body {
   line-height: 1.5;
   font-family: inherit;
   outline: none;
-  /* 原生光标透明，改由 .note-caret-bar 画 2px 强调色竖条 */
+  /* 原生光标透明，改由 .note-caret-bar 画 4px 强调色竖条 */
   caret-color: transparent;
   /* 不要 Windows 原生滚动条的上下箭头；滚轮/方向键仍可滚动 */
   scrollbar-width: none;
@@ -2163,15 +2163,19 @@ body {
 .note-caret-bar {
   position: absolute;
   display: none;
-  width: 3px;
-  border-radius: 1.5px;
+  /* 2026-11-28 用户「鼠标还是看的不太清楚」：3px→4px 布局 px（视觉 3px）。
+     Chromium 的原生 caret 只有 1px，岛上 zoom 0.75 后只剩 0.75 视觉 px，必须自绘。 */
+  width: 4px;
+  border-radius: 2px;
   background: var(--accent);
-  box-shadow: 0 0 3px color-mix(in srgb, var(--accent) 60%, transparent);
+  box-shadow: 0 0 4px color-mix(in srgb, var(--accent) 75%, transparent);
   pointer-events: none;
   z-index: 2;
   animation: note-caret-pulse 1.06s ease-in-out infinite;
 }
 
+/* 呼吸只做很轻的明暗：上一版最低掉到 0.35，用户说「看不清」；现在最低 0.72，
+   闪动仍然能一眼找到光标，但不会半秒里消失一半。 */
 @keyframes note-caret-pulse {
   0%,
   55% {
@@ -2179,7 +2183,7 @@ body {
   }
   70%,
   100% {
-    opacity: 0.35;
+    opacity: 0.72;
   }
 }
 
