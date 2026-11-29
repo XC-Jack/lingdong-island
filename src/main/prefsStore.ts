@@ -10,7 +10,8 @@ import type {
   PetMode,
   PetSkinId,
   PetWindowPos,
-  ShortcutMap
+  ShortcutMap,
+  WidgetSizes
 } from '../shared/types'
 
 /** 收起态可裁剪组件的键（与 App.tsx 的 COLLAPSED_KEYS 保持一致） */
@@ -103,6 +104,12 @@ interface PrefsShape {
    * 旧版单条 `quickNoteShortcut` 在 load() 里迁移到 shortcuts.notes。
    */
   shortcuts?: ShortcutMap
+  /**
+   * 组件网格各卡尺寸（SPEC-widget-sizes）。键 = 页面索引字符串，缺失 = sm。
+   * 放在顶层而不是 pagesCustom：设置窗口写页面顺序时会整体替换 pagesCustom，
+   * 合进去会把尺寸静默清掉。只存 md/lg，选回小卡时删除对应键。
+   */
+  widgetSizes?: WidgetSizes
 }
 
 /** 页面索引的合法上限：0 待办 / 1 置物架 / 2 通知 / 3 日程 / 4 音乐 / 5 随手记 */
@@ -250,6 +257,24 @@ function normalizeShortcuts(v: unknown): ShortcutMap | undefined {
 }
 
 /**
+ * 规整组件尺寸表（SPEC-widget-sizes）：键只收 0..5 的页面索引，值只收 md/lg。
+ * sm 不落盘（缺失即 sm），空表返回 undefined，调用方据此删除字段。
+ * prefs.json 是明文文件，手改出非法键/值时静默丢掉而不是抛错。
+ */
+function normalizeWidgetSizes(v: unknown): WidgetSizes | undefined {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return undefined
+  const out: WidgetSizes = {}
+  for (const [k, val] of Object.entries(v as Record<string, unknown>)) {
+    if (!/^\d+$/.test(k)) continue
+    const n = Number(k)
+    if (!Number.isInteger(n) || n < 0 || n > MAX_PAGE_INDEX) continue
+    if (val !== 'md' && val !== 'lg') continue
+    out[k] = val
+  }
+  return Object.keys(out).length > 0 ? out : undefined
+}
+
+/**
  * 规整进程名（音乐音源锁定 / 已知播放器表）：小写、去 `.exe`，只允许文件名安全字符。
  * 不合法返回空串。主进程与音乐模块共用，避免两处各写一套规则。
  */
@@ -375,6 +400,8 @@ function load(): PrefsShape {
     if (th) out.islandTheme = th
     const shortcuts = normalizeShortcuts(parsed.shortcuts)
     if (shortcuts) out.shortcuts = shortcuts
+    const ws = normalizeWidgetSizes(parsed.widgetSizes)
+    if (ws) out.widgetSizes = ws
     // 兼容本轮早先的单条字段（分支内试过）：有旧值且没有新表时迁移到 notes。
     // 不主动写盘；下一次任何偏好写入会按新结构落盘、旧字段随之消失。
     if (!shortcuts) {
@@ -497,7 +524,7 @@ function applyPatch(payload: unknown): PrefsShape | null {
   const data = load()
   // 快照一份用于事后比较（load() 每次返回新对象，直接引用会被后续赋值改掉）
   const before = JSON.stringify(data)
-  const { pagesCustom, shelfView, musicIntro, noteIntro, petSkin, petMode, petWindowPos, avoidMode, neteaseCdpMode, clockFormat, islandTheme, shortcuts, desktopLyricEnabled, collapsedLyric, musicSourcePin, musicKnownPlayers } =
+  const { pagesCustom, shelfView, musicIntro, noteIntro, petSkin, petMode, petWindowPos, avoidMode, neteaseCdpMode, clockFormat, islandTheme, shortcuts, widgetSizes, desktopLyricEnabled, collapsedLyric, musicSourcePin, musicKnownPlayers } =
     (payload ?? {}) as {
       pagesCustom?: unknown
       shelfView?: unknown
@@ -511,6 +538,7 @@ function applyPatch(payload: unknown): PrefsShape | null {
       clockFormat?: unknown
       islandTheme?: unknown
       shortcuts?: unknown
+      widgetSizes?: unknown
       desktopLyricEnabled?: unknown
       collapsedLyric?: unknown
       musicSourcePin?: unknown
@@ -556,6 +584,12 @@ function applyPatch(payload: unknown): PrefsShape | null {
     const next = normalizeShortcuts(shortcuts)
     if (next) data.shortcuts = next
     else delete data.shortcuts
+  }
+  // 整表替换：传了 widgetSizes 就按它重写；空表 = 全部回到小卡
+  if (widgetSizes !== undefined) {
+    const next = normalizeWidgetSizes(widgetSizes)
+    if (next) data.widgetSizes = next
+    else delete data.widgetSizes
   }
   if (typeof desktopLyricEnabled === 'boolean') data.desktopLyricEnabled = desktopLyricEnabled
   else if (desktopLyricEnabled !== undefined) delete data.desktopLyricEnabled

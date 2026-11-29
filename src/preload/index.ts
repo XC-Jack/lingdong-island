@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
-import type { AppInfo, AvoidMode, CleanupItemDef, CleanupItemScan, CleanupRunResult, CleanupScope, CleanupTargetId, ClockFormat, IslandTheme, LyricQuery, LyricResult, MusicCommand, MusicState, NeteaseCdpMode, PetMode, PetSkinId, PetWindowPos, AdminCleanupId, AdminCleanupRunResult, AdminCleanupScanResult, ResidueBackup, ResidueCleanResult, ResidueScanResult, SettingsSection, ShortcutKey, ShortcutMap, ShelfItem, ShelfOpenResult, ShelfRevealResult, SoftwareResidueScanResult, ResidueCleanupRunResult, ResidueUndoResult, ResidueCleanupBackup, ResidueDiscardBackupResult, Note, Todo, UpdateState } from '../shared/types'
+import type { AppInfo, AvoidMode, CleanupItemDef, CleanupItemScan, CleanupRunResult, CleanupScope, CleanupTargetId, ClockFormat, IslandTheme, LyricQuery, LyricResult, MusicCommand, MusicState, NeteaseCdpMode, PetMode, PetSkinId, PetWindowPos, AdminCleanupId, AdminCleanupRunResult, AdminCleanupScanResult, ResidueBackup, ResidueCleanResult, ResidueScanResult, SettingsSection, ShortcutKey, ShortcutMap, ShelfItem, ShelfOpenResult, ShelfRevealResult, SoftwareResidueScanResult, ResidueCleanupRunResult, ResidueUndoResult, ResidueCleanupBackup, ResidueDiscardBackupResult, Note, Todo, UpdateState, WidgetSizes } from '../shared/types'
 
 export type { Note, Todo, ShelfItem, ShelfOpenResult, ShelfRevealResult, SettingsSection, ShortcutKey, ShortcutMap, AppInfo, MusicState, MusicCommand, LyricQuery, LyricResult, UpdateState, CleanupItemDef, CleanupItemScan, CleanupRunResult, CleanupScope, CleanupTargetId, ResidueScanResult, ResidueCleanResult, ResidueBackup, SoftwareResidueScanResult, ResidueCleanupRunResult, ResidueUndoResult, ResidueCleanupBackup, ResidueDiscardBackupResult, AdminCleanupScanResult, AdminCleanupRunResult, AdminCleanupId }
 
@@ -735,6 +735,11 @@ export interface PrefsShape {
    * 缺失 = 组件默认（目前只有随手记默认 Control+Alt+N）。
    */
   shortcuts?: ShortcutMap
+  /**
+   * 组件网格各卡尺寸（SPEC-widget-sizes）：键 = 页面索引字符串，缺失 = 小卡。
+   * 放在顶层而不是 pagesCustom：设置窗口写页面顺序时会整体替换 pagesCustom。
+   */
+  widgetSizes?: WidgetSizes
 }
 
 /** 设置组件全局快捷键的结果（SPEC-page-shortcuts） */

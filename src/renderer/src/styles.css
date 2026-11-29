@@ -39,7 +39,14 @@
     radial-gradient(95% 85% at 104% 4%, var(--island-cool) 0%, transparent 62%),
     radial-gradient(135% 120% at 92% 106%, var(--island-warm) 0%, transparent 68%),
     linear-gradient(180deg, var(--island-top) 0%, var(--island-bottom) 100%);
-  --border-island: rgba(255, 255, 255, 0.85);
+  /* 2026-11-29 用户第三轮反馈「岛的边边不润滑、不规整」：亮色玻璃直接去掉这条描边。
+     过程：1px border 在 x=0.375 这类半像素位置上会断成白点（0.85→0.6 只是变暗）；
+     改用 2 设备 px 的 outline 后断点消失，但截图里仍是一条明显的灰色细线，圆弧上
+     厚薄/冷暖略有不均，用户仍觉得「不规整」。亮色玻璃本体是 62% 乳白 + 抓屏底图，
+     和桌面本身就有对比，边缘交给玻璃填充自己的抗锯齿边界最干净，不再画线。
+     暗色 / 透明玻璃仍保留很淡的 outline（它们的本体与壁纸接近，需要一点边）。
+     想恢复亮色的边：把这里改成 rgba(255,255,255,0.1) 左右即可，outline 机制还在。 */
+  --border-island: transparent;
   /* 无阴影、无顶光（2026-11-25 用户要求：先去掉岛下方投影，再去掉顶部打光） */
   --shadow-island: none;
   --bg-pop: rgba(251, 251, 254, 0.97);
@@ -106,7 +113,8 @@
   --island-hi: transparent;
   --island-cool: rgba(126, 170, 255, 0.1);
   --island-warm: rgba(255, 154, 122, 0.08);
-  --border-island: rgba(255, 255, 255, 0.26);
+  /* 2026-11-29 描边改 outline 后宽度翻倍，透明度对半（0.26→0.16），保持原来的边缘强度 */
+  --border-island: rgba(255, 255, 255, 0.16);
   /* 无阴影、无顶光（2026-11-25 用户要求） */
   --shadow-island: none;
   --bg-pop: rgba(20, 21, 26, 0.94);
@@ -227,7 +235,8 @@
   /* 只有那层 5.5% 的中性白，没有顶部受光带（2026-11-25 用户要求去掉顶部打光） */
   --island-veil:
     linear-gradient(180deg, var(--island-top) 0%, var(--island-bottom) 100%);
-  --border-island: rgba(255, 255, 255, 0.16);
+  /* 2026-11-29 描边改 outline 后宽度翻倍，透明度对半（0.16→0.1） */
+  --border-island: rgba(255, 255, 255, 0.1);
   /* 只留极淡内描边：无顶沿受光、无外投影。 */
   --shadow-island: inset 0 0 0 1px rgba(255, 255, 255, 0.03);
   --bg-pop: rgba(22, 24, 30, 0.94);
@@ -339,10 +348,29 @@ body {
   isolation: isolate;
   /* 抓屏底图的定位基准。岛内浮层各自有 relative 包裹层，不受影响（已逐个核对）。 */
   position: relative;
-  border: 1px solid var(--border-island);
+  /* 边缘不画线，并且**不留透明 border**（2026-11-29 用户第三轮反馈「不润滑、不规整」，
+     随后又指出边缘「有点黑色的东西」）。
+     为什么不能留 `border: 1px solid transparent`：`overflow: hidden` 的子层
+     （.island-backdrop / .island-veil）只裁到 padding box，透明 border 那 1 设备 px
+     里没有不透明底图，只剩岛体背景那层 62% 的乳白 veil；这圈半透明像素合到暗桌面上，
+     比旁边「底图 + veil」的实心本体更暗，看起来就是一圈黑边（1x 截取实测：
+     边缘像素 alpha 169、本体 alpha 251，同色但透光）。
+     改为 `border: 0` 并把内边距各补回 1.3333px：声明的 1px 在 zoom 0.75 下会被
+     光栅化取整成 1 设备 px（= 1.3333 布局 px），补 1px 会少 0.5 视觉 px、胶囊窗口窄 1px；
+     补 1.3333 才能让内容盒子、岛宽高、窗口尺寸与原来完全一致，同时底图和 veil 铺到
+     最外沿，边缘只剩填充自己的抗锯齿，不再有暗圈。
+     outline 仍留给暗色 / 透明玻璃勾边（亮色玻璃 --border-island 是 transparent）。 */
+  border: 0;
+  outline: 2.7px solid var(--border-island);
+  outline-offset: -2.7px;
   /* 顶沿再压一道 1px 内高光：模拟玻璃受光的锐边，让边缘「切」出来而不是糊进背景 */
   box-shadow: var(--shadow-island);
   overflow: hidden;
+  /* 2026-11-29 第五轮曾在这里加 6 层 mask 向内羽化 1.6px，想磨掉 1x 圆弧的台阶感；
+     用户预览后反馈「边边像粘了几坨东西，还不如原来」——羽化让边缘半透明，1x 下直接
+     露出未经模糊的原始桌面（壁纸上的亮点/星点贴着边就是一块块脏斑），且 6 层 mask 在
+     圆弧与直边接缝处的 alpha 不连续，放大看是疙瘩。已回退（提交见 docs/状态.md），
+     边缘继续交给填充自身的抗锯齿。 */
   transition:
     width 220ms cubic-bezier(0.22, 1, 0.36, 1),
     height 220ms cubic-bezier(0.22, 1, 0.36, 1),
@@ -525,7 +553,9 @@ body {
   border-radius: 26px;
   display: flex;
   align-items: center;
-  padding: 0 19px;
+  /* 19 + 1.3333：border 改 0 后按设备像素补回（见 .island 的 border 注释），
+     胶囊内容宽度、外宽与窗口尺寸与原来完全一致，底图铺满到边缘 */
+  padding: 0 20.3333px;
   gap: 12px;
   cursor: default;
   /* 横幅锚点：.collapsed-banner 相对本岛定位（覆盖在胶囊上方弹出） */
@@ -567,10 +597,12 @@ body {
   border-radius: var(--r-lg);
   /* 2026-11-16 用户 m03988「两边有点多余，去除掉」：24→16。内容区宽度反而 +16，
      配合上面 min-width 380→340，视觉岛宽 285→255，两侧空白各少约 11 视觉 px。 */
-  padding: 20px 16px;
+  /* 16 / 20 各 +1.3333：border 改 0 后按设备像素补回（见 .island 的 border 注释），
+     内容区布局尺寸与原来完全一致，底图与 veil 铺满到最外沿 */
+  padding: 21.3333px 17.3333px;
   /* 固定高度后不再为浮层让高度（SPEC-fixed-page-size）：浮层都在岛内展开，
-     padding-bottom 恒为 20。 */
-  padding-bottom: 20px;
+     padding-bottom 恒为 21.3333（= 原 1 设备 px border + 20）。 */
+  padding-bottom: 21.3333px;
   display: flex;
   flex-direction: column;
 }
@@ -1432,9 +1464,17 @@ body {
    卡面只用 surface token，图标底色由语义 token 派生，三套主题自动成立。 */
 .widget-grid {
   width: 308px;
+  /* 占满岛的内容高度，让 .wg-body 有确定高度、超出时自己滚动（SPEC-widget-sizes）。
+     全小卡时内容 283.333 = 319.333 - 页头 28 - 间距 8（clientHeight 取整 283），
+     三行卡 284，纵向只会溢出不到 1px，肉眼不可见。
+     319.333 = 岛高 362 - 上下内边距 42.6667（2 × 21.3333，含原 1 设备 px 边框补回的量；
+     box-sizing: border-box）。2026-11-29 前是 border 1px + padding 20，实际数值相同。 */
+  flex: 1;
+  min-height: 0;
+  position: relative;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
 }
 
 /* 网格页头：左「灵动岛」+ 日期，右侧收起态那套状态组件 */
@@ -1473,9 +1513,32 @@ body {
 }
 
 .wg-body {
+  /* 行高固定 88（透明玻璃 96，见后面的覆盖）：中/大卡会让总高超过可视区，
+     此时容器纵向滚动、页头不动。隐藏滚动条（与待办页/随手记一致的观感）。 */
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
   display: grid;
   grid-template-columns: 1fr 1fr;
+  grid-auto-rows: 88px;
+  grid-auto-flow: row dense;
+  align-content: start;
   gap: 10px;
+}
+.wg-body::-webkit-scrollbar {
+  display: none;
+}
+
+/* ---------- 组件尺寸（SPEC-widget-sizes，2026-11-29） ---------- */
+/* 中 = 两列宽一行；大 = 两列宽两行。dense 让后面的小卡补洞。 */
+.widget.size-md {
+  grid-column: span 2;
+}
+.widget.size-lg {
+  grid-column: span 2;
+  grid-row: span 2;
 }
 
 /* 组件卡：2 列方格，五张卡等大（2026-11-27 SPEC-widget-drag）。
@@ -1540,6 +1603,233 @@ body {
 /* 被拖的卡压在最上层，别被后面让位的卡盖住 */
 .wg-body.wg-reflow .widget.wg-dragging {
   position: relative;
+}
+
+/* ---------- 编辑态（SPEC-widget-sizes，2026-11-29） ----------
+   长按 350ms 进入：卡片轻微抖动（iOS 主屏的「可整理」暗示），页头右侧换成「完成」。
+   抖动只动 transform；被拖的卡必须停掉动画，否则 CSS 动画会盖掉跟手的内联 transform。 */
+@keyframes wg-jiggle {
+  from { transform: rotate(-0.6deg); }
+  to { transform: rotate(0.6deg); }
+}
+.wg-body.wg-edit .widget {
+  animation: wg-jiggle 420ms ease-in-out infinite alternate;
+}
+.wg-body.wg-edit .widget:nth-child(even) {
+  animation-direction: alternate-reverse;
+}
+.wg-body.wg-edit .widget.wg-dragging {
+  animation: none;
+}
+/* 拖动期间**所有卡**都停抖动：其余卡的让位位移写在内联 transform 上，
+   而 CSS 动画的 transform 优先级高于内联样式，会把这些位移整个盖掉——
+   表现就是「编辑态里拖动，卡片不跟手/不让位，看着换不了位置」。 */
+.wg-body.wg-edit.wg-reflow .widget {
+  animation: none;
+}
+.wg-body.wg-edit .widget:active {
+  transform: none;
+}
+
+.wg-done {
+  flex: none;
+  border: none;
+  border-radius: 999px;
+  padding: 6px 16px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  background: var(--ink-1);
+  color: var(--bg-chip);
+  cursor: pointer;
+}
+.wg-done:hover {
+  opacity: 0.88;
+}
+
+/* 尺寸菜单：贴着网格右下角弹出，不遮住待办卡的主体内容 */
+.wg-size-pop {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  width: 176px;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px;
+  border-radius: 16px;
+  background: var(--bg-pop);
+  box-shadow: var(--shadow-pop);
+  color: var(--ink-1);
+}
+.wg-size-title {
+  padding: 6px 10px 4px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--ink-3);
+}
+.wg-size-opt {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: none;
+  border-radius: 10px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+.wg-size-opt:hover {
+  background: var(--surface-2);
+}
+.wg-size-opt.on {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent-soft);
+}
+.wg-size-sig {
+  flex: none;
+  width: 18px;
+  height: 14px;
+  border: 1.5px solid currentColor;
+  border-radius: 3px;
+  opacity: 0.55;
+}
+.wg-size-sig.sm {
+  width: 9px;
+  height: 9px;
+  margin: 0 4.5px;
+}
+.wg-size-sig.md {
+  height: 9px;
+  margin-top: 2.5px;
+}
+.wg-size-sig.lg {
+  width: 11px;
+  height: 18px;
+  margin-left: 3.5px;
+}
+.wg-size-name {
+  flex: none;
+}
+.wg-size-dim {
+  margin-left: auto;
+  font-size: 10px;
+  color: var(--ink-4);
+}
+.wg-size-opt.on .wg-size-dim {
+  color: inherit;
+  opacity: 0.7;
+}
+.wg-size-check {
+  flex: none;
+  font-size: 11px;
+}
+
+/* 拖动落点高亮（混排时没有让位动画，用它告诉用户会落在哪张卡的位置） */
+.widget.wg-target {
+  outline: 2px solid color-mix(in srgb, var(--accent) 72%, transparent);
+  outline-offset: -2px;
+}
+
+/* ---------- 待办中/大卡的内容（SPEC-widget-sizes） ---------- */
+.wg-todo-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+.wg-todo-head .widget-label {
+  font-size: 13px;
+}
+.wg-todo-count {
+  margin-left: auto;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.wg-todo-ring {
+  width: 30px;
+  height: 30px;
+  flex: none;
+}
+.wg-todo-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  margin-top: 7px;
+  min-height: 0;
+}
+.wg-task {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--ink-1);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.3;
+  text-align: left;
+  cursor: pointer;
+}
+.wg-task:hover .wg-task-text {
+  color: var(--accent-soft);
+}
+.wg-check {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  border-radius: 4px;
+  border: 1.5px solid color-mix(in srgb, var(--ink-1) 30%, transparent);
+  position: relative;
+}
+.wg-task.done .wg-check {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.wg-task.done .wg-check::after {
+  content: '';
+  position: absolute;
+  left: 3.5px;
+  top: 0.5px;
+  width: 4px;
+  height: 7px;
+  border: solid var(--accent-ink);
+  border-width: 0 1.6px 1.6px 0;
+  transform: rotate(42deg);
+}
+.wg-task-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wg-task.done .wg-task-text {
+  color: var(--ink-4);
+}
+.wg-task-empty {
+  font-size: 11px;
+  color: var(--ink-4);
+}
+.wg-todo-next {
+  margin-top: auto;
+  width: 100%;
+  font-size: 10.5px;
+  color: var(--ink-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* 彩色小图标：iOS 组件里每个 App 一个色相。全部由现有 token 派生，不新增裸色值 */
@@ -1660,6 +1950,28 @@ body {
 [data-theme='glass-clear'] .widget[data-page='3'] .widget-sticker { transform: rotate(6deg); }
 [data-theme='glass-clear'] .widget[data-page='4'] .widget-sticker { transform: rotate(-11deg); }
 [data-theme='glass-clear'] .widget[data-page='5'] .widget-sticker { transform: rotate(-7deg); }
+
+/* 透明玻璃的中/大待办卡（SPEC-widget-sizes）：贴纸会挤掉任务行，改用彩色小图标；
+   环状进度在这个主题里本来就不画（用数字），大卡保持一致。 */
+[data-theme='glass-clear'] .wg-body {
+  grid-auto-rows: 96px;
+}
+[data-theme='glass-clear'] .widget.size-md .widget-sticker,
+[data-theme='glass-clear'] .widget.size-lg .widget-sticker {
+  display: none;
+}
+[data-theme='glass-clear'] .widget.size-md .widget-icon,
+[data-theme='glass-clear'] .widget.size-lg .widget-icon {
+  display: inline-flex;
+}
+[data-theme='glass-clear'] .widget.size-md .widget-label,
+[data-theme='glass-clear'] .widget.size-lg .widget-label {
+  margin-top: 0;
+}
+[data-theme='glass-clear'] .widget.size-md .wg-todo-ring,
+[data-theme='glass-clear'] .widget.size-lg .wg-todo-ring {
+  display: none;
+}
 
 [data-theme='glass-clear'] .widget-num {
   display: block;

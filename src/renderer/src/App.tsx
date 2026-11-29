@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ISLAND_THEMES } from '../../shared/types'
-import type { Note, Todo, ShelfItem, MusicState, MusicCommand, LyricResult, ClockFormat, UpdateState, IslandTheme } from '../../shared/types'
+import type { Note, Todo, ShelfItem, MusicState, MusicCommand, LyricResult, ClockFormat, UpdateState, IslandTheme, WidgetSize, WidgetSizes } from '../../shared/types'
 import Pet from './pet/Pet'
 /* 第四套主题「透明玻璃」的 3D 贴纸（SPEC-glass-clear）。
    Fluent Emoji 3D 四张（MIT，见 assets/stickers/LICENSE.md）+ 自绘的矢量文件夹。 */
@@ -84,6 +84,21 @@ function clampIslandToWindow(el: HTMLElement, targetW: number, targetH: number):
 const GRID_DRAG_SLOP = 6
 
 /**
+ * 拖到网格上下边缘多少布局 px 内，直接插到最前 / 最后（SPEC-widget-sizes，2026-11-29）。
+ * 混排拖动按「指针落在哪张卡上」定落点，往上拖到最顶时若指针停在第二张卡上，
+ * 就只能换到第二位；边缘吸附让「拖到最顶 = 第一位」，不用先精确对准第一张卡。
+ * 仅在混排（有中/大卡）生效；全小卡保持「hover 哪张落哪张」的原手感。
+ */
+const GRID_EDGE_INSERT = 28
+
+/**
+ * 长按多久进入组件编辑态（SPEC-widget-sizes，2026-11-29）。
+ * 与 iOS 主屏一致：350ms 足够区别于点击，又不至于等得烦。
+ * 期间指针移动超过 GRID_DRAG_SLOP 就改判为拖动，不再进入编辑态。
+ */
+const GRID_HOLD_MS = 350
+
+/**
  * 一次组件网格拖动会话（SPEC-widget-drag）。
  * 开始时快照一次布局，之后全程不再读 DOM 布局——读 rect 会强制重排，
  * 每帧读一次在 125Hz 鼠标下就是每秒上百次重排，必卡。
@@ -111,6 +126,22 @@ interface GridDragSession {
   slot: number
   /** 已排队的 rAF 句柄；0 = 没有 */
   raf: number
+  /** 网格里是否有中/大卡（SPEC-widget-sizes）：有则用「跟手 + 落点高亮」的降级预览 */
+  mixed: boolean
+  /** 滚动容器；混排时拖到上下边缘要自动滚动 */
+  body: HTMLElement | null
+  /** 起拖时的 scrollTop，用来补偿自动滚动后卡片的视觉位移 */
+  scrollTop0: number
+  /**
+   * 起拖时网格可滚动的最大距离（layout px）。自动滚动必须夹在这个值以内：
+   * 被拖卡的 transform 会把 scrollHeight 撑大（拖得越远越大），若按实时
+   * scrollHeight 滚，就会「滚动 → 卡片更远 → 又能滚更多」无限往下跑。
+   */
+  maxScroll0: number
+  /** 自动滚动循环的 rAF 句柄；0 = 没有 */
+  autoRaf: number
+  /** 滚动容器起拖时的屏幕矩形：光标在容器内但落在卡片间空隙/边缘时，就近吸附到最近的槽位 */
+  bodyRect: { left: number; top: number; right: number; bottom: number } | null
 }
 
 /**
@@ -277,6 +308,27 @@ function normalizePagesCustom(v: unknown): PagesCustom | null {
     }
   }
   return { pages, collapsed, order: normalizeOrder(raw.order) }
+}
+
+/**
+ * 规整组件尺寸表（SPEC-widget-sizes）：与主进程 prefsStore 的规则保持一致——
+ * 键只收 0..5，值只收 md/lg，sm 不落盘。缺失/手改坏了都当「全部小卡」。
+ */
+function normalizeWidgetSizes(v: unknown): WidgetSizes {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return {}
+  const out: WidgetSizes = {}
+  for (const [k, val] of Object.entries(v as Record<string, unknown>)) {
+    if (!/^\d+$/.test(k)) continue
+    const n = Number(k)
+    if (!Number.isInteger(n) || n < 0 || n > 5) continue
+    if (val === 'md' || val === 'lg') out[k] = val
+  }
+  return out
+}
+
+/** 页面索引 → 卡片尺寸（缺失 = sm） */
+function sizeOfPage(sizes: WidgetSizes, page: number): WidgetSize {
+  return sizes[String(page)] ?? 'sm'
 }
 
 /**
@@ -4221,6 +4273,16 @@ export default function App(): React.JSX.Element {
   const enabledPages = pagesCustom.pages
   // 用户一旦在面板里改过（dirty）就不再接受启动回填，避免覆盖用户操作
   const pagesCustomDirty = useRef(false)
+  // 组件卡尺寸（SPEC-widget-sizes）：键 = 页面索引，缺失 = 小卡。
+  // 与 pagesCustom 分开存，理由见 shared/types.ts 的 WidgetSizes 注释。
+  const [widgetSizes, setWidgetSizes] = useState<WidgetSizes>({})
+  const widgetSizesDirty = useRef(false)
+  // 组件网格编辑态：长按 350ms 进入，抖动 + 「完成」；点待办卡弹尺寸菜单。
+  const [gridEdit, setGridEdit] = useState(false)
+  const [sizeMenuPage, setSizeMenuPage] = useState<number | null>(null)
+  const gridHoldTimer = useRef<number | null>(null)
+  /** 网格滚动容器（混排时拖动到上下边缘要自动滚动） */
+  const gridBodyRef = useRef<HTMLDivElement | null>(null)
   useEffect(() => {
     let alive = true
     window.island
@@ -4234,6 +4296,8 @@ export default function App(): React.JSX.Element {
         if (typeof prefs.desktopLyricEnabled === 'boolean') setDesktopLyricEnabled(prefs.desktopLyricEnabled)
         if (typeof prefs.collapsedLyric === 'boolean') setCollapsedLyricEnabled(prefs.collapsedLyric)
         setIslandTheme(applyIslandTheme(prefs.islandTheme))
+        // 尺寸是独立偏好项，不受 pagesCustomDirty 影响；用户改过就不再被启动回填覆盖
+        if (!widgetSizesDirty.current) setWidgetSizes(normalizeWidgetSizes(prefs.widgetSizes))
         if (pagesCustomDirty.current) return
         const v = normalizePagesCustom(prefs.pagesCustom)
         if (v) setPagesCustom(v)
@@ -5082,6 +5146,9 @@ export default function App(): React.JSX.Element {
 
   // 待办完成度（展开态右上角 n/m 已完成 + 收起态「还剩 N」共用一份）
   const [todoStats, setTodoStats] = useState<{ done: number; total: number }>({ done: 0, total: 0 })
+  // 待办大卡的数据（SPEC-widget-sizes）：今日待办 + 今天的日程，与待办页同一口径。
+  // 小卡只用 todoStats，不需要这两个列表。
+  const [gridToday, setGridToday] = useState<{ todos: Todo[]; sched: ScheduleItem[] }>({ todos: [], sched: [] })
   const onTodoStats = useCallback((done: number, total: number) => {
     setTodoStats({ done, total })
   }, [])
@@ -5098,12 +5165,55 @@ export default function App(): React.JSX.Element {
         done: list.filter((t) => t.done).length + day.filter((it) => it.done).length,
         total: list.length + day.length
       })
+      // 待办大卡的内容源（SPEC-widget-sizes）；顺带刷新不算额外开销（同一批 IPC）
+      setGridToday({ todos: list, sched: day })
     })
   }, [])
 
   useEffect(() => {
     if (!expanded) refreshTodoStats()
   }, [expanded, refreshTodoStats])
+
+  // 回到网格时重算一次：可能刚在待办页勾过任务，大卡不能停在旧数据。
+  // 只依赖 view/expanded，不挂轮询。
+  useEffect(() => {
+    if (expanded && view === 'grid') refreshTodoStats()
+  }, [expanded, view, refreshTodoStats])
+
+  // 待办大卡里直接勾选（SPEC-widget-sizes）：与待办页同口径，勾完刷新统计，
+  // 收起态「还剩 N」下一次收起时跟着更新。
+  const toggleGridTodo = useCallback(
+    async (t: Todo) => {
+      await window.island.todosToggle(t.id)
+      refreshTodoStats()
+      if (!t.done) onDonePulse()
+    },
+    [onDonePulse, refreshTodoStats]
+  )
+  const toggleGridSched = useCallback(
+    async (it: ScheduleItem) => {
+      await window.island.scheduleToggle(it.id)
+      refreshTodoStats()
+      if (!it.done) onDonePulse()
+    },
+    [onDonePulse, refreshTodoStats]
+  )
+  /** 大卡列表：今日待办 + 今日日程，未完成在前（与待办页的排序口径一致） */
+  const gridBoardItems = useMemo(() => {
+    const todos = gridToday.todos.map((t) => ({
+      key: `t${t.id}`,
+      text: t.text,
+      done: t.done,
+      toggle: () => void toggleGridTodo(t)
+    }))
+    const sched = gridToday.sched.map((it) => ({
+      key: `s${it.id}`,
+      text: it.text,
+      done: it.done,
+      toggle: () => void toggleGridSched(it)
+    }))
+    return [...todos, ...sched].sort((a, b) => Number(a.done) - Number(b.done))
+  }, [gridToday, toggleGridTodo, toggleGridSched])
 
   // 导入数据后要求已挂载的待办/日程面板重拉列表（SPEC-data-import）。
   // 用自增 tick 传给面板当 useEffect 依赖，不重挂组件、不丢正在编辑的草稿。
@@ -5193,6 +5303,11 @@ export default function App(): React.JSX.Element {
     if (!expanded) return
     const onKey = (e: KeyboardEvent): void => {
       if (e.key === 'Escape') {
+        // 编辑态下 Esc 只退出编辑，不收起岛（SPEC-widget-sizes）
+        if (gridEdit) {
+          exitGridEdit()
+          return
+        }
         // 正在拖组件卡时 Esc 只取消这次拖动，不收起岛（SPEC-widget-drag）
         if (gridDragging.current || gridPress.current !== null) {
           endGridDrag()
@@ -5204,7 +5319,41 @@ export default function App(): React.JSX.Element {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [expanded, scheduleCollapse])
+  }, [expanded, scheduleCollapse, gridEdit])
+
+  // 收起岛或离开网格时退出编辑态：下次展开/回到网格从普通状态开始
+  useEffect(() => {
+    if (!expanded || view !== 'grid') {
+      clearGridHold()
+      setGridEdit(false)
+      setSizeMenuPage(null)
+    }
+  }, [expanded, view])
+
+  // 编辑态点网格外面 → 退出（点网格内部和尺寸菜单不退出）
+  useEffect(() => {
+    if (!gridEdit) return
+    const onDown = (e: MouseEvent): void => {
+      const el = e.target as Element | null
+      if (el?.closest('.widget-grid')) return
+      setGridEdit(false)
+      setSizeMenuPage(null)
+    }
+    document.addEventListener('mousedown', onDown)
+    return () => document.removeEventListener('mousedown', onDown)
+  }, [gridEdit])
+
+  // 点尺寸菜单外面 → 关菜单，但留在编辑态；再点待办卡本身不关（避免闪一下又打开）
+  useEffect(() => {
+    if (sizeMenuPage === null) return
+    const onDown = (e: MouseEvent): void => {
+      const el = e.target as Element | null
+      if (el?.closest('.wg-size-pop') || el?.closest('.widget[data-page="0"]')) return
+      setSizeMenuPage(null)
+    }
+    document.addEventListener('mousedown', onDown)
+    return () => document.removeEventListener('mousedown', onDown)
+  }, [sizeMenuPage])
 
   // 翻页函数 flipPage（‹ ›、到头循环）已于 SPEC-island-no-pager 删除：
   // 底部翻页器退出界面，导航统一为「网格 → 组件 → 返回」。
@@ -5231,6 +5380,9 @@ export default function App(): React.JSX.Element {
       if (typeof prefs.desktopLyricEnabled === 'boolean') setDesktopLyricEnabled(prefs.desktopLyricEnabled)
       if (typeof prefs.collapsedLyric === 'boolean') setCollapsedLyricEnabled(prefs.collapsedLyric)
       setIslandTheme(applyIslandTheme(prefs.islandTheme))
+      // 尺寸表整表覆盖：广播来自已落盘的真实状态（包括「删掉某个键」这种变化）
+      widgetSizesDirty.current = true
+      setWidgetSizes(normalizeWidgetSizes(prefs.widgetSizes))
       const v = normalizePagesCustom(prefs.pagesCustom)
       if (!v) return
       // 广播来自「已落盘的真实状态」，比本地乐观更新的值更权威，直接覆盖
@@ -5539,6 +5691,7 @@ export default function App(): React.JSX.Element {
     for (const el of cards) {
       el.style.transform = ''
       el.classList.remove('wg-dragging')
+      el.classList.remove('wg-target')
     }
   }, [pagesCustom.pages, dragPage])
 
@@ -5561,10 +5714,74 @@ export default function App(): React.JSX.Element {
     }, 500)
   }
 
+  /* ---------- 组件编辑态与尺寸（SPEC-widget-sizes，2026-11-29） ---------- */
+
+  /** 清掉长按计时器（松手、起拖、退出编辑都要清，避免迟到的定时器把人拽进编辑态） */
+  const clearGridHold = (): void => {
+    if (gridHoldTimer.current !== null) {
+      window.clearTimeout(gridHoldTimer.current)
+      gridHoldTimer.current = null
+    }
+  }
+
+  /** 退出编辑态并关掉尺寸菜单 */
+  const exitGridEdit = (): void => {
+    clearGridHold()
+    setGridEdit(false)
+    setSizeMenuPage(null)
+  }
+
+  /** 进入编辑态。这次松手会被吞掉，不会顺带打开组件页。 */
+  const enterGridEdit = (): void => {
+    clearGridHold()
+    setGridEdit(true)
+    setSizeMenuPage(null)
+    swallowNextClick()
+  }
+
+  /**
+   * 改某张卡的尺寸：写本地 state（立即重排）+ 落盘。
+   * 选回 sm 时删除键，prefs 里不留默认值；主进程的整表替换会把空表字段删掉。
+   */
+  const applyWidgetSize = (page: number, size: WidgetSize): void => {
+    const key = String(page)
+    const next: WidgetSizes = { ...widgetSizes }
+    if (size === 'sm') delete next[key]
+    else next[key] = size
+    widgetSizesDirty.current = true
+    setWidgetSizes(next)
+    setSizeMenuPage(null)
+    window.island.prefsSet({ widgetSizes: next }).catch(() => {
+      /* 写失败下次打开还是旧尺寸，不打扰用户 */
+    })
+  }
+
   /** 把拖动会话的视觉状态写进 DOM（不触发 React 渲染） */
   const paintGridDrag = (d: GridDragSession): void => {
     const dx = (d.lastX - d.originX) / ZOOM
-    const dy = (d.lastY - d.originY) / ZOOM
+    // 混排时网格会滚动：内容向上移动多少，被拖的卡就要往下补多少，才会一直贴在光标下
+    const scrollDy = d.body ? d.body.scrollTop - d.scrollTop0 : 0
+    const dy = (d.lastY - d.originY + scrollDy) / ZOOM
+    if (d.mixed) {
+      // 中/大卡混排时没法用「transform 让位」预览（每张卡占的格子数不同，
+      // 最终布局要靠 grid 重新排）。降级为：只有被拖的卡跟手，落点卡描边高亮，
+      // 松手时按落点卡的顺序重排（见 onWidgetPointerUp）。性能路径不变：仍不碰 React。
+      for (let slotIndex = 0; slotIndex < d.cards.length; slotIndex++) {
+        const el = d.cards[slotIndex]
+        if (!el) continue
+        el.classList.remove('wg-target')
+        if (d.pages[slotIndex] === d.page) {
+          el.classList.add('wg-dragging')
+          el.style.transform = `translate(${dx}px, ${dy}px) scale(1.04)`
+        } else {
+          el.classList.remove('wg-dragging')
+          el.style.transform = ''
+        }
+      }
+      const target = d.cards[d.slot]
+      if (target && d.pages[d.slot] !== d.page) target.classList.add('wg-target')
+      return
+    }
     const preview = gridPreviewOrder(d.pages, d.page, d.slot)
     for (let slotIndex = 0; slotIndex < d.cards.length; slotIndex++) {
       const el = d.cards[slotIndex]
@@ -5585,13 +5802,72 @@ export default function App(): React.JSX.Element {
     }
   }
 
-  /** 光标落在第几个槽位（用起拖快照，槽位全程不动 → 结果稳定，不震荡） */
+  /**
+   * 光标落在第几个槽位（用起拖快照，槽位全程不动 → 结果稳定，不震荡）。
+   * 自动滚动后内容相对视口上移了 (scrollTop - scrollTop0) 个 layout px（视觉 px 要乘 zoom），
+   * 把光标坐标补回去再和快照比——**不重新量 DOM**：被拖卡带着 transform，
+   * 量出来的矩形是「跟手后的位置」，会把落点算到它自己身上。
+   */
   const slotAt = (d: GridDragSession, x: number, y: number): number | null => {
+    const scrollShift = d.body ? (d.body.scrollTop - d.scrollTop0) * ZOOM : 0
+    const sy = y + scrollShift
+    const br = d.bodyRect
+    // 上下边缘吸附（2026-11-29 反馈）：混排时指针进入上下边缘带就直接落到最前 / 最后，
+    // 不必先对准第一张 / 最后一张卡（用户原话「组件变大后…选中了第二个就拖不上去」）。
+    // 只在混排生效：全小卡每张都在原位、hover 哪张就是哪张，保持原手感，避免 4↔5 误落。
+    if (d.mixed && br && d.rects.length > 0 && x >= br.left && x <= br.right) {
+      const edge = GRID_EDGE_INSERT * ZOOM
+      if (y <= br.top + edge) return 0
+      if (y >= br.bottom - edge) return d.rects.length - 1
+    }
+    let nearest = -1
+    let nearestD = Infinity
     for (let i = 0; i < d.rects.length; i++) {
       const r = d.rects[i]
-      if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) return i
+      if (x >= r.left && x <= r.right && sy >= r.top && sy <= r.bottom) return i
+      // 落点落在卡片间 10px 空隙或最后一张卡下方的空白时，就近吸附到最近的卡：
+      // 否则松手会「什么都没换」，用户观感就是拖不动（2026-11-29 反馈）。
+      // 吸附只在滚动容器内生效，拖到页头/岛外仍按取消处理。
+      const dx = x - (r.left + r.right) / 2
+      const dy = sy - (r.top + r.bottom) / 2
+      const dist = dx * dx + dy * dy
+      if (dist < nearestD) {
+        nearestD = dist
+        nearest = i
+      }
     }
+    if (br && nearest >= 0 && x >= br.left && x <= br.right && y >= br.top && y <= br.bottom) return nearest
     return null
+  }
+
+  /**
+   * 混排拖动时，光标停在网格上下边缘就持续自动滚动（SPEC-widget-sizes）。
+   * 全小卡时网格没有可滚内容，不会进入这条路径。
+   *
+   * 滚动上限用起拖快照 `maxScroll0`，**不能**用实时 scrollHeight：被拖卡的
+   * transform 会把内容撑高，拖得越远可滚范围越大，形成「越滚越能滚」的无限下坠。
+   * 落点判断也沿用快照矩形 + scrollTop 偏移（见 slotAt），不在滚动后重量 DOM。
+   */
+  const scheduleAutoScroll = (d: GridDragSession): void => {
+    if (!d.mixed || !d.body || d.autoRaf) return
+    d.autoRaf = requestAnimationFrame(() => {
+      d.autoRaf = 0
+      if (gridDrag.current !== d || !d.body) return
+      const r = d.body.getBoundingClientRect()
+      const edge = 28 * ZOOM
+      let step = 0
+      if (d.lastY < r.top + edge) step = -10
+      else if (d.lastY > r.bottom - edge) step = 10
+      if (!step) return
+      const before = d.body.scrollTop
+      const next = Math.max(0, Math.min(d.maxScroll0, before + step))
+      if (next === before) return
+      d.body.scrollTop = next
+      const s = slotAt(d, d.lastX, d.lastY)
+      if (s !== null) d.slot = s
+      paintGridDrag(d)
+      scheduleAutoScroll(d)
+    })
   }
 
   /**
@@ -5608,8 +5884,10 @@ export default function App(): React.JSX.Element {
     gridDrag.current = null
     gridDragging.current = false
     gridPress.current = null
+    clearGridHold()
     if (d) {
       if (d.raf) cancelAnimationFrame(d.raf)
+      if (d.autoRaf) cancelAnimationFrame(d.autoRaf)
       pendingDragClear.current = d.cards
       // 只要真的拖过，紧随的 click 一律吞掉——包括 Esc 取消、pointercancel 这两条
       // 不走 onWidgetPointerUp 的路径。否则「Esc 取消拖动」松手会把组件页打开
@@ -5625,6 +5903,14 @@ export default function App(): React.JSX.Element {
     if (e.button !== 0) return
     gridPress.current = { x: e.clientX, y: e.clientY, id: e.pointerId, page: i }
     gridDragging.current = false
+    // 长按不动 350ms 进入编辑态（SPEC-widget-sizes）。移动超过阈值会在 move 里清掉它。
+    if (!gridEdit) {
+      clearGridHold()
+      gridHoldTimer.current = window.setTimeout(() => {
+        gridHoldTimer.current = null
+        enterGridEdit()
+      }, GRID_HOLD_MS)
+    }
     // 捕获指针：拖到窗口边缘甚至窗外也继续收 move/up，松手不会「丢事件」卡在拖动态
     try {
       e.currentTarget.setPointerCapture(e.pointerId)
@@ -5648,6 +5934,7 @@ export default function App(): React.JSX.Element {
         const s = slotAt(cur, cur.lastX, cur.lastY)
         if (s !== null) cur.slot = s
         paintGridDrag(cur)
+        scheduleAutoScroll(cur)
       })
       return
     }
@@ -5655,6 +5942,8 @@ export default function App(): React.JSX.Element {
     const p = gridPress.current
     if (!p || p.id !== e.pointerId) return
     if (Math.abs(e.clientX - p.x) <= GRID_DRAG_SLOP && Math.abs(e.clientY - p.y) <= GRID_DRAG_SLOP) return
+    // 起拖了就不再是「长按」：清掉计时器，免得拖到一半突然进编辑态
+    clearGridHold()
     const cards = gridRef.current?.querySelectorAll<HTMLElement>('.widget[data-page]')
     if (!cards || cards.length === 0) return
     const list = Array.from(cards)
@@ -5666,6 +5955,7 @@ export default function App(): React.JSX.Element {
     })
     const offsets = list.map((c) => ({ x: c.offsetLeft, y: c.offsetTop }))
     const fromSlot = pages.indexOf(p.page)
+    const body = gridBodyRef.current
     const session: GridDragSession = {
       page: p.page,
       fromSlot: fromSlot >= 0 ? fromSlot : 0,
@@ -5678,7 +5968,19 @@ export default function App(): React.JSX.Element {
       lastX: e.clientX,
       lastY: e.clientY,
       slot: fromSlot >= 0 ? fromSlot : 0,
-      raf: 0
+      raf: 0,
+      // 有中/大卡时不能用「transform 让位」预览，降级为跟手 + 落点高亮
+      mixed: pages.some((pid) => sizeOfPage(widgetSizes, pid) !== 'sm'),
+      body,
+      scrollTop0: body?.scrollTop ?? 0,
+      maxScroll0: body ? Math.max(0, body.scrollHeight - body.clientHeight) : 0,
+      autoRaf: 0,
+      bodyRect: body
+        ? (() => {
+            const r = body.getBoundingClientRect()
+            return { left: r.left, top: r.top, right: r.right, bottom: r.bottom }
+          })()
+        : null
     }
     gridDrag.current = session
     gridDragging.current = true
@@ -5687,10 +5989,12 @@ export default function App(): React.JSX.Element {
     // 只有这一次 setState：给网格挂上让位过渡类
     setDragPage(session.page)
     paintGridDrag(session)
+    scheduleAutoScroll(session)
   }
 
   const onWidgetPointerUp = (e: React.PointerEvent<HTMLElement>): void => {
     const d = gridDrag.current
+    clearGridHold()
     gridPress.current = null
     gridDragging.current = false
     if (!d) return
@@ -6101,16 +6405,33 @@ export default function App(): React.JSX.Element {
                 <span className="wg-brand">灵动岛</span>
                 {/* 不改放日期：右侧状态区里的时钟可能已经是「日期+时间」档，再放一遍就重复了 */}
                 <span className="wg-spacer" />
-                <span className="head-info wg-status">
-                  {/* 网格头部只留「系统状态」四项：电量/时钟/网络/铃铛。
-                      网格头部不放岛仔；待办剩余数字也不放——下面的待办组件卡已经有完成度，
-                      再放一个就是重复（2026-11-24 用户截图反馈）。 */}
-                  {pagesCustom.order
-                    .filter((k) => k !== 'pet' && k !== 'todo')
-                    .map((k) => renderStatusItem(k))}
-                </span>
+                {gridEdit ? (
+                  <button
+                    type="button"
+                    className="wg-done"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      exitGridEdit()
+                    }}
+                  >
+                    完成
+                  </button>
+                ) : (
+                  <span className="head-info wg-status">
+                    {/* 网格头部只留「系统状态」四项：电量/时钟/网络/铃铛。
+                        网格头部不放岛仔；待办剩余数字也不放——下面的待办组件卡已经有完成度，
+                        再放一个就是重复（2026-11-24 用户截图反馈）。 */}
+                    {pagesCustom.order
+                      .filter((k) => k !== 'pet' && k !== 'todo')
+                      .map((k) => renderStatusItem(k))}
+                  </span>
+                )}
               </div>
-              <div className={`wg-body${dragPage !== null ? ' wg-reflow' : ''}`}>
+              <div
+                ref={gridBodyRef}
+                className={`wg-body${dragPage !== null ? ' wg-reflow' : ''}${gridEdit ? ' wg-edit' : ''}`}
+              >
                 {enabledPages.map((i) => {
                   const pct = i === 0 && todoStats.total > 0 ? todoStats.done / todoStats.total : 0
                   const meta =
@@ -6132,15 +6453,22 @@ export default function App(): React.JSX.Element {
                   // 「透明玻璃」主题的说明行：数字已经单独放在右上，这里只留单位/范围，避免重复
                   const sub =
                     i === 0 ? '已完成' : i === 1 ? '文件收纳' : i === 2 ? '条未读' : i === 3 ? '今天与以后' : i === 4 ? '播放控制' : '灵感'
+                  // 尺寸（SPEC-widget-sizes）：只有待办本轮开放中/大；其余五卡恒为小卡。
+                  const size = sizeOfPage(widgetSizes, i)
+                  const wide = i === 0 && size !== 'sm'
+                  const nextTodo = gridBoardItems.find((it) => !it.done)
                   // 拖动中的 transform 与 .wg-dragging 类都由 paintGridDrag 直接写 DOM，
                   // 这里不读 dragPage —— 否则每帧都要重渲染整棵 App 树（见拖动那段的注释）。
+                  // 卡片用 div + role=button：大卡里要嵌真正的 <button>（任务勾选框），
+                  // <button> 不能嵌套 <button>。
                   return (
-                    <button
+                    <div
                       key={i}
-                      type="button"
-                      className="widget"
+                      role="button"
+                      tabIndex={0}
+                      className={`widget${size === 'md' ? ' size-md' : size === 'lg' ? ' size-lg' : ''}`}
                       data-page={i}
-                      aria-label={`打开${PAGE_META[i].label}`}
+                      aria-label={gridEdit ? `${PAGE_META[i].label}组件` : `打开${PAGE_META[i].label}`}
                       // 拖动（SPEC-widget-drag）。draggable=false 挡住浏览器自带的
                       // 「拖拽图片/文字」原生行为，否则按住卡里的 <img>/文字会先触发它。
                       draggable={false}
@@ -6150,7 +6478,7 @@ export default function App(): React.JSX.Element {
                       onPointerCancel={() => endGridDrag()}
                       onClick={(e) => {
                         e.stopPropagation()
-                        // 刚拖完的那次 click 不算点击：否则松手会顺带打开组件页。
+                        // 刚拖完 / 刚长按进编辑态的那次 click 不算点击：否则会顺带打开组件页。
                         // 吞掉后立刻把标记和定时器都清掉，别让窗口内的后续点击也被误吞。
                         if (gridSwallowClick.current) {
                           gridSwallowClick.current = false
@@ -6160,46 +6488,149 @@ export default function App(): React.JSX.Element {
                           }
                           return
                         }
+                        // 编辑态点卡片 = 调整（本轮只有待办有尺寸菜单），不打开页面
+                        if (gridEdit) {
+                          if (i === 0) setSizeMenuPage(0)
+                          return
+                        }
                         openPageFromGrid(i, e.currentTarget)
+                      }}
+                      onKeyDown={(e) => {
+                        // 卡片是 div 模拟按钮：Enter / 空格等价点击；大卡里的任务勾选框除外
+                        if (e.key !== 'Enter' && e.key !== ' ') return
+                        if ((e.target as HTMLElement).closest('.wg-task')) return
+                        e.preventDefault()
+                        e.currentTarget.click()
                       }}
                     >
                       {/* 3D 贴纸：只在「透明玻璃」主题下显示，另外三套 display:none（见 styles.css） */}
                       <img className="widget-sticker" src={WIDGET_STICKERS[i]} alt="" aria-hidden="true" />
-                      <span className={`widget-icon ${i === 0 ? 'blue' : i === 1 ? 'amber' : i === 2 ? 'red' : i === 3 ? 'green' : 'violet'}`}>
-                        {PAGE_META[i].icon()}
-                      </span>
-                      {/* 右上大数字：同样只在「透明玻璃」下显示；没有数的卡不渲染，避免出现空位 */}
-                      {i === 0 && todoStats.total > 0 && (
-                        <span className="widget-num">
-                          {todoStats.done}
-                          <i>/{todoStats.total}</i>
-                        </span>
+                      {wide ? (
+                        <>
+                          <div className="wg-todo-head">
+                            <span className="widget-icon blue">{PAGE_META[0].icon()}</span>
+                            <span className="widget-label">待办</span>
+                            <span className="wg-todo-count">
+                              {todoStats.total > 0 ? `${todoStats.done}/${todoStats.total}` : '今天还没安排'}
+                            </span>
+                            {todoStats.total > 0 && (
+                              <svg className="wg-todo-ring" viewBox="0 0 36 36" aria-hidden="true">
+                                <circle className="widget-ring-bg" cx="18" cy="18" r="15.5" />
+                                <circle
+                                  className="widget-ring-fg"
+                                  cx="18"
+                                  cy="18"
+                                  r="15.5"
+                                  strokeDasharray={`${pct * 97.4} 97.4`}
+                                  transform="rotate(-90 18 18)"
+                                />
+                              </svg>
+                            )}
+                          </div>
+                          {size === 'lg' ? (
+                            <div className="wg-todo-list">
+                              {gridBoardItems.slice(0, 5).map((item) => (
+                                <button
+                                  key={item.key}
+                                  type="button"
+                                  className={`wg-task${item.done ? ' done' : ''}`}
+                                  // 勾选不该触发卡片拖动/长按；点勾选框也不打开待办页
+                                  onPointerDown={(e) => e.stopPropagation()}
+                                  onClick={(e) => {
+                                    e.stopPropagation()
+                                    item.toggle()
+                                  }}
+                                >
+                                  <span className="wg-check" aria-hidden="true" />
+                                  <span className="wg-task-text">{item.text}</span>
+                                </button>
+                              ))}
+                              {gridBoardItems.length === 0 && <span className="wg-task-empty">今天没有待办</span>}
+                            </div>
+                          ) : (
+                            <div className="wg-todo-next">
+                              {nextTodo ? `下一件：${nextTodo.text}` : '今天都完成了'}
+                            </div>
+                          )}
+                        </>
+                      ) : (
+                        <>
+                          <span className={`widget-icon ${i === 0 ? 'blue' : i === 1 ? 'amber' : i === 2 ? 'red' : i === 3 ? 'green' : 'violet'}`}>
+                            {PAGE_META[i].icon()}
+                          </span>
+                          {/* 右上大数字：同样只在「透明玻璃」下显示；没有数的卡不渲染，避免出现空位 */}
+                          {i === 0 && todoStats.total > 0 && (
+                            <span className="widget-num">
+                              {todoStats.done}
+                              <i>/{todoStats.total}</i>
+                            </span>
+                          )}
+                          {i === 1 && shelfCount > 0 && <span className="widget-num">{shelfCount}</span>}
+                          {i === 2 && notifyUnread > 0 && <span className="widget-num">{notifyUnread}</span>}
+                          {i === 3 && scheduleCount > 0 && <span className="widget-num">{scheduleCount}</span>}
+                          {i === 5 && noteCount > 0 && <span className="widget-num">{noteCount}</span>}
+                          <span className="widget-label">{PAGE_META[i].label}</span>
+                          <span className="widget-meta">{meta}</span>
+                          <span className="widget-sub">{sub}</span>
+                          {i === 0 && todoStats.total > 0 && (
+                            /* 待办卡右下角的小进度环：与头部 n/m 同一份统计，只是换成图形 */
+                            <svg className="widget-ring" viewBox="0 0 36 36" aria-hidden="true">
+                              <circle className="widget-ring-bg" cx="18" cy="18" r="15.5" />
+                              <circle
+                                className="widget-ring-fg"
+                                cx="18"
+                                cy="18"
+                                r="15.5"
+                                strokeDasharray={`${pct * 97.4} 97.4`}
+                                transform="rotate(-90 18 18)"
+                              />
+                            </svg>
+                          )}
+                        </>
                       )}
-                      {i === 1 && shelfCount > 0 && <span className="widget-num">{shelfCount}</span>}
-                      {i === 2 && notifyUnread > 0 && <span className="widget-num">{notifyUnread}</span>}
-                      {i === 3 && scheduleCount > 0 && <span className="widget-num">{scheduleCount}</span>}
-                      {i === 5 && noteCount > 0 && <span className="widget-num">{noteCount}</span>}
-                      <span className="widget-label">{PAGE_META[i].label}</span>
-                      <span className="widget-meta">{meta}</span>
-                      <span className="widget-sub">{sub}</span>
-                      {i === 0 && todoStats.total > 0 && (
-                        /* 待办卡右下角的小进度环：与头部 n/m 同一份统计，只是换成图形 */
-                        <svg className="widget-ring" viewBox="0 0 36 36" aria-hidden="true">
-                          <circle className="widget-ring-bg" cx="18" cy="18" r="15.5" />
-                          <circle
-                            className="widget-ring-fg"
-                            cx="18"
-                            cy="18"
-                            r="15.5"
-                            strokeDasharray={`${pct * 97.4} 97.4`}
-                            transform="rotate(-90 18 18)"
-                          />
-                        </svg>
-                      )}
-                    </button>
+                    </div>
                   )
                 })}
               </div>
+              {gridEdit && sizeMenuPage === 0 && (
+                <div
+                  className="wg-size-pop"
+                  role="dialog"
+                  aria-label="待办组件大小"
+                  onPointerDown={(e) => e.stopPropagation()}
+                >
+                  <span className="wg-size-title">待办 · 组件大小</span>
+                  {(
+                    [
+                      ['sm', '小', '1 × 1'],
+                      ['md', '中', '2 × 1'],
+                      ['lg', '大', '2 × 2']
+                    ] as const
+                  ).map(([s, label, dim]) => {
+                    const on = sizeOfPage(widgetSizes, 0) === s
+                    return (
+                      <button
+                        key={s}
+                        type="button"
+                        className={`wg-size-opt${on ? ' on' : ''}`}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          applyWidgetSize(0, s)
+                        }}
+                      >
+                        <span className={`wg-size-sig ${s}`} aria-hidden="true" />
+                        <span className="wg-size-name">{label}</span>
+                        <span className="wg-size-dim">{dim}</span>
+                        {on && (
+                          <span className="wg-size-check" aria-hidden="true">
+                            ✓
+                          </span>
+                        )}
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
             </div>
           ) : (
           <>
