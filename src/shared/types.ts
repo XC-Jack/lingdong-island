@@ -417,6 +417,16 @@ export const PET_MODES = ['island', 'window', 'free'] as const
 export type PetMode = (typeof PET_MODES)[number]
 
 /**
+ * 出岛方式（SPEC-pet-out-mode，2026-11-29）。
+ *
+ * 与 `petMode` 分开：`petMode` 表示宠物「此刻在哪」（含在岛里），
+ * `petOutMode` 只表示「下次点『让桌宠出岛』时用哪种方式」。
+ * 设置页只改这个值，不改变宠物当前状态。
+ */
+export const PET_OUT_MODES = ['window', 'free'] as const
+export type PetOutMode = (typeof PET_OUT_MODES)[number]
+
+/**
  * 全屏避让策略（SPEC-avoid-mode-and-latency）。
  *
  * maximized=前台窗口最大化或真全屏都隐藏岛（默认，等于历史行为）；

@@ -10,7 +10,7 @@
  *   （这三条是 e2e-m2 / e2e-head-order / e2e-collapse-order 的既有硬依赖，换肤不许弄坏）
  * D6 切回紫胶囊 → 落盘 petSkin=capsule → 岛仔换回来
  * D7 出现模式三档都在，且三档都可选（SPEC-deskpet-walk 放开「自由走动」）
- * D8 选模式落盘 petMode，切到 free 再切回 island，且全程不影响皮肤
+ * D8 选出岛方式只落盘 petOutMode、不立刻出岛，且全程不影响皮肤
  *
  * 跑前：npm run build（e2e 加载 out/ 产物）。脚本自己启停 electron，结束恢复 prefs。
  */
@@ -241,42 +241,48 @@ try {
     ok('D6b 岛仔换回胶囊', skin === 'capsule', `实际 ${skin}`)
   }
 
-  // ========== D7 三个出现模式 ==========
+  // ========== D7 两档出岛方式（SPEC-pet-out-mode） ==========
   {
     const modes = JSON.parse(await settingsEval(
       `JSON.stringify([...document.querySelectorAll('.pet-set-mode')].map(e => ({
         m: e.dataset.mode, disabled: e.disabled, on: e.classList.contains('on'),
         soon: !!e.querySelector('.pet-set-soon') })))`
     ))
-    ok('D7a 三档模式都列出来了', Array.isArray(modes) && modes.length === 3, JSON.stringify(modes))
-    const islandMode = modes.find((x) => x.m === 'island')
-    ok('D7b「只在岛里」可选且当前选中', islandMode && islandMode.disabled === false && islandMode.on === true,
-      JSON.stringify(islandMode))
-    // SPEC-deskpet-walk 之后三档全部放开，再没有禁用档 / 「还没做」标签。
+    ok('D7a 只列两档出岛方式（独立窗口 / 自由走动）',
+      Array.isArray(modes) && modes.length === 2 && modes.every((x) => x.m === 'window' || x.m === 'free'),
+      JSON.stringify(modes))
+    ok('D7b 没有「只在岛里」按钮（回岛由托盘 / 右键控制）',
+      !modes.some((x) => x.m === 'island'), JSON.stringify(modes))
     const freeMode = modes.find((x) => x.m === 'free')
     ok('D7c「自由走动」已可用（SPEC-deskpet-walk 放开）',
       freeMode && freeMode.disabled === false && freeMode.soon === false, JSON.stringify(freeMode))
     const winMode = modes.find((x) => x.m === 'window')
-    ok('D7d「独立小窗口」已可用（SPEC-deskpet-out 放开）',
-      winMode && winMode.disabled === false && winMode.soon === false, JSON.stringify(winMode))
-    ok('D7e 三档里没有残留禁用档 / 「还没做」标签',
+    ok('D7d「独立小窗口」已可用且默认选中',
+      winMode && winMode.disabled === false && winMode.soon === false && winMode.on === true,
+      JSON.stringify(winMode))
+    ok('D7e 两档里没有残留禁用档 / 「还没做」标签',
       modes.every((x) => x.disabled === false && x.soon === false), JSON.stringify(modes))
   }
 
-  // ========== D8 选模式落盘 petMode，且不影响皮肤 ==========
+  // ========== D8 选出岛方式只落盘 petOutMode，不改变当前状态，且不影响皮肤 ==========
   {
-    await settingsEval(`(document.querySelector('.pet-set-mode[data-mode="island"]').click(), 'ok')`)
+    await settingsEval(`(document.querySelector('.pet-set-mode[data-mode="free"]').click(), 'ok')`)
     await sleep(700)
     const onDisk = readPrefs()
-    ok('D8a 选「只在岛里」后落盘 petMode=island', onDisk.petMode === 'island', `实际 ${JSON.stringify(onDisk.petMode)}`)
-    ok('D8b 切模式没有把皮肤改掉（两份偏好互不干扰）', onDisk.petSkin === 'capsule', `实际 ${JSON.stringify(onDisk.petSkin)}`)
+    ok('D8a 选「自由走动」后落盘 petOutMode=free', onDisk.petOutMode === 'free', `实际 ${JSON.stringify(onDisk.petOutMode)}`)
+    ok('D8b 没有立刻出岛（petMode 仍是 island / 未写）',
+      onDisk.petMode === undefined || onDisk.petMode === 'island', `实际 ${JSON.stringify(onDisk.petMode)}`)
+    ok('D8c 切出岛方式没有把皮肤改掉（两份偏好互不干扰）', onDisk.petSkin === 'capsule', `实际 ${JSON.stringify(onDisk.petSkin)}`)
     const checked = await settingsEval(
       `(()=>{const e=document.querySelector('.pet-set-mode.on'); return e?.dataset.mode ?? ''})()`
     )
-    ok('D8c 设置页选中态停在「只在岛里」', checked === 'island', `实际 ${checked}`)
-    // 注：free / window 会开独立宠物窗口，会干扰本脚本单窗口 helper（islandEval 只认一个
-    // 非 settings 的 target）。「点 free 落盘 + 开窗 + 走动」的完整验证放在
-    // e2e-deskpet-out.mjs 的 P13（那里有 petBounds / waitForTarget 三窗口 helper）。
+    ok('D8d 设置页选中态停在「自由走动」', checked === 'free', `实际 ${checked}`)
+    // 注：出岛动作（开窗 / 走动）会干扰本脚本单窗口 helper（islandEval 只认一个
+    // 非 settings 的 target）。「出岛 + 开窗 + 走动」的完整验证放在
+    // e2e-deskpet-out.mjs 的 P3 / P13（那里有 petBounds / waitForTarget 三窗口 helper）。
+    // 这里恢复默认，免得把测试值留在偏好里。
+    await settingsEval(`(document.querySelector('.pet-set-mode[data-mode="window"]').click(), 'ok')`)
+    await sleep(500)
   }
 
   // ========== D9 原图皮肤：大尺寸用照片本人，22px 仍用矢量简版 ==========

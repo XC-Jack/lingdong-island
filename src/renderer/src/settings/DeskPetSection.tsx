@@ -1,43 +1,39 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ReactElement } from 'react'
-import type { PetMode, PetSkinId } from '../../../shared/types'
-import { PET_MODES } from '../../../shared/types'
+import type { PetMode, PetOutMode, PetSkinId } from '../../../shared/types'
+import { PET_OUT_MODES } from '../../../shared/types'
 import Pet from '../pet/Pet'
 import { listPetSkins } from '../pet'
 
 /**
- * 设置窗口「桌宠」分区（SPEC-deskpet-skin / SPEC-deskpet-out / SPEC-deskpet-walk / SPEC-deskpet-walk-roam）。
+ * 设置窗口「桌宠」分区（SPEC-deskpet-skin / SPEC-deskpet-out / SPEC-deskpet-walk / SPEC-pet-out-mode）。
  *
  * - 皮肤：三套可切换，选中立刻生效（岛、宠物窗口和这里共用 prefs.petSkin）。
- * - 模式：三档全列出来，三档都可用。window=独立小窗口（SPEC-deskpet-out），
- *   free=自由走动、在独立窗口里随机漫步（SPEC-deskpet-walk-roam）。
+ * - 出岛方式：只在两个方式里选（独立小窗口 / 自由走动），写 `petOutMode`，
+ *   **不会立刻把宠物放出去**；什么时候出岛由托盘 / 右键的「让桌宠出岛」决定。
+ *   用户 2026-11-29 明确要求这样拆开（SPEC-pet-out-mode）。
  *
- * 为什么不给「保存」按钮：桌宠在另外两个窗口实时渲染，用户改完就想立刻看到效果。
- * 立刻写 + 广播回来（与页面管理分区同一套模式）。
+ * 为什么皮肤不给「保存」按钮：桌宠在另外两个窗口实时渲染，用户改完就想立刻看到效果。
+ * 出岛方式则相反——它只是「下次出去用哪种方式」，立刻出门反而是打扰。
  */
 
-/** 模式的三档文案：label 给按钮，desc 解释它是什么意思 */
-const MODE_META: Record<PetMode, { label: string; desc: string; ready: boolean }> = {
-  island: {
-    label: '只在岛里',
-    desc: '就是现在的样子：收起时待在小胶囊里，展开时站在头部。',
-    ready: true
-  },
+/** 出岛方式的两档文案：label 给按钮，desc 解释它是什么意思 */
+const MODE_META: Record<PetOutMode, { label: string; desc: string }> = {
   window: {
     label: '独立小窗口',
     desc: '单独浮在桌面上的一只，拖到哪都行，关掉重开会回到原位。右键可以收回岛里。',
-    ready: true
   },
   free: {
     label: '自由走动',
-    desc: '自己在桌面上随机溜达：先贴一次边，之后每次随机换个地方（屏幕中间或靠边）斜着走过去，停多久、走多快都不固定，路线不重复；拖它、点它、右键都照旧。',
-    ready: true
+    desc: '自己在桌面上随机溜达：先贴一次边，之后每次随机换个地方（屏幕中间或靠边）斜着走过去，停多久、走多快都不固定，路线不重复；拖它、点它、右键都照旧。'
   }
 }
 
 export default function DeskPetSection(): ReactElement {
   const [skin, setSkin] = useState<PetSkinId>('capsule')
-  const [mode, setMode] = useState<PetMode>('island')
+  const [outMode, setOutMode] = useState<PetOutMode>('window')
+  /** 宠物当前在哪（只读展示：在岛里 / 岛外·独立窗口 / 岛外·自由走动） */
+  const [current, setCurrent] = useState<PetMode>('island')
   // 用户点过就不再接受启动回填（与页面管理分区同一个防覆盖思路）
   const dirty = useRef(false)
 
@@ -48,7 +44,8 @@ export default function DeskPetSection(): ReactElement {
       .then((p) => {
         if (!alive || dirty.current) return
         if (p.petSkin) setSkin(p.petSkin)
-        if (p.petMode) setMode(p.petMode)
+        if (p.petOutMode) setOutMode(p.petOutMode)
+        if (p.petMode) setCurrent(p.petMode)
       })
       .catch(() => {
         /* 读不到就用默认 */
@@ -56,7 +53,10 @@ export default function DeskPetSection(): ReactElement {
     // 岛里（或另一处）改了偏好也要跟上
     const off = window.island.onPrefsChanged((p) => {
       if (p.petSkin) setSkin(p.petSkin)
-      if (p.petMode) setMode(p.petMode)
+      if (p.petOutMode) setOutMode(p.petOutMode)
+      if (p.petMode) setCurrent(p.petMode)
+      // prefs 里没有 petMode = 已经回到岛里（island）
+      else setCurrent('island')
     })
     return () => {
       alive = false
@@ -72,13 +72,20 @@ export default function DeskPetSection(): ReactElement {
     })
   }
 
-  const pickMode = (m: PetMode): void => {
+  const pickOutMode = (m: PetOutMode): void => {
     dirty.current = true
-    setMode(m)
-    window.island.prefsSet({ petMode: m }).catch(() => {
+    setOutMode(m)
+    window.island.prefsSet({ petOutMode: m }).catch(() => {
       /* 同上 */
     })
   }
+
+  const currentText =
+    current === 'island'
+      ? '在岛里'
+      : current === 'free'
+        ? '岛外 · 自由走动'
+        : '岛外 · 独立小窗口'
 
   const skins = listPetSkins()
 
@@ -117,26 +124,28 @@ export default function DeskPetSection(): ReactElement {
         </div>
       </div>
 
-      {/* ---------- 出现模式 ---------- */}
+      {/* ---------- 出岛方式 ---------- */}
       <div className="set-card pet-set-card">
-        <div className="pet-set-head">出现在哪里</div>
-        {PET_MODES.map((m) => {
+        <div className="pet-set-head">出岛方式</div>
+        <div className="pet-set-tip" data-pet-current={current}>
+          当前：<strong>{currentText}</strong>
+          {current === 'island'
+            ? '。从托盘或岛内右键点「让桌宠出岛」时，按下面选的方式出来。'
+            : '。从托盘或岛内右键点「让桌宠回到岛里」可以收回。'}
+        </div>
+        {PET_OUT_MODES.map((m) => {
           const meta = MODE_META[m]
           return (
             <button
               key={m}
               type="button"
-              className={`pet-set-mode ${mode === m ? 'on' : ''} ${meta.ready ? '' : 'off'}`}
+              className={`pet-set-mode ${outMode === m ? 'on' : ''}`}
               data-mode={m}
-              aria-pressed={mode === m}
-              disabled={!meta.ready}
-              onClick={() => meta.ready && pickMode(m)}
+              aria-pressed={outMode === m}
+              onClick={() => pickOutMode(m)}
             >
               <span className="pet-set-mode-text">
-                <span className="pet-set-mode-name">
-                  {meta.label}
-                  {meta.ready ? null : <span className="pet-set-soon">还没做</span>}
-                </span>
+                <span className="pet-set-mode-name">{meta.label}</span>
                 <span className="pet-set-mode-desc">{meta.desc}</span>
               </span>
               <span className="pet-set-radio" aria-hidden="true" />
@@ -144,8 +153,8 @@ export default function DeskPetSection(): ReactElement {
           )
         })}
         <div className="pet-set-tip">
-          选「独立小窗口」后它会跑到桌面右下角，拖到哪下次就在哪；选「自由走动」它会先贴一次边，之后随机换地方溜达、停一会儿再走，路线不重复。
-          两种模式下在它身上点右键都能收回岛里。
+          这里只决定「出岛时用哪种方式」，选完不会立刻出去。两种方式下在它身上点右键都能收回岛里；
+          宠物已经在外面时切换，下次回岛再出岛才生效。
         </div>
       </div>
     </div>
