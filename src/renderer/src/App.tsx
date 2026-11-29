@@ -4209,6 +4209,11 @@ export default function App(): React.JSX.Element {
    * liveActive=底图来自视频流；false 时用上面的快照兜底。
    */
   const [liveActive, setLiveActive] = useState(false)
+  /**
+   * 画布上已经画过至少一帧。canvas 元素常驻挂载，没画过之前用 visibility:hidden +
+   * 静态玻璃兜底；画过之后即使停流（mono）也保留最后一帧，切主题时不至于退回兜底。
+   */
+  const [canvasReady, setCanvasReady] = useState(false)
   /** 换流（避让隐藏后重新显示）时 +1，让绘制循环重新挂到新 video 上 */
   const [liveGen, setLiveGen] = useState(0)
   const liveCanvasRef = useRef<HTMLCanvasElement | null>(null)
@@ -5431,18 +5436,23 @@ export default function App(): React.JSX.Element {
    * 2026-11-25：两套玻璃都抓。深色玻璃（glass-dark）从实心黑改成透明玻璃后，
    * 同样需要桌面模糊底图才有质感；纯黑极简（mono）保持不抓、不依赖底图。
    */
+  // 只有「要不要底图」这一个条件。玻璃主题之间互切**不重建流**（2026-11-29 用户报
+  // 「切到透明皮肤会先保留上一款的特征」——旧实现按 islandTheme 重建，停流的瞬间
+  // 旧视频变黑帧，canvas 被涂黑约 1s；其实三套玻璃共用同一条流，根本不用重建）。
+  const needsBackdrop = islandTheme !== 'mono'
   useEffect(() => {
     // 亮色乳白玻璃、暗色玻璃、透明玻璃都靠真透视底图（后两者本体染色少，全靠它出质感）；
     // 纯黑极简是不透明块面，不抓屏。
-    // 避让隐藏**不重建流**（重建要主进程 getSources 阻塞 300ms，恢复显示时会先看到旧颜色）：
-    // 由下面单独的 effect 把帧率降到 5fps，恢复显示时再提回 30fps，最近一帧最多旧 0.2s。
-    if (islandTheme === 'mono') {
+    // 避让隐藏**不重建流**：由下面单独的 effect 把帧率降到 5fps，恢复显示提回 30fps。
+    if (!needsBackdrop) {
       liveStreamRef.current?.getTracks().forEach((t) => t.stop())
       liveStreamRef.current = null
       liveVideoRef.current = null
       setLiveActive(false)
       setBackdrop(null)
       setBackdropLit(0)
+      // 注意：不清 canvasReady。canvas 保留最后一帧（JSX 里 mono 下隐藏），
+      // 切回玻璃时先把这帧显示出来，观感立刻就是透明玻璃，新流几帧后再更新颜色。
       return
     }
     let alive = true
@@ -5517,8 +5527,11 @@ export default function App(): React.JSX.Element {
     // 收起态保持 2s：小胶囊里岛仔在呼吸，抓屏越勤、卡顿感越明显，而胶囊玻璃只有一条。
     // 不按 hover 暂停：用户盯着岛等它变的时候，鼠标往往就在岛上，暂停反而让「太慢」复现。
     // 展开/收起/切页动画仍由主进程的补间闸门拒绝，不受影响。
-    // 只有持续流建立失败时才启动它（SPEC-backdrop-live-stream）。
+    // 只有持续流建立失败（或中途 ended）时才启动它（SPEC-backdrop-live-stream）。
+    let snapshotStarted = false
     const startSnapshot = (): void => {
+      if (snapshotStarted) return
+      snapshotStarted = true
       const POINTER_QUIET_MS = 1000
       const KEY_QUIET_MS = 2500
       const RETRY_MS = 300
@@ -5586,6 +5599,13 @@ export default function App(): React.JSX.Element {
         liveStreamRef.current = stream
         liveVideoRef.current = v
         liveMetaRef.current = { scaleFactor: src.scaleFactor, displayBounds: src.displayBounds }
+        // 流中途被系统掐断（换屏/驱动重置/用户结束共享）：别让画面停在旧帧
+        stream.getVideoTracks()[0]?.addEventListener('ended', () => {
+          if (!alive) return
+          setLiveActive(false)
+          setCanvasReady(false)
+          startSnapshot()
+        })
         setBackdrop(null)
         setLiveActive(true)
         setLiveGen((g) => g + 1)
@@ -5593,6 +5613,7 @@ export default function App(): React.JSX.Element {
         // 系统拒绝/远程桌面/旧驱动：退回快照轮询，功能不退化
         if (!alive) return
         setLiveActive(false)
+        setCanvasReady(false)
         startSnapshot()
       }
     })()
@@ -5604,7 +5625,7 @@ export default function App(): React.JSX.Element {
       liveStreamRef.current = null
       liveVideoRef.current = null
     }
-  }, [islandTheme])
+  }, [needsBackdrop])
 
   /**
    * 避让隐藏时把持续流降到 5fps（保留最近一帧、省 CPU/GPU），恢复显示再提回 30fps。
@@ -5651,6 +5672,7 @@ export default function App(): React.JSX.Element {
     litCanvas.height = 8
     const litCtx = litCanvas.getContext('2d')
     let frames = 0
+    let readyOnce = false
     const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, v))
     const draw = (): void => {
       if (!alive || video.readyState < 2 || !video.videoWidth) return
@@ -5694,6 +5716,10 @@ export default function App(): React.JSX.Element {
         }
       }
       ctx.putImageData(img, 0, 0)
+      if (!readyOnce) {
+        readyOnce = true
+        setCanvasReady(true)
+      }
       // 亮背景加深系数：每约 0.5s 算一次，和快照路径同一个 75 分位口径
       if (++frames % 15 === 0 && litCtx) {
         try {
@@ -6585,7 +6611,7 @@ export default function App(): React.JSX.Element {
           navSnap ? 'nav-snap' : ''
         } ${
           entrance ? `island-anim-${entrance}` : ''
-        } ${entrance === 'open' ? 'island-entrance' : ''} ${liveActive || shownBackdrop ? 'has-backdrop' : ''}`}
+        } ${entrance === 'open' ? 'island-entrance' : ''} ${canvasReady || shownBackdrop ? 'has-backdrop' : ''}`}
         // 亮背景加深系数（2026-11-25）：只有暗色玻璃主题用到，其它主题的 CSS 不引用这个变量
         style={{ '--island-lit': String(backdropLit) } as React.CSSProperties}
         ref={islandRef}
@@ -6635,20 +6661,24 @@ export default function App(): React.JSX.Element {
         {/* 真透视底图（SPEC-island-themes 第二轮）：截图 + 同款 veil，两层都在 z-index:-1，
             压在岛体背景之上、内容之下（见 styles.css 的 .island-backdrop 段）。
             没有底图时这两层不存在，岛体自己就是静态的 veil。 */}
-        {(liveActive || shownBackdrop) && (
-          <>
-            {/* 持续流：canvas 内容由上面的绘制循环逐帧写入；流不可用时退回快照背景图 */}
-            {liveActive ? (
-              <canvas ref={liveCanvasRef} className="island-backdrop" aria-hidden="true" />
-            ) : (
-              <div
-                className="island-backdrop"
-                style={{ backgroundImage: `url(${shownBackdrop})` }}
-                aria-hidden="true"
-              />
-            )}
-            <div className="island-veil" aria-hidden="true" />
-          </>
+        {/* 持续流画布常驻挂载（SPEC-backdrop-live-stream）：mono 和首帧未到时只是隐藏。
+            保留最后一帧，切主题/从 mono 回玻璃时不会先退回静态兜底。
+            流不可用时才退回快照背景图（!canvasReady && shownBackdrop）。 */}
+        <canvas
+          ref={liveCanvasRef}
+          className="island-backdrop"
+          aria-hidden="true"
+          style={{ visibility: canvasReady && islandTheme !== 'mono' ? 'visible' : 'hidden' }}
+        />
+        {islandTheme !== 'mono' && (canvasReady || shownBackdrop) && (
+          <div className="island-veil" aria-hidden="true" />
+        )}
+        {islandTheme !== 'mono' && !canvasReady && shownBackdrop && (
+          <div
+            className="island-backdrop"
+            style={{ backgroundImage: `url(${shownBackdrop})` }}
+            aria-hidden="true"
+          />
         )}
         {expanded ? (
           <>

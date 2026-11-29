@@ -103,3 +103,41 @@
 - 多显示器 / 非 100% 缩放：本机单屏 100%（`scaleFactor=1`），换算按 scaleFactor 写了，没实测。
 - 长时间常驻的功耗、直播/游戏下的抢占：只测了 5s 窗口的 CPU。
 - 4s/5s 超时兜底路径仍无法伪造（见 `SPEC-backdrop-no-freeze`）。
+
+## 八、补丁：切皮肤时瞬时切换，不保留上一款特征（2026-11-29）
+
+**现象**：用户报「从任何一款皮肤切到透明皮肤，透明皮肤都会保留上一款皮肤的特征，
+然后才变成透明」。
+
+**原因 [实测]**：`.tmp/probe-theme-switch.mjs` 逐 25ms 采样发现两个独立问题。
+1. 渲染层的流启动 effect 依赖 `islandTheme`，于是玻璃↔玻璃切换也会
+   `stop()` 旧流、重新 `getUserMedia()`。旧轨停掉后 `<video>` 渲染黑帧，
+   逐帧绘制把 canvas 画成 `[0,0,0]`，直到新流首帧到达——暗色玻璃→透明玻璃
+   在 **1048ms** 内看到的是「黑色手机屏」，不是透明。
+2. 非玻璃（`mono`）→透明时，旧代码在 `mono` 下卸载 canvas，切换后要等流
+   重新起步，期间走静态玻璃兜底，**约 800ms** 保留深色玻璃观感。
+
+**改法**
+- 需要底图的判据从 `islandTheme === 'glass-clear'` 改为 `islandTheme !== 'mono'`
+  （`needsBackdrop`），effect 依赖随之改为 `[needsBackdrop]`：玻璃↔玻璃切换
+  不再重启流，canvas 保留上一帧继续画。
+- canvas 常驻 DOM，用 `visibility` 控制显隐（首帧前 / `mono` 下 `hidden`），
+  不再卸载；新增 `canvasReady` 状态，首帧画出来即置真。
+- 兜底 DIV 与 veil 只在 `!canvasReady` / 非 `mono` 时出现；兜底 CSS 选择器
+  由 `:has(.island-backdrop)` 改为 `.island:not(.has-backdrop)`，避免常驻的
+  隐藏 canvas 让兜底样式被误判为「已有底图」。
+- 轨道 `ended` 监听 + `snapshotStarted` 幂等守卫，流断了只回退一次快照。
+
+**验收 [实测]**（`.tmp/probe-theme-switch.mjs`，切换后逐 25ms 记录）：
+- `glass-dark → glass-clear`：**32ms** 内主题/样式切完，canvas 像素保持
+  `[1,22,48]`，全程无 `[0,0,0]` 黑帧。
+- `mono → glass-clear`：**21ms** 切完，保留最后一帧 `[4,25,56]`，无深色兜底。
+- `glass-light → glass-clear`：26ms 切完，像素 `[3,22,49]` 起无缝续上。
+- `glass-clear → glass-dark`：31ms 切完，滤镜从 `blur(26px) saturate(1.7)`
+  变 `blur(22px) saturate(1.28)`，像素连续。
+
+**回归 [实测]**：`npm run typecheck` / `npm run build` EXIT=0；
+`e2e-widget-drag` **24/0**、`e2e-app-menu-collapse` **4/0**。
+`.tmp/probe-live-fallback.mjs`（注入 `getUserMedia` 拒绝）：canvas `visibility:hidden`、
+`div.island-backdrop` 带背景图、`has-backdrop` 存在，兜底路径未被常驻 canvas 破坏。
+**未验证**：一次切换过程中恰好断流的叠加情况（`ended` 回退只做了单路径验证）。

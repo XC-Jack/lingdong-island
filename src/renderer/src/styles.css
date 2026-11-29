@@ -339,13 +339,13 @@
 /* 没有底图时（抓屏被拒、避让中、首帧未到）不能只剩 5.5% 的白：
    文字直接压在任意桌面上读不了。兜底颜色跟着墨色走：
    黑字 → 浅色近实心；白字 → 深色半透明（SPEC-glass-clear-ink-option）。 */
-[data-theme='glass-clear'] .island:not(:has(.island-backdrop)) {
+[data-theme='glass-clear'] .island:not(.has-backdrop) {
   --island-top: rgba(248, 248, 250, 0.92);
   --island-bottom: rgba(238, 238, 242, 0.95);
   --island-veil:
     linear-gradient(180deg, var(--island-top) 0%, var(--island-bottom) 100%);
 }
-[data-theme='glass-clear'][data-clear-ink='light'] .island:not(:has(.island-backdrop)) {
+[data-theme='glass-clear'][data-clear-ink='light'] .island:not(.has-backdrop) {
   --island-top: rgba(16, 18, 23, 0.72);
   --island-bottom: rgba(8, 9, 13, 0.78);
   --island-veil:
