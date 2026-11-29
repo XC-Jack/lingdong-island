@@ -195,3 +195,26 @@
   探针 `.tmp/probe-pixel-bands.mjs`（临时），截图 `.tmp/bands-live.png`。
 - `scripts/verify-backdrop-scale.mjs` 仍 7/7；`npm run typecheck` EXIT=0。
 - **未验证**：真实壁纸下的观感（需要人眼看），其它主题共用同一画布逻辑。
+
+## 十一、独立验收记录（2026-11-29）
+
+**验收方**：未参与实现的独立会话（fresh context）。完整记录：`.tmp/acceptance-report.md`。
+
+**首轮（对象 `6ae0ea4`）**：7 份 SPEC 中 6 份通过或仅剩人工项；判「不通过」的是本 SPEC
+的像素索引缺陷（第十节）。同轮确认：`pet-out-mode` V1–V5、`glass-clear-ink-option` 功能项、
+`island-stay-expanded` 1–5/7、`backdrop` 兜底路径均通过；`e2e-deskpet` 有两个既有时序/基线
+失败（D3a/D3b 首帧未就绪、D5a 几何差，与本次改动无关）。
+
+**复核（对象 `f1179fd`）**：**确认修复**。
+- 改法核对：`li=y*8`、`ri=y*8+4` 与 2 宽×128 高（行距 8 字节）一致，`y=127` 不越界。
+- 新脚本有判别力：`scripts/verify-backdrop-pixels.mjs` 在 `f1179fd` 上 5/5；把
+  `git show 6ae0ea4:src/renderer/src/App.tsx` 抽到临时目录跑同一脚本，**4 项失败**。
+- 独立复现真实数据：展开岛 + 全宽分屏窗（y 0–180 白 / 180–700 黑），App canvas
+  y=8/32/64 为 `[255,255,255]`、y=96/120 为 `[0,0,0]`；修复索引复刻逐点一致，
+  旧索引复刻 y=32/64/96/120 全为 `[126,126,126]`。
+- 回归：typecheck/build EXIT=0、scale 7/7、`e2e-widget-drag` 24/24、
+  `e2e-app-menu-collapse` 4/0。
+- 本轮窄范围未发现新问题。
+
+**仍未覆盖**：真实壁纸肉眼观感、多显示器/其它缩放、避让与全屏回归、no-freeze 的挂死
+超时（无法伪造）、原生托盘点击、拖文件进岛不收起、持续流 CPU 与捕获提示条。
