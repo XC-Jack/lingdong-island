@@ -4203,6 +4203,23 @@ export default function App(): React.JSX.Element {
    * （用户看到的「窗口是黑的、岛是蓝的」就是这个）；形态对不上时宁可先不显示。
    */
   const [backdrop, setBackdrop] = useState<{ url: string; open: boolean } | null>(null)
+  /**
+   * 持续抓屏流（SPEC-backdrop-live-stream，2026-11-29）：快照轮询的地板是 0.72s 一拍，
+   * 用户要求「无延迟」，改成渲染层持有一条屏幕视频流，逐帧取窗口左右两列像素合成底图。
+   * liveActive=底图来自视频流；false 时用上面的快照兜底。
+   */
+  const [liveActive, setLiveActive] = useState(false)
+  /** 换流（避让隐藏后重新显示）时 +1，让绘制循环重新挂到新 video 上 */
+  const [liveGen, setLiveGen] = useState(0)
+  const liveCanvasRef = useRef<HTMLCanvasElement | null>(null)
+  const liveVideoRef = useRef<HTMLVideoElement | null>(null)
+  const liveStreamRef = useRef<MediaStream | null>(null)
+  /** 快照兜底路径的「立刻抓一拍」触发器：展开时不用等满 2s 的收起态节拍 */
+  const snapshotKickRef = useRef<(() => void) | null>(null)
+  const liveMetaRef = useRef<{
+    scaleFactor: number
+    displayBounds: { x: number; y: number; width: number; height: number }
+  } | null>(null)
   // 底图亮度档（0~1，2026-11-25）：`--island-lit`，让暗色玻璃在亮背景上自动加深。
   const [backdropLit, setBackdropLit] = useState(0)
   const [now, setNow] = useState(() => new Date())
@@ -5417,7 +5434,13 @@ export default function App(): React.JSX.Element {
   useEffect(() => {
     // 亮色乳白玻璃、暗色玻璃、透明玻璃都靠真透视底图（后两者本体染色少，全靠它出质感）；
     // 纯黑极简是不透明块面，不抓屏。
-    if (islandTheme === 'mono' || avoidHidden) {
+    // 避让隐藏**不重建流**（重建要主进程 getSources 阻塞 300ms，恢复显示时会先看到旧颜色）：
+    // 由下面单独的 effect 把帧率降到 5fps，恢复显示时再提回 30fps，最近一帧最多旧 0.2s。
+    if (islandTheme === 'mono') {
+      liveStreamRef.current?.getTracks().forEach((t) => t.stop())
+      liveStreamRef.current = null
+      liveVideoRef.current = null
+      setLiveActive(false)
       setBackdrop(null)
       setBackdropLit(0)
       return
@@ -5479,13 +5502,14 @@ export default function App(): React.JSX.Element {
       })
         .then((url) => {
           if (alive && url) {
-            setBackdrop({ url, open: expanded })
+            setBackdrop({ url, open: expandedRef.current })
             measure(url)
           }
           return !!url
         })
         .catch(() => false) // 失败静默：底图是锦上添花，不能因此报错或弹窗
     }
+    // ---- 快照轮询（兜底路径）----
     // 用户停手才抓：抓一次主进程冻约 315ms（2026-11-29 实测 312~320ms），动画/交互期间不许碰。
     // 2026-11-29（SPEC-backdrop-refresh-fast）：用户反馈「透明变化太慢」——换一个窗口到岛背后，
     // 原节奏要等 8s（展开）/ 20s（收起）才刷新。随后用户要求「不想要延迟」，展开态再压到
@@ -5493,37 +5517,241 @@ export default function App(): React.JSX.Element {
     // 收起态保持 2s：小胶囊里岛仔在呼吸，抓屏越勤、卡顿感越明显，而胶囊玻璃只有一条。
     // 不按 hover 暂停：用户盯着岛等它变的时候，鼠标往往就在岛上，暂停反而让「太慢」复现。
     // 展开/收起/切页动画仍由主进程的补间闸门拒绝，不受影响。
-    const POINTER_QUIET_MS = 1000
-    const KEY_QUIET_MS = 2500
-    const RETRY_MS = 300
-    const REFRESH_MS = expanded ? 400 : 2000
-    const tick = (): void => {
-      const now = performance.now()
-      const quietLeft = Math.max(
-        POINTER_QUIET_MS - (now - lastInputAtRef.current),
-        KEY_QUIET_MS - (now - lastKeyAtRef.current)
-      )
-      if (document.hidden || quietLeft > 0) {
-        // 隐藏（避让/摸边未显示）期间也要短间隔探：一显示就抓，别等 1 秒以上
-        timer = window.setTimeout(tick, document.hidden ? RETRY_MS : Math.min(RETRY_MS, quietLeft))
-        return
+    // 只有持续流建立失败时才启动它（SPEC-backdrop-live-stream）。
+    const startSnapshot = (): void => {
+      const POINTER_QUIET_MS = 1000
+      const KEY_QUIET_MS = 2500
+      const RETRY_MS = 300
+      const tick = (): void => {
+        const now = performance.now()
+        const quietLeft = Math.max(
+          POINTER_QUIET_MS - (now - lastInputAtRef.current),
+          KEY_QUIET_MS - (now - lastKeyAtRef.current)
+        )
+        if (document.hidden || quietLeft > 0) {
+          // 隐藏（避让/摸边未显示）期间也要短间隔探：一显示就抓，别等 1 秒以上
+          timer = window.setTimeout(tick, document.hidden ? RETRY_MS : Math.min(RETRY_MS, quietLeft))
+          return
+        }
+        void pull().then((ok) => {
+          if (!alive) return
+          // 失败多半是主进程「刚变过窗口尺寸」的闸门挡住了：很快重试，别等 1.5 秒
+          timer = window.setTimeout(tick, ok ? (expandedRef.current ? 400 : 2000) : RETRY_MS)
+        })
       }
-      void pull().then((ok) => {
-        if (!alive) return
-        // 失败多半是主进程「刚变过窗口尺寸」的闸门挡住了：很快重试，别等 1.5 秒
-        timer = window.setTimeout(tick, ok ? REFRESH_MS : RETRY_MS)
-      })
+      // 2026-11-29：原来这里等 1.2s（展开）/ 3s（收起）才抓第一拍。避让模式下岛是
+      // 「摸边显示几秒就回隐」，每次重新显示都从 0 开始等，加上主进程 1s 尺寸闸门，
+      // 展开后能有近 3 秒显示的是收起态那条窄图拉满（用户看到的「整块蓝」就是这么来的）。
+      // 现在立刻试第一拍：动画期间由主进程闸门拒绝，被拒 300ms 后马上再试。
+      timer = window.setTimeout(tick, 120)
+      snapshotKickRef.current = () => {
+        if (timer) window.clearTimeout(timer)
+        tick()
+      }
     }
-    // 2026-11-29：原来这里等 1.2s（展开）/ 3s（收起）才抓第一拍。避让模式下岛是
-    // 「摸边显示几秒就回隐」，每次重新显示都从 0 开始等，加上主进程 1s 尺寸闸门，
-    // 展开后能有近 3 秒显示的是收起态那条窄图拉满（用户看到的「整块蓝」就是这么来的）。
-    // 现在立刻试第一拍：动画期间由主进程闸门拒绝，被拒 300ms 后马上再试。
-    timer = window.setTimeout(tick, 120)
+    // ---- 优先持续抓屏流（SPEC-backdrop-live-stream，2026-11-29）----
+    // 快照地板 0.72s，用户要求「无延迟」。视频流每帧都有，展开/换背景都是 1 帧内跟上。
+    void (async () => {
+      try {
+        const src = await window.island.captureSource()
+        if (!alive) return
+        if (!src) throw new Error('no capture source')
+        const physW = Math.max(64, Math.round(src.displayBounds.width * src.scaleFactor))
+        const physH = Math.max(64, Math.round(src.displayBounds.height * src.scaleFactor))
+        const stream = await navigator.mediaDevices.getUserMedia({
+          audio: false,
+          // Electron 的桌面捕获走旧版 mandatory 约束；TS 的 MediaTrackConstraints 没这个字段
+          video: {
+            mandatory: {
+              chromeMediaSource: 'desktop',
+              chromeMediaSourceId: src.sourceId,
+              maxWidth: physW,
+              maxHeight: physH,
+              maxFrameRate: 30
+            }
+          } as unknown as MediaTrackConstraints
+        })
+        if (!alive) {
+          stream.getTracks().forEach((t) => t.stop())
+          return
+        }
+        const v = document.createElement('video')
+        v.muted = true
+        v.srcObject = stream
+        await v.play()
+        if (!alive) {
+          stream.getTracks().forEach((t) => t.stop())
+          return
+        }
+        liveStreamRef.current = stream
+        liveVideoRef.current = v
+        liveMetaRef.current = { scaleFactor: src.scaleFactor, displayBounds: src.displayBounds }
+        setBackdrop(null)
+        setLiveActive(true)
+        setLiveGen((g) => g + 1)
+      } catch {
+        // 系统拒绝/远程桌面/旧驱动：退回快照轮询，功能不退化
+        if (!alive) return
+        setLiveActive(false)
+        startSnapshot()
+      }
+    })()
     return () => {
       alive = false
       if (timer) window.clearTimeout(timer)
+      snapshotKickRef.current = null
+      liveStreamRef.current?.getTracks().forEach((t) => t.stop())
+      liveStreamRef.current = null
+      liveVideoRef.current = null
     }
-  }, [islandTheme, expanded, avoidHidden])
+  }, [islandTheme])
+
+  /**
+   * 避让隐藏时把持续流降到 5fps（保留最近一帧、省 CPU/GPU），恢复显示再提回 30fps。
+   * 不 stop track：stop 之后重建要走主进程 getSources（约 300ms 阻塞），
+   * 摸边显示的头半秒就只能看到旧颜色。
+   */
+  useEffect(() => {
+    if (!liveActive) return
+    const track = liveStreamRef.current?.getVideoTracks()[0]
+    if (!track) return
+    void track
+      .applyConstraints({ frameRate: avoidHidden ? 5 : 30 })
+      .catch(() => {
+        /* 老驱动不支持动态改帧率就维持现状，不影响功能 */
+      })
+  }, [avoidHidden, liveActive, liveGen])
+
+  /**
+   * 持续抓屏流的绘制循环（SPEC-backdrop-live-stream）。
+   * 每来一个新视频帧：只取窗口左右各 1 列的屏幕像素，按行 smoothstep 横向插值填满小画布。
+   * 岛自身永远不会进底图（采的是窗口外侧的列），所以不会自捕获变暗。
+   * 画布固定 128×128，交给 CSS 放大 + blur(26px)，再高的分辨率也看不出来。
+   */
+  useEffect(() => {
+    if (!liveActive) return
+    const canvas = liveCanvasRef.current
+    const video = liveVideoRef.current
+    const meta = liveMetaRef.current
+    if (!canvas || !video || !meta) return
+    let alive = true
+    const W = 128
+    const H = 128
+    canvas.width = W
+    canvas.height = H
+    const ctx = canvas.getContext('2d')
+    const cols = document.createElement('canvas')
+    cols.width = 2
+    cols.height = H
+    const cctx = cols.getContext('2d')
+    if (!ctx || !cctx) return
+    const img = ctx.createImageData(W, H)
+    const litCanvas = document.createElement('canvas')
+    litCanvas.width = 8
+    litCanvas.height = 8
+    const litCtx = litCanvas.getContext('2d')
+    let frames = 0
+    const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, v))
+    const draw = (): void => {
+      if (!alive || video.readyState < 2 || !video.videoWidth) return
+      const physW = meta.displayBounds.width * meta.scaleFactor || 1
+      const physH = meta.displayBounds.height * meta.scaleFactor || 1
+      const kx = video.videoWidth / physW
+      const ky = video.videoHeight / physH
+      const winX = (window.screenX - meta.displayBounds.x) * kx
+      const winY = (window.screenY - meta.displayBounds.y) * ky
+      const winW = window.outerWidth * kx
+      const winH = window.outerHeight * ky
+      const vw = video.videoWidth
+      const vh = video.videoHeight
+      // 左右各取窗口外 1 列（再往外 1px 避开窗口圆角的抗锯齿）
+      const leftX = clamp(Math.round(winX) - 2, 0, vw - 1)
+      const rightX = clamp(Math.round(winX + winW) + 1, 0, vw - 1)
+      const topY = clamp(Math.round(winY), 0, vh - 1)
+      const hY = clamp(Math.round(winH), 1, vh - topY)
+      cctx.clearRect(0, 0, 2, H)
+      cctx.drawImage(video, leftX, topY, 1, hY, 0, 0, 1, H)
+      cctx.drawImage(video, rightX, topY, 1, hY, 1, 0, 1, H)
+      const px = cctx.getImageData(0, 0, 2, H).data
+      const d = img.data
+      for (let y = 0; y < H; y++) {
+        const li = y * 4
+        const ri = (y + H) * 4
+        const l0 = px[li]
+        const l1 = px[li + 1]
+        const l2 = px[li + 2]
+        const r0 = px[ri]
+        const r1 = px[ri + 1]
+        const r2 = px[ri + 2]
+        for (let x = 0; x < W; x++) {
+          const t0 = x / (W - 1)
+          const t = t0 * t0 * (3 - 2 * t0)
+          const o = (y * W + x) * 4
+          d[o] = l0 + (r0 - l0) * t
+          d[o + 1] = l1 + (r1 - l1) * t
+          d[o + 2] = l2 + (r2 - l2) * t
+          d[o + 3] = 255
+        }
+      }
+      ctx.putImageData(img, 0, 0)
+      // 亮背景加深系数：每约 0.5s 算一次，和快照路径同一个 75 分位口径
+      if (++frames % 15 === 0 && litCtx) {
+        try {
+          litCtx.drawImage(canvas, 0, 0, 8, 8)
+          const ld = litCtx.getImageData(0, 0, 8, 8).data
+          const lums: number[] = []
+          for (let i = 0; i < ld.length; i += 4) lums.push(0.2126 * ld[i] + 0.7152 * ld[i + 1] + 0.0722 * ld[i + 2])
+          lums.sort((a, b) => a - b)
+          const lum = lums[Math.floor(lums.length * 0.75)] / 255
+          setBackdropLit(Math.min(1, Math.max(0, (lum - 0.3) / 0.45)))
+        } catch {
+          /* 读不到就沿用上一档 */
+        }
+      }
+    }
+    const vv = video as HTMLVideoElement & {
+      requestVideoFrameCallback?: (cb: () => void) => number
+    }
+    let raf = 0
+    if (typeof vv.requestVideoFrameCallback === 'function') {
+      // 先画一帧：静态桌面上可能很久没有新帧，只等 rVFC 会让画布空着
+      draw()
+      const tick = (): void => {
+        if (!alive) return
+        draw()
+        vv.requestVideoFrameCallback!(tick)
+      }
+      vv.requestVideoFrameCallback(tick)
+    } else {
+      let last = 0
+      const tick = (t: number): void => {
+        if (!alive) return
+        if (t - last >= 30) {
+          last = t
+          draw()
+        }
+        raf = requestAnimationFrame(tick)
+      }
+      raf = requestAnimationFrame(tick)
+    }
+    return () => {
+      alive = false
+      if (raf) cancelAnimationFrame(raf)
+    }
+  }, [liveActive, liveGen])
+
+  /**
+   * 兜底快照路径下，展开/收起会改变「一拍多久」：收起态等到 2s 才抓下一拍，
+   * 展开后不该再等满 2s。这里在形态切换后踢一脚，立刻重排一拍（补间 220ms 后再踢，
+   * 免得被主进程的动画闸门连续拒绝）。持续流路径下 kick 是空的，什么也不做。
+   */
+  useEffect(() => {
+    if (liveActive) return
+    const kick = snapshotKickRef.current
+    if (!kick) return
+    const t = window.setTimeout(kick, 260)
+    return () => window.clearTimeout(t)
+  }, [expanded, liveActive])
 
   // 切页淡入：换页时给面板体一个短动画类
   const [pageAnim, setPageAnim] = useState(0)
@@ -6357,7 +6585,7 @@ export default function App(): React.JSX.Element {
           navSnap ? 'nav-snap' : ''
         } ${
           entrance ? `island-anim-${entrance}` : ''
-        } ${entrance === 'open' ? 'island-entrance' : ''} ${shownBackdrop ? 'has-backdrop' : ''}`}
+        } ${entrance === 'open' ? 'island-entrance' : ''} ${liveActive || shownBackdrop ? 'has-backdrop' : ''}`}
         // 亮背景加深系数（2026-11-25）：只有暗色玻璃主题用到，其它主题的 CSS 不引用这个变量
         style={{ '--island-lit': String(backdropLit) } as React.CSSProperties}
         ref={islandRef}
@@ -6407,13 +6635,18 @@ export default function App(): React.JSX.Element {
         {/* 真透视底图（SPEC-island-themes 第二轮）：截图 + 同款 veil，两层都在 z-index:-1，
             压在岛体背景之上、内容之下（见 styles.css 的 .island-backdrop 段）。
             没有底图时这两层不存在，岛体自己就是静态的 veil。 */}
-        {shownBackdrop && (
+        {(liveActive || shownBackdrop) && (
           <>
-            <div
-              className="island-backdrop"
-              style={{ backgroundImage: `url(${shownBackdrop})` }}
-              aria-hidden="true"
-            />
+            {/* 持续流：canvas 内容由上面的绘制循环逐帧写入；流不可用时退回快照背景图 */}
+            {liveActive ? (
+              <canvas ref={liveCanvasRef} className="island-backdrop" aria-hidden="true" />
+            ) : (
+              <div
+                className="island-backdrop"
+                style={{ backgroundImage: `url(${shownBackdrop})` }}
+                aria-hidden="true"
+              />
+            )}
             <div className="island-veil" aria-hidden="true" />
           </>
         )}

@@ -89,6 +89,19 @@ const api = {
   islandBackdrop(): Promise<string | null> {
     return ipcRenderer.invoke('island:backdrop')
   },
+  /**
+   * 持续抓屏流用（SPEC-backdrop-live-stream）：岛所在屏的 source id 与坐标换算。
+   * 建流/换屏时调一次即可，不要逐帧调（内部要等 desktopCapturer）。
+   */
+  captureSource(): Promise<{
+    sourceId: string
+    displayId: string
+    scaleFactor: number
+    displayBounds: { x: number; y: number; width: number; height: number }
+    bounds: { x: number; y: number; width: number; height: number }
+  } | null> {
+    return ipcRenderer.invoke('island:capture-source')
+  },
   /** 窗口失焦（点了桌面或其他程序）——渲染层借此自动收回 */
   onWindowBlur(cb: () => void): void {
     ipcRenderer.on('island:window-blur', cb)

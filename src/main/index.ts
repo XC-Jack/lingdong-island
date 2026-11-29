@@ -1132,6 +1132,32 @@ ipcMain.handle('island:backdrop', async (): Promise<string | null> => {
   }
 })
 
+/**
+ * 持续抓屏流（SPEC-backdrop-live-stream，2026-11-29）：给渲染层的 getUserMedia 找岛所在那块屏。
+ * 只在建流/换屏时调一次，返回的换算信息让渲染层把「窗口 DIP 矩形」映射到视频帧的物理像素。
+ * 快照轮询仍保留：流建立失败时回退。
+ */
+ipcMain.handle('island:capture-source', async () => {
+  const win = mainWindow
+  if (!win || win.isDestroyed()) return null
+  const bounds = win.getBounds()
+  const display = screen.getDisplayMatching(bounds)
+  // 只要 source id，不要缩略图：给 1×1，避免白等一张大图
+  const sources = await desktopCapturer.getSources({
+    types: ['screen'],
+    thumbnailSize: { width: 1, height: 1 }
+  })
+  if (!sources.length) return null
+  const src = sources.find((s) => s.display_id === String(display.id)) ?? sources[0]
+  return {
+    sourceId: src.id,
+    displayId: String(display.id),
+    scaleFactor: display.scaleFactor || 1,
+    displayBounds: display.bounds,
+    bounds
+  }
+})
+
 // 打开置物架里的文件（用系统默认程序）
 // 返结构化的结果而不是原始字符串：文件已不在时直接回 missing，
 // 不让 shell.openPath 的英文系统报错（如 "Failed to open path"）透到界面上。

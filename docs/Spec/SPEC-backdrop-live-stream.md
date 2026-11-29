@@ -1,0 +1,105 @@
+# SPEC-backdrop-live-stream：持续抓屏流，去掉底图延迟
+
+> 事实依据：[`docs/facts/技术方案.md`](../facts/技术方案.md)（真透视底图链路）、
+> [`docs/facts/本机约束与踩坑.md`](../facts/本机约束与踩坑.md)（抓屏 300ms）。
+> 前序：[`SPEC-backdrop-refresh-fast.md`](SPEC-backdrop-refresh-fast.md)（快照轮询提速）。
+> 本 SPEC 只写本次差异，不复制产品设定。
+
+## 一、目标
+
+用户第三轮反馈（2026-11-29）：「已展开先变黑色，过一会之后识别才变成对应的……延迟还是太高了，
+我需要无延迟」。
+
+快照轮询方案的地板是「单次 `desktopCapturer.getSources` 315ms + 成功后等待 0.4s」，
+一拍约 0.72s，展开后还有一瞬间没有同形态的图、只能回退静态玻璃（在白字透明档看起来就是先黑）。
+本 SPEC 改为**渲染层持有一条屏幕视频流**，逐帧合成岛背后的颜色，做到：
+- 展开/收起瞬间底图就是当前形态、当前颜色，不再有黑色兜底帧；
+- 背景变化在 1 帧左右跟上（30fps），肉眼无感；
+- 快照轮询保留为流建立失败时的兜底。
+
+## 二、修改范围
+
+| 文件 | 改什么 |
+|---|---|
+| `src/main/index.ts` | 新增 `island:capture-source` IPC：返回岛所在屏的 `desktopCapturer` source id、显示器 bounds/scaleFactor、窗口 bounds。只在建流/换屏时调一次，不逐帧调 |
+| `src/preload/index.ts` / `index.d.ts` | 暴露 `captureSource()` |
+| `src/renderer/src/App.tsx` | 新增 live 流循环：`getUserMedia({ video: { mandatory: { chromeMediaSource: 'desktop', chromeMediaSourceId } } })` → 隐藏 `<video>` → 每帧只把窗口左右各 1 列屏幕像素读进一个 2×N 小画布 → 逐行 smoothstep 插值填进 `.island-backdrop` 的 canvas。流不可用/被拒时回退现有快照轮询 |
+| `src/renderer/src/styles.css` | `.island-backdrop` 支持 canvas（同定位、同滤镜）；快照兜底仍用背景图 |
+| `docs/facts/技术方案.md`、`功能清单.md` | 同步新链路与延迟数字 |
+
+现有快照链路、`SPEC-backdrop-no-freeze` 的超时兜底全部保留，不删。
+
+## 三、预期行为
+
+- 展开/收起、切换页面时底图连续跟随窗口尺寸，**不出现黑色/浅色静态兜底帧**（首帧流就绪前除外）。
+- 岛背后窗口出现/消失/变色，岛内颜色约 **1 帧（≤100ms）** 跟上。
+- 底图只采窗口左右两侧的桌面像素做横向插值，**岛自身永远不进底图**（避免自反馈变暗）。
+- `mono` 主题彻底停止视频流并卸载 canvas；全屏避让隐藏时**不重建流**，用
+  `track.applyConstraints({ frameRate: 5 })` 降到 5fps（保留最近一帧、省 CPU/GPU），
+  恢复显示时提回 30fps——重建流要走主进程 `getSources` 约 300ms，恢复显示会先看到旧颜色。
+- 流建立失败（系统拒绝/远程桌面）时退回快照轮询，功能不退化。
+- 拖窗口/动画期间不再需要「抓屏闸门」——视频流不阻塞主进程。
+
+## 四、必要依赖
+
+无新增 npm 依赖。使用 Electron 内置的 `desktopCapturer` + `getUserMedia`（`chromeMediaSource: 'desktop'`）。
+
+## 五、验收条件
+
+1. 展开瞬间（≤100ms）OS 截图取样：岛内颜色 = 背景颜色，无黑色兜底帧。
+2. 黑窗出现/移走在岛背后，≤150ms 岛内取样颜色跟随（OS 像素取样）。
+3. 岛自身不出现在底图里（取样与截图核对）。
+4. 静止桌面时 CPU 增量记录在案；确认**没有** Windows 捕获提示条/屏幕边缘黄色边框（OS 截图）。
+5. 手动让流建立失败（如禁用策略）时自动回退快照链路，界面不空。
+6. `npm run typecheck`、`npm run build` EXIT=0；`e2e-widget-drag` 通过。
+
+## 六、不做什么
+
+- 不改主题色、模糊参数、veil。
+- 不引入原生 DXGI 模块或新的 npm 依赖。
+- 不做多显示器热插拔的复杂处理（本机单屏；换屏时按当前窗口所在屏重建一次流）。
+- 不删除快照轮询与超时兜底。
+
+## 七、自检记录（2026-11-29）
+
+**跑过的命令 [实测]**：`npm run typecheck` EXIT=0；`npm run build` EXIT=0；
+`node scripts/e2e-widget-drag.mjs` **24/24 PASS**。
+
+**流可行性 [实测]**（`.tmp/probe-live-stream.mjs`，`getUserMedia` + `chromeMediaSource: 'desktop'`）：
+- 视频 **1920×1080 @ 29~30fps**，`track.getSettings()` 与屏一致；窗口 DIP 坐标
+  （`window.screenX/outerWidth`）与主进程 `getBounds()` 完全一致（857,6,207,76）。
+- 黑窗出现后，岛左边缘外 2px 的像素在窗口真正显示后约 **1~2 帧**变黑。
+- OS 截图（`.tmp/live-stream-os.png`）**没有** Windows 捕获提示条/黄色边框。
+
+**展开不再先黑 [实测]**（`.tmp/probe-live-white.mjs`，白窗在岛背后，页面内每 20ms 读
+`canvas.island-backdrop` 中心像素）：
+- 白窗稳定后收起态 `[255,255,255]`；
+- 展开后 1s 内颜色序列为空（全程保持 255）——**没有黑/静态玻璃兜底帧**；
+- 收起→再展开同样全程 255；`--island-lit` = 1（亮背景加深生效）。
+
+**背景跟随 [实测]**（`.tmp/probe-live-verify.mjs`）：
+- 1920×400 黑窗盖到岛背后，canvas 中心变 `[0,0,0]`；OS 取样展开态
+  `islandMid=[23,23,23]`、`islandHead=[25,25,25]`、岛旁桌面 `[0,0,0]`；
+  展开过程 canvas 颜色序列为空（保持黑，无闪）。
+- 关掉黑窗后 **113ms** 内 canvas 回到壁纸色；OS 取样 `islandHead=[25,46,77]`。
+- 岛自身不进底图：白窗测试中心像素就是 255，没有任何岛的暗色混入。
+
+**兜底路径 [实测]**（`.tmp/probe-live-fallback.mjs`，重载前注入 `getUserMedia` 拒绝）：
+- 6s 后 `.island-backdrop` 是 `DIV` + 背景图（快照路径），展开 1.5s 内换成正确展开图。
+- 为此补了「展开踢一脚」：兜底路径原本收起态 2s 节拍，展开后要等满 2s 才抓下一拍。
+
+**隐藏降帧 [实测]**（`.tmp/probe-applyconstraints.mjs`）：
+- `applyConstraints({frameRate:1})` 后实测约 1.3fps，提回 30 后 29.5fps。
+  实际用 **5fps**（最近一帧最多旧 200ms，代价约为 30fps 的 1/6）。
+
+**CPU [实测，有噪声]**（`.tmp/probe-live-cpu.mjs`，按 electron.exe 进程树 5s 增量）：
+- 应用基线（快照轮询）约 **128%** 单核（gpu 69 + 渲染 38 + 浏览器 21）；
+- 只开流约 **150%**（+约 0.2 核）；流+逐帧合成与基线在噪声内（129%）。
+  测的时候桌面上有直播画面在变，GPU 数字本身波动大，只作量级参考。
+
+**没验证的范围**
+- 全屏避让 hide→show 的真机路径：用自建全屏窗测试时避让判定没触发（`startup.log`
+  里没有新的 avoid 记录），隐藏降帧/恢复只在 API 层验证了 `applyConstraints`。
+- 多显示器 / 非 100% 缩放：本机单屏 100%（`scaleFactor=1`），换算按 scaleFactor 写了，没实测。
+- 长时间常驻的功耗、直播/游戏下的抢占：只测了 5s 窗口的 CPU。
+- 4s/5s 超时兜底路径仍无法伪造（见 `SPEC-backdrop-no-freeze`）。
