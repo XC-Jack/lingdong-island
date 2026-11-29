@@ -4038,7 +4038,13 @@ function CollapsedStatusRow({
   /** 前奏期显示第一句但压暗，既不是空白也不假装已经唱到 */
   const prelude = activeIdx < 0 && lines.length > 0
   const lineText = activeIdx >= 0 ? lines[activeIdx].text : (lines[0]?.text ?? '')
-  const active = enabled && music?.active === true && lines.length > 0
+  /**
+   * 歌词条只在**正在播放**且有歌词时生效（2026-11-29 用户「我没播放音乐，怎么岛还是这样」）。
+   * 原来 `active` 只要求有音乐会话，暂停也保留歌词条方便看词/继续播放；但暂停/残留的
+   * 媒体会话（浏览器、Rainmeter、微信等）会让岛长时间停在歌词条，用户不认这个状态。
+   * 暂停即回到普通胶囊；要继续播放去音乐页或让播放器自己恢复。
+   */
+  const active = enabled && music?.active === true && music.playing === true && lines.length > 0
 
   /**
    * 上报「歌词条是否生效」。
@@ -4058,7 +4064,8 @@ function CollapsedStatusRow({
       return
     }
     if (!music) return
-    if (!music.active) {
+    // 暂停/没在播：立刻退出歌词模式，退回普通胶囊（不能等歌词查询结果）
+    if (!music.active || !music.playing) {
       onLyricMode(false)
       return
     }
@@ -4072,8 +4079,8 @@ function CollapsedStatusRow({
       onLyricMode(false)
       return
     }
-    onLyricMode(hasLyric)
-  }, [enabled, music, music?.active, active, hasLyric, lyric, lyricKey, onLyricMode])
+    onLyricMode(active)
+  }, [enabled, music, music?.active, music?.playing, active, hasLyric, lyric, lyricKey, onLyricMode])
 
   if (!active) return <>{order.map((k) => renderItem(k))}</>
 

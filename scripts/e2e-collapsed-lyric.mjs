@@ -6,12 +6,12 @@
  * L2 放歌且有歌词时整条胶囊换成歌词条：封面（无封面回落音符）、岛仔、当前句、节奏图标，
  *    岛变宽到 400 视觉 px，时钟等状态组件让位
  * L3 歌词跟着播放位置换句；长句单行省略号截断、不换行；title 里能看到歌名和当前句
- * L4 暂停时节奏图标停下，歌词条不消失
+ * L4 暂停时歌词条消失、退回普通胶囊；恢复播放后歌词条回来（2026-11-29 用户要求）
  * L5 设置里关掉「收起胶囊显示歌词」→ 歌词条立刻消失、岛缩回普通宽度；重启后仍然关闭
  *    （配置真的落盘）；再打开 → 歌词条恢复
  * L6 放歌但查不到歌词 → 不出现歌词条，状态组件照旧（不拿空歌词硬撑一条空条）
  * L7 进/出歌词条时宽度过渡被临时关掉，切换后窗口与岛同宽
- * L8 右侧播放/暂停按钮：有图标、带说明，点了只切播放状态、不展开岛
+ * L8 右侧播放/暂停按钮：有图标、带说明，点了只切播放状态、不展开岛（暂停后歌词条消失）
  * L9 歌词态点岛展开 / 收起：逐帧采样岛不超出窗口，且不走 island-entrance 入场动画
  *    （歌词条 400 视觉 px 比展开态 255 宽，旧插值只处理宽高都变大，会裁掉右边）
  *
@@ -273,33 +273,35 @@ try {
       JSON.stringify(s?.title))
   }
 
-  // ========== L4 暂停：节奏图标停、歌词条还在 ==========
+  // ========== L4 暂停：歌词条消失、普通胶囊回来；恢复播放再出现 ==========
   {
     // 假会话的位置按整秒前进，显示层会按流逝时间外推最多 0.9 秒。若正好在外推跨过第 5 秒
-    // 边界的一瞬暂停，快照位置回落到 4 秒、歌词退回上一句（暂停后不再外推）——这是外推的
-    // 固有边界，不是「暂停后歌词条消失」。等位置真正走到 6 秒再取基准，避开这个瞬间。
+    // 边界的一瞬暂停，快照位置回落到 4 秒、歌词退回上一句——这是外推的固有边界。
+    // 现在暂停会让歌词条直接退出，所以先等位置真正走到 6 秒再暂停，确保暂停前确实是歌词条。
     await waitFor(async () => {
       const st = await islandEval(`window.island.musicGet().then((s) => ({ pos: s.position, playing: s.playing }))`)
       return st && st.playing && Number(st.pos) >= 6 ? st : null
     }, 8000)
     const before = await islandEval(BAR_SNAP)
+    ok('L4pre 暂停前是歌词条', before && before.bar === true && before.lyricMode === true, JSON.stringify(before && { bar: before.bar }))
     await islandEval(`window.island.musicControl('toggle')`)
     const paused = await waitFor(async () => {
       const v = await islandEval(BAR_SNAP)
       const st = await islandEval(`window.island.musicGet().then((s) => s.playing)`)
-      return st === false ? v : null
+      return st === false && v && !v.bar ? v : null
     }, 5000)
-    ok('L4a 暂停后按钮变成播放图标（继续播放）',
-      paused && paused.playLabel === '继续播放' && paused.playIcon === true,
-      JSON.stringify(paused && { label: paused.playLabel, icon: paused.playIcon }))
-    ok('L4b 暂停时歌词条仍然在（不是只有播放才显示）', paused && paused.bar === true && paused.text === before?.text,
-      JSON.stringify(paused && { bar: paused.bar, text: paused.text, before: before?.text }))
+    ok('L4a 暂停后歌词条消失、退出歌词模式',
+      paused && paused.bar === false && paused.lyricMode === false,
+      JSON.stringify(paused && { bar: paused.bar, lyricMode: paused.lyricMode }))
+    ok('L4b 暂停后状态组件（时钟）回来、岛回到普通收起宽度',
+      paused && paused.clock === true && paused.islandW !== null && paused.islandW <= 290,
+      JSON.stringify(paused && { clock: paused.clock, islandW: paused.islandW }))
     await islandEval(`window.island.musicControl('toggle')`)
     const resumed = await waitFor(async () => {
       const v = await islandEval(BAR_SNAP)
-      return v?.playLabel === '暂停' ? v : null
+      return v?.bar === true && v?.playLabel === '暂停' ? v : null
     }, 5000)
-    ok('L4c 恢复播放后按钮回到暂停图标', !!resumed, JSON.stringify(resumed && { label: resumed.playLabel }))
+    ok('L4c 恢复播放后歌词条回来、按钮是暂停图标', !!resumed, JSON.stringify(resumed && { bar: resumed.bar, label: resumed.playLabel }))
   }
 
   // ========== L8 右侧播放/暂停按钮 ==========
@@ -317,15 +319,16 @@ try {
     }, 4000)
     ok('L8b 点一下会暂停播放', paused === true)
     const afterPause = await islandEval(BAR_SNAP)
-    ok('L8c 点它不会顺手把岛展开（stopPropagation），歌词条仍在',
-      afterPause && afterPause.bar === true && afterPause.expanded !== true,
-      JSON.stringify(afterPause && { bar: afterPause.bar }))
-    await islandEval(`document.querySelector('.cl-play')?.click()`)
+    ok('L8c 点它不会顺手把岛展开（stopPropagation），暂停后歌词条消失',
+      afterPause && afterPause.bar === false && afterPause.expanded !== true && afterPause.clock === true,
+      JSON.stringify(afterPause && { bar: afterPause.bar, expanded: afterPause.expanded, clock: afterPause.clock }))
+    // 条没了就没有按钮可点，用音乐控制接口继续播放，歌词条应回来
+    await islandEval(`window.island.musicControl('toggle')`)
     const resumed = await waitFor(async () => {
-      const st = await islandEval(`window.island.musicGet().then((s) => s.playing)`)
-      return st === true ? true : null
+      const v = await islandEval(BAR_SNAP)
+      return v?.bar === true && v?.playLabel === '暂停' ? v : null
     }, 4000)
-    ok('L8d 再点一下恢复播放', resumed === true)
+    ok('L8d 继续播放后歌词条回来（按钮恢复暂停图标）', !!resumed, JSON.stringify(resumed && { bar: resumed.bar }))
   }
 
   // ========== L9 歌词态点岛展开 / 收起：不裁切、不做入场动画 ==========
