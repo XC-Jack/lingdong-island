@@ -366,42 +366,11 @@ body {
   /* 顶沿再压一道 1px 内高光：模拟玻璃受光的锐边，让边缘「切」出来而不是糊进背景 */
   box-shadow: var(--shadow-island);
   overflow: hidden;
-  /* 边缘羽化（2026-11-29 用户第五轮：「参差不齐，像齿轮的粗糙感」）：
-     1x 屏上 19.5px 半径的胶囊，圆弧顶部每行要横跨 2~6px，单靠 1px 抗锯齿会露出台阶。
-     用 6 层 mask（4 个角 radial + 上下 / 左右 2 个 linear）把几何边界向内渐隐 1.6px：
-     台阶变成柔和过渡，且只向内羽化（窗口和岛同宽，向外发光会被窗口裁掉）。
-     尺寸全用百分比，收起 / 展开 / 切页 / 入场动画都自适应；圆角半径由 --island-mask-r
-     提供（收起 26、展开 = --r-lg 28）。mask 只影响绘制，不改布局、窗口尺寸与点击区域。 */
-  --island-mask-r: 26px;
-  --island-mask-f: 1.6px;
-  mask-image:
-    /* 4 个角：半径 = --island-mask-r 的圆，边缘 1.6px 渐隐 */
-    radial-gradient(circle var(--island-mask-r) at 50% 50%, #000 calc(var(--island-mask-r) - var(--island-mask-f)), transparent var(--island-mask-r)),
-    radial-gradient(circle var(--island-mask-r) at 50% 50%, #000 calc(var(--island-mask-r) - var(--island-mask-f)), transparent var(--island-mask-r)),
-    radial-gradient(circle var(--island-mask-r) at 50% 50%, #000 calc(var(--island-mask-r) - var(--island-mask-f)), transparent var(--island-mask-r)),
-    radial-gradient(circle var(--island-mask-r) at 50% 50%, #000 calc(var(--island-mask-r) - var(--island-mask-f)), transparent var(--island-mask-r)),
-    /* 上下直边 / 左右直边：宽或高扣掉两倍圆角，贴到中间 */
-    linear-gradient(to bottom, transparent 0, #000 var(--island-mask-f), #000 calc(100% - var(--island-mask-f)), transparent 100%),
-    linear-gradient(to right, transparent 0, #000 var(--island-mask-f), #000 calc(100% - var(--island-mask-f)), transparent 100%);
-  mask-size:
-    calc(var(--island-mask-r) + var(--island-mask-r)) calc(var(--island-mask-r) + var(--island-mask-r)),
-    calc(var(--island-mask-r) + var(--island-mask-r)) calc(var(--island-mask-r) + var(--island-mask-r)),
-    calc(var(--island-mask-r) + var(--island-mask-r)) calc(var(--island-mask-r) + var(--island-mask-r)),
-    calc(var(--island-mask-r) + var(--island-mask-r)) calc(var(--island-mask-r) + var(--island-mask-r)),
-    calc(100% - (var(--island-mask-r) + var(--island-mask-r))) 100%,
-    100% calc(100% - (var(--island-mask-r) + var(--island-mask-r)));
-  /* 角落用 0 / 100% 贴边。**不要写 `calc(100% - 52px)`**：mask-position 的百分比
-     按「(定位区 - 图层尺寸) × p」解析，不是「距右边 52px」；写成 calc 会再减一次图层宽，
-     右侧圆角整块错位 52px，实机截图里胶囊右端被裁成直角（2026-11-29 实测）。 */
-  mask-position:
-    0 0,
-    100% 0,
-    0 100%,
-    100% 100%,
-    var(--island-mask-r) 0,
-    0 var(--island-mask-r);
-  mask-repeat: no-repeat;
-  mask-mode: alpha;
+  /* 2026-11-29 第五轮曾在这里加 6 层 mask 向内羽化 1.6px，想磨掉 1x 圆弧的台阶感；
+     用户预览后反馈「边边像粘了几坨东西，还不如原来」——羽化让边缘半透明，1x 下直接
+     露出未经模糊的原始桌面（壁纸上的亮点/星点贴着边就是一块块脏斑），且 6 层 mask 在
+     圆弧与直边接缝处的 alpha 不连续，放大看是疙瘩。已回退（提交见 docs/状态.md），
+     边缘继续交给填充自身的抗锯齿。 */
   transition:
     width 220ms cubic-bezier(0.22, 1, 0.36, 1),
     height 220ms cubic-bezier(0.22, 1, 0.36, 1),
@@ -626,8 +595,6 @@ body {
   max-height: 420px;
   /* 展开态 26→24：与内部卡片 16、控件 10 形成同心阶梯（24 - 内边距 8 ≈ 16） */
   border-radius: var(--r-lg);
-  /* 展开态的羽化 mask 圆角跟着岛体走（28），收起态用 .island 上的 26 */
-  --island-mask-r: var(--r-lg);
   /* 2026-11-16 用户 m03988「两边有点多余，去除掉」：24→16。内容区宽度反而 +16，
      配合上面 min-width 380→340，视觉岛宽 285→255，两侧空白各少约 11 视觉 px。 */
   /* 16 / 20 各 +1.3333：border 改 0 后按设备像素补回（见 .island 的 border 注释），
