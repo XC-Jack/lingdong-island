@@ -31,7 +31,7 @@ const THEME_META: Record<IslandTheme, { name: string; desc: string }> = {
   },
   'glass-clear': {
     name: '透明玻璃',
-    desc: '玻璃本身几乎不染色，颜色全来自桌面，白色文字。对应苹果 Liquid Glass 的透明档。'
+    desc: '玻璃本身几乎不染色，颜色全来自桌面，深色文字。对应苹果 Liquid Glass 的透明档。'
   }
 }
 
