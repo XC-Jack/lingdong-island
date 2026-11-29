@@ -5416,7 +5416,11 @@ export default function App(): React.JSX.Element {
     const touch = (): void => {
       lastInputAtRef.current = performance.now()
     }
-    const types = ['pointermove', 'pointerdown', 'wheel', 'keydown'] as const
+    // 2026-11-29（SPEC-backdrop-refresh-fast）：不再把 pointermove 算作「正在交互」。
+    // 用户盯着岛等底图更新时，鼠标往往就在面板上移动，旧逻辑每动一下就把抓屏推后 2.5s，
+    // 实测「背后换成白窗 + 鼠标在岛上每 150ms 移动」6 秒内底图一次都没刷新。
+    // 真正的交互（按下、滚轮、按键）仍会暂停抓屏 2.5s；动画由主进程闸门保护。
+    const types = ['pointerdown', 'wheel', 'keydown'] as const
     for (const t of types) window.addEventListener(t, touch, { passive: true })
     return () => {
       for (const t of types) window.removeEventListener(t, touch)
