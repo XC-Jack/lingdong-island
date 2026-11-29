@@ -1014,11 +1014,17 @@ ipcMain.handle('island:set-expanded-size-animated', (_event, w: unknown, h: unkn
 //   2) 图只回给渲染层当 CSS 背景，不落盘、不进日志；渲染层也只在内存里持有。
 //   3) 由渲染层按需拉取（收起 5s / 展开 1.5s 一次），主进程不自己起定时器 —— 岛隐藏时没人拉就没有开销。
 let backdropBusy = false
+/** 本次抓屏开始时刻。desktopCapturer 偶发挂住时 finally 不会执行，不能让它永久占位（SPEC-backdrop-no-freeze） */
+let backdropStartedAt = 0
+/** 抓屏序号：迟到的旧调用返回时，不能清掉新一轮的 busy 标记 */
+let backdropSeq = 0
 
 ipcMain.handle('island:backdrop', async (): Promise<string | null> => {
   const win = mainWindow
   if (!win || win.isDestroyed() || !win.isVisible()) return null
-  if (backdropBusy) return null // 上一次还没抓完（低端机/4K 屏可能超 200ms），直接跳过这一拍
+  // 上一次还没抓完（低端机/4K 屏可能超 200ms）就跳过这一拍；
+  // 但超过 5s 视为挂死，放行新一轮——否则底图会永久停在旧帧（2026-11-29 用户报障）。
+  if (backdropBusy && Date.now() - backdropStartedAt < 5000) return null
   // 开合补间进行中不抓屏（2026-11-26，SPEC-expand-clip）：desktopCapturer.getSources 实测
   // 阻塞主进程 135~192ms，会把 16ms 的补间定时器卡出一个 100ms 级空档 —— 窗口停在原地、
   // 岛已经展开，屏幕上就是「只剩页头一条」的裁切态。
@@ -1028,6 +1034,8 @@ ipcMain.handle('island:backdrop', async (): Promise<string | null> => {
   // 现在补间之外再加一道「最近 1s 动过窗口就拒绝」，并由渲染层改成「停手 2.5s 才拉」。
   if (tweenTimer || morphTimer || Date.now() - lastBoundsChangeAt < 1000) return null
   backdropBusy = true
+  backdropStartedAt = Date.now()
+  const seq = ++backdropSeq
   try {
     const bounds = win.getBounds() // DIP
     const display = screen.getDisplayMatching(bounds)
@@ -1117,7 +1125,8 @@ ipcMain.handle('island:backdrop', async (): Promise<string | null> => {
     // 抓屏失败（远程桌面、显卡驱动异常等）不能影响界面：渲染层拿不到就退回静态乳白玻璃
     return null
   } finally {
-    backdropBusy = false
+    // 只有「最新一轮」才能清 busy：挂死的旧调用后来返回时不能把新调用的标记抹掉
+    if (seq === backdropSeq) backdropBusy = false
   }
 })
 

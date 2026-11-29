@@ -13,8 +13,6 @@ import stickerNote from './assets/stickers/note.svg'
 
 /** 按页面序号取贴纸：待办/置物架/通知/日程/音乐/随手记 */
 const WIDGET_STICKERS = [stickerTodo, stickerShelf, stickerBell, stickerCal, stickerMusic, stickerNote]
-/** 收起 700ms 后自动收回，给鼠标留出移入面板的时间 */
-const AUTO_COLLAPSE_MS = 700
 /** 渲染层整体缩放（styles.css `.app` 的 zoom）。getBoundingClientRect 是屏幕 px，样式写的是布局 px */
 const ZOOM = 0.75
 /**
@@ -968,9 +966,6 @@ function TodoPanel({
     </div>
   )
 }
-
-/** 置物架页收起前的宽限：比待办页长一点，方便去拿文件 */
-const SHELF_COLLAPSE_MS = 4000
 
 /** 按扩展名给文件图标配色 */
 function extColor(name: string): string {
@@ -4338,7 +4333,7 @@ export default function App(): React.JSX.Element {
   const quickFocusPending = useRef(false)
   const hoverRef = useRef(false)
   /* 组件网格拖动的运行时标记（SPEC-widget-drag）。
-     声明在这么早的位置，是因为 scheduleCollapse（下面）要读它决定「拖动中不收起」；
+     声明在这么早的位置，是因为附近的 Esc / 指针回调要读它判断「拖动中」；
      拖动本身的完整逻辑在 openPageFromGrid 附近。 */
   /** 按下但还没起拖时的起点（屏幕 px + 指针 id + 按下的页面）；null = 没有按下中的指针 */
   const gridPress = useRef<{ x: number; y: number; id: number; page: number } | null>(null)
@@ -4348,16 +4343,13 @@ export default function App(): React.JSX.Element {
   const gridSwallowClick = useRef(false)
   /** 上面那个标记的失效定时器 */
   const gridSwallowTimer = useRef<number | null>(null)
-  /** 拖动中（按下起拖前也算），给 scheduleCollapse / Esc 用 */
+  /** 拖动中（按下起拖前也算），给 Esc 取消拖动用 */
   const gridDragging = useRef(false)
   // 岛内右键的原生菜单是否打开（SPEC-app-menu-collapse）。菜单是独立窗口：打开瞬间岛会失焦，
   // 光标移向菜单时也会触发 mouseleave。这两条平时都会收岛，菜单开着时必须暂缓，
   // 否则用户还没来得及点「暂时隐藏灵动岛」，岛就缩回去了（2026-11-25 用户报障）。
   const appMenuOpenRef = useRef(false)
-  // 歌词面板开着（SPEC-music-lyric-pin）：定时收起到点时读它，开着就放弃这次收起。
-  // 用 ref 而不是 state 是刻意的——收起定时器回调不该因为面板开合而重建。
-  const lyricOpenRef = useRef(false)
-  // 另存一份 state：面板开合要把岛尺寸从 340 布局 px 跳到 max-content（不可过渡），
+  // 面板开合要把岛尺寸从 340 布局 px 跳到 max-content（不可过渡），
   // 需要在该次渲染后立刻量最终尺寸并同步窗口（见下面的 layout effect）。
   const [lyricPanelOpen, setLyricPanelOpen] = useState(false)
   const onLyricOpenChange = useCallback((open: boolean) => {
@@ -4365,7 +4357,6 @@ export default function App(): React.JSX.Element {
     // （MusicPanel 的 effect 还会补调一次，那次拿到的是新尺寸，但那时补间已经消费完这个 ref。）
     const r = islandRef.current?.getBoundingClientRect()
     if (r && r.width > 0 && r.height > 0) morphStartRef.current = { w: r.width, h: r.height }
-    lyricOpenRef.current = open
     setLyricPanelOpen((prev) => (prev === open ? prev : open))
   }, [])
   // US-036 诊断探针：让 blur 回调读到最新 expanded（useEffect 闭包会过期）
@@ -5093,18 +5084,16 @@ export default function App(): React.JSX.Element {
     })
   }, [])
 
-  // 右键菜单关闭（SPEC-app-menu-collapse）：打开期间的失焦、鼠标移开都已被压住，这里补一次判定——
-  // 光标不在岛上（用户点了菜单项）就按「鼠标移开」同一口径收起；还在岛上就继续留着。
+  // 右键菜单关闭（SPEC-app-menu-collapse → 由 SPEC-island-stay-expanded 取代）：
+  // 只复位「菜单开着」的标记；不再按光标位置决定是否收起。岛是否收起只看失焦与 Esc。
   useEffect(() => {
     window.island.onAppMenuClosed(() => {
       appMenuOpenRef.current = false
-      if (!hoverRef.current) {
-        setExpanded(false)
-        window.island.logDiag('collapse after app menu closed; cursor off island')
-      }
     })
   }, [])
 
+  // SPEC-island-stay-expanded：展开后不再自动收起，收起定时器不再排程。
+  // 这个清理函数保留为空操作守卫（多个避让/展开回调仍会调它，也列在它们的依赖里）。
   const clearCollapseTimer = useCallback(() => {
     if (collapseTimer.current !== null) {
       window.clearTimeout(collapseTimer.current)
@@ -5113,41 +5102,13 @@ export default function App(): React.JSX.Element {
   }, [])
   clearCollapseTimerRef.current = clearCollapseTimer
 
-  const scheduleCollapse = useCallback(() => {
-    clearCollapseTimer()
-    collapseTimer.current = window.setTimeout(() => {
-      // 到点后先看「用户是不是正在输入框里」：输入框聚焦（activeElement 是输入控件）时绝不能收。
-      // US-036 真凶：展开/切页的窗口尺寸动画会误触发一次 mouseleave，定时器到点时用户
-      // 正在添加框打字（手不在鼠标上、没有 mousemove 来重新触发 mouseenter），岛就被收走了。
-      // 之前用 document.hasFocus() 判断不行——中文输入法组合瞬间它也会抖成 false。
-      // 点桌面/点其他窗口时输入框必然失焦（activeElement 回到 body），收起行为不受影响。
-      // 歌词面板开着就别按「鼠标离开」收：用户要求「除非点桌面或再点歌词 ui，否则一直展开」
-      // （SPEC-music-lyric-pin）。点桌面走的是失焦路径，不经过这里。
-      if (lyricOpenRef.current) return
-      // 右键菜单开着（光标移到菜单上必然触发过 mouseleave）：这次不收，等菜单关闭再判断。
-      if (appMenuOpenRef.current) return
-      // 正在拖动组件卡（SPEC-widget-drag）：拖到网格外沿时 island 会收到 mouseleave，
-      // 这时收岛等于把用户手里的卡凭空抽走。松手后 hover 状态自己会重新排收起。
-      if (gridDragging.current || gridPress.current !== null) return
-      const el = document.activeElement
-      if (hoverRef.current || (el instanceof HTMLElement && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable))) return
-      setExpanded(false)
-      window.island.logDiag('collapse by schedule timer; no active input')
-      // 组件网格与待办页用同一档收起时长（网格是「首页」，语义同 page 0）
-    }, view === 'grid' || view === 0 ? AUTO_COLLAPSE_MS : SHELF_COLLAPSE_MS)
-  }, [clearCollapseTimer, view])
-
   const toggle = useCallback(() => {
     setExpanded((prev) => {
       const next = !prev
-      if (next) {
-        clearCollapseTimer()
-      } else {
-        scheduleCollapse()
-      }
+      if (next) clearCollapseTimer()
       return next
     })
-  }, [clearCollapseTimer, scheduleCollapse])
+  }, [clearCollapseTimer])
 
   // 开心事件：勾掉待办、拖文件进岛 → 岛仔开心 1.8s
   const pulseHappy = useCallback(() => {
@@ -5278,9 +5239,9 @@ export default function App(): React.JSX.Element {
     clearCollapseTimer()
   }
 
+  // SPEC-island-stay-expanded：展开态鼠标移开不收起，只记录 hover 状态。
   const onLeave = (): void => {
     hoverRef.current = false
-    if (expanded) scheduleCollapse()
   }
 
   // 拖文件悬停在岛上（含收起态）：通知主进程放大窗口，切到置物架页，暂停收回。
@@ -5328,12 +5289,11 @@ export default function App(): React.JSX.Element {
           return
         }
         setExpanded(false)
-        scheduleCollapse()
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [expanded, scheduleCollapse, gridEdit])
+  }, [expanded, gridEdit])
 
   // 收起岛或离开网格时退出编辑态：下次展开/回到网格从普通状态开始
   useEffect(() => {
@@ -5485,11 +5445,26 @@ export default function App(): React.JSX.Element {
       }
       img.src = url
     }
-    /** 拉一次底图；返回是否拿到（没拿到就早点重试——启动初期窗口还没 show 时会返回 null） */
+    /**
+     * 拉一次底图；返回是否拿到（没拿到就早点重试——启动初期窗口还没 show 时会返回 null）。
+     * IPC 外包 4s 超时（SPEC-backdrop-no-freeze）：主进程抓屏若挂死，这个 Promise 永不落地，
+     * 下面的循环就再也排不出下一拍，底图会永久停在旧帧——用户看到的「等了很久还是蓝的」。
+     */
     const pull = (): Promise<boolean> => {
       if (document.hidden) return Promise.resolve(false)
-      return window.island
-        .islandBackdrop()
+      return new Promise<string | null>((resolve) => {
+        const t = window.setTimeout(() => resolve(null), 4000)
+        window.island.islandBackdrop().then(
+          (url) => {
+            window.clearTimeout(t)
+            resolve(url)
+          },
+          () => {
+            window.clearTimeout(t)
+            resolve(null)
+          }
+        )
+      })
         .then((url) => {
           if (alive && url) {
             setBackdrop(url)
@@ -6030,9 +6005,7 @@ export default function App(): React.JSX.Element {
     const from = d.page
     const sameSlot = slot === d.fromSlot
     endGridDrag()
-    // 拖动期间 mouseleave 排的收起被 scheduleCollapse 主动放弃了（拖动中不收起），
-    // 这里补排一次：否则用户把卡拖到岛外松手后，岛会一直摊着不收。
-    if (!hoverRef.current) scheduleCollapse()
+    // 拖到岛外松手也不收起（SPEC-island-stay-expanded）：展开态只由失焦与 Esc 收起。
     // 拖动结束后浏览器仍会派发一次 click：吞掉它，否则会打开组件页。
     // （endGridDrag 里已经设过一次，这里不用重复——它同一个事件循环内仍然有效。）
     if (sameSlot) return
@@ -6375,7 +6348,6 @@ export default function App(): React.JSX.Element {
         onDrop={(e) => {
           onDropRoot(e)
           onDragLeaveRoot()
-          scheduleCollapse()
           if (!shelfDraggingRef.current && e.dataTransfer.files.length) pulseHappy()
         }}
         onClick={() => {
