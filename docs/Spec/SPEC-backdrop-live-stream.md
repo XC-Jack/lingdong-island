@@ -141,3 +141,30 @@
 `.tmp/probe-live-fallback.mjs`（注入 `getUserMedia` 拒绝）：canvas `visibility:hidden`、
 `div.island-backdrop` 带背景图、`has-backdrop` 存在，兜底路径未被常驻 canvas 破坏。
 **未验证**：一次切换过程中恰好断流的叠加情况（`ended` 回退只做了单路径验证）。
+
+## 九、补验：非 100% 缩放下采样列错位（2026-11-29，已修）
+
+**来源**：独立验收前的边角补验。用 `--force-device-scale-factor=1.5` 强制 150% 缩放，
+核对渲染层坐标单位与抓屏视频像素单位是否一致。
+
+**结论 [实测]**：旧公式有一处真实错位。
+- `window.screenX / outerWidth` 是 **DIP**，`displayBounds` 也是 **DIP**，而桌面捕获视频是
+  **物理像素**。旧代码 `physW = displayBounds.width * scaleFactor` 后再 `kx = videoWidth / physW`，
+  在视频恰为物理尺寸时 `kx = 1`，等于把 DIP 当物理用，采样列落到岛左侧很远。
+- 150% 实测（窗口物理左边界 854，视频 1280×720，`displayBounds` 853×480 DIP）：
+  旧代码算出 `leftX ≈ 567`（物理），偏左约 286px。
+- **黑带对照**：屏幕左侧物理 500~700 放一条黑色竖带，岛左侧其余为白色。
+  旧构建（安装版 0.6.9）canvas 中心 `[71,71,71]`（采到了黑带）；
+  修复后同一场景 `[255,255,255]`（采样列回到岛右侧的白色区域）。同一 CDP 脚本对两个构建各跑一次。
+
+**改法**：`kx = video.videoWidth / displayBounds.width`、`ky = video.videoHeight / displayBounds.height`，
+不再把 `scaleFactor` 算进分母；100% 时数值与旧公式完全一致（`kx = 1`），非 100% 时正确换算。
+只改渲染层绘制循环，快照兜底路径本来就按 `dip * sf * ratio` 换算，无此问题。
+
+**回归**
+- 新增 `scripts/verify-backdrop-scale.mjs`：直接从 `App.tsx` 抽取换算源码执行，
+  覆盖 100% / 150%（视频物理像素与 DIP 尺寸两种）/ 副屏负坐标 / 四边钳制，**7/7 通过**。
+- `npm run typecheck` EXIT=0；100% 下复跑白窗探针（展开全程无黑帧）、切皮肤探针
+  （暗→透明 116ms、纯黑→透明 20ms、亮→透明 44ms，像素连续）。
+- **未验证**：真多显示器（本机单屏），只在数学层覆盖负坐标；系统缩放由启动参数强制，
+  没改真实显示设置后重登。

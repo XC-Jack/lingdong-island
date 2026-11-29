@@ -5676,10 +5676,14 @@ export default function App(): React.JSX.Element {
     const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, v))
     const draw = (): void => {
       if (!alive || video.readyState < 2 || !video.videoWidth) return
-      const physW = meta.displayBounds.width * meta.scaleFactor || 1
-      const physH = meta.displayBounds.height * meta.scaleFactor || 1
-      const kx = video.videoWidth / physW
-      const ky = video.videoHeight / physH
+      // window.screenX / outerWidth 与 displayBounds 都是 DIP（CSS 像素），video 是物理像素。
+      // 所以「视频 px / DIP」= videoWidth / displayBounds.width，不能再乘 scaleFactor
+      // （旧写法把它算进分母，在 100% 时恰好等于 1，非 100% 缩放会把采样列算到岛左侧很远处；
+      //  2026-11-29 补验时用 --force-device-scale-factor=1.5 实测确认）。
+      const dipW = meta.displayBounds.width || 1
+      const dipH = meta.displayBounds.height || 1
+      const kx = video.videoWidth / dipW
+      const ky = video.videoHeight / dipH
       const winX = (window.screenX - meta.displayBounds.x) * kx
       const winY = (window.screenY - meta.displayBounds.y) * ky
       const winW = window.outerWidth * kx
