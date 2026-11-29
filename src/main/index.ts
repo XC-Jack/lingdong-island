@@ -1032,7 +1032,9 @@ ipcMain.handle('island:backdrop', async (): Promise<string | null> => {
   // 无关（0.35/0.15/0.08 三档都是 300±5ms）。CDP 逐帧实测：渲染层展开态每 1.5s 拉一次，
   // 每次都在屏幕上冻出 320~365ms 的空档——用户说的「还是卡」就是它。
   // 现在补间之外再加一道「最近 1s 动过窗口就拒绝」，并由渲染层改成「停手 2.5s 才拉」。
-  if (tweenTimer || morphTimer || Date.now() - lastBoundsChangeAt < 1000) return null
+  // 尺寸闸门 1000ms → 150ms（2026-11-29）：动画本身（补间 220ms / 形态补间）由上面两个 timer
+  // 挡住，动画结束后 150ms 足够让首帧落地；原来的 1s 让「展开后底图换新」多了一秒空窗。
+  if (tweenTimer || morphTimer || Date.now() - lastBoundsChangeAt < 150) return null
   backdropBusy = true
   backdropStartedAt = Date.now()
   const seq = ++backdropSeq

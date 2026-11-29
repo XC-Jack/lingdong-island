@@ -4197,7 +4197,12 @@ export default function App(): React.JSX.Element {
   // 除了写 <html data-theme>，还留一份 state 给「真透视」抓屏循环判条件。
   const [islandTheme, setIslandTheme] = useState<IslandTheme>('glass-light')
   // 岛背后的桌面底图（data URL，只在内存里）。两套玻璃主题都需要，换到纯黑极简立刻清空。
-  const [backdrop, setBackdrop] = useState<string | null>(null)
+  /**
+   * 真透视底图 + 它是哪一「形态」抓的（SPEC-backdrop-refresh-fast 2026-11-29 修订）。
+   * 收起态抓的是屏幕顶部一条窄图，展开后直接拉满会把整块玻璃染成那条图的颜色
+   * （用户看到的「窗口是黑的、岛是蓝的」就是这个）；形态对不上时宁可先不显示。
+   */
+  const [backdrop, setBackdrop] = useState<{ url: string; open: boolean } | null>(null)
   // 底图亮度档（0~1，2026-11-25）：`--island-lit`，让暗色玻璃在亮背景上自动加深。
   const [backdropLit, setBackdropLit] = useState(0)
   const [now, setNow] = useState(() => new Date())
@@ -5474,7 +5479,7 @@ export default function App(): React.JSX.Element {
       })
         .then((url) => {
           if (alive && url) {
-            setBackdrop(url)
+            setBackdrop({ url, open: expanded })
             measure(url)
           }
           return !!url
@@ -5490,7 +5495,7 @@ export default function App(): React.JSX.Element {
     // 展开/收起/切页动画仍由主进程的补间闸门拒绝，不受影响。
     const POINTER_QUIET_MS = 1000
     const KEY_QUIET_MS = 2500
-    const RETRY_MS = 400
+    const RETRY_MS = 300
     const REFRESH_MS = expanded ? 400 : 2000
     const tick = (): void => {
       const now = performance.now()
@@ -5499,16 +5504,21 @@ export default function App(): React.JSX.Element {
         KEY_QUIET_MS - (now - lastKeyAtRef.current)
       )
       if (document.hidden || quietLeft > 0) {
-        timer = window.setTimeout(tick, document.hidden ? 1200 : RETRY_MS)
+        // 隐藏（避让/摸边未显示）期间也要短间隔探：一显示就抓，别等 1 秒以上
+        timer = window.setTimeout(tick, document.hidden ? RETRY_MS : Math.min(RETRY_MS, quietLeft))
         return
       }
       void pull().then((ok) => {
         if (!alive) return
-        timer = window.setTimeout(tick, ok ? REFRESH_MS : 1500)
+        // 失败多半是主进程「刚变过窗口尺寸」的闸门挡住了：很快重试，别等 1.5 秒
+        timer = window.setTimeout(tick, ok ? REFRESH_MS : RETRY_MS)
       })
     }
-    // 刚启动/刚展开先等入场动画与首帧落定，别一上来就冻一下。
-    timer = window.setTimeout(tick, expanded ? 1200 : 3000)
+    // 2026-11-29：原来这里等 1.2s（展开）/ 3s（收起）才抓第一拍。避让模式下岛是
+    // 「摸边显示几秒就回隐」，每次重新显示都从 0 开始等，加上主进程 1s 尺寸闸门，
+    // 展开后能有近 3 秒显示的是收起态那条窄图拉满（用户看到的「整块蓝」就是这么来的）。
+    // 现在立刻试第一拍：动画期间由主进程闸门拒绝，被拒 300ms 后马上再试。
+    timer = window.setTimeout(tick, 120)
     return () => {
       alive = false
       if (timer) window.clearTimeout(timer)
@@ -6334,6 +6344,10 @@ export default function App(): React.JSX.Element {
     }
   }
 
+  // 形态对不上的旧图不显示：收起态那条窄图铺到展开态上，会把整块玻璃染成它那一行的颜色
+  // （2026-11-29 用户截图「下面明明是黑的、岛还是蓝的」）。等新形态的第一拍到了再挂回来。
+  const shownBackdrop = backdrop && backdrop.open === expanded ? backdrop.url : null
+
   return (
     <div className="app">
       <div
@@ -6343,7 +6357,7 @@ export default function App(): React.JSX.Element {
           navSnap ? 'nav-snap' : ''
         } ${
           entrance ? `island-anim-${entrance}` : ''
-        } ${entrance === 'open' ? 'island-entrance' : ''} ${backdrop ? 'has-backdrop' : ''}`}
+        } ${entrance === 'open' ? 'island-entrance' : ''} ${shownBackdrop ? 'has-backdrop' : ''}`}
         // 亮背景加深系数（2026-11-25）：只有暗色玻璃主题用到，其它主题的 CSS 不引用这个变量
         style={{ '--island-lit': String(backdropLit) } as React.CSSProperties}
         ref={islandRef}
@@ -6393,11 +6407,11 @@ export default function App(): React.JSX.Element {
         {/* 真透视底图（SPEC-island-themes 第二轮）：截图 + 同款 veil，两层都在 z-index:-1，
             压在岛体背景之上、内容之下（见 styles.css 的 .island-backdrop 段）。
             没有底图时这两层不存在，岛体自己就是静态的 veil。 */}
-        {backdrop && (
+        {shownBackdrop && (
           <>
             <div
               className="island-backdrop"
-              style={{ backgroundImage: `url(${backdrop})` }}
+              style={{ backgroundImage: `url(${shownBackdrop})` }}
               aria-hidden="true"
             />
             <div className="island-veil" aria-hidden="true" />
