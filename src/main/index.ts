@@ -177,7 +177,9 @@ function buildAppMenu(): Menu {
       : {
           label: '让桌宠出岛…',
           click: () => {
-            patchPrefs({ petMode: 'window' })
+            // SPEC-pet-out-mode（2026-11-29）：出岛方式由设置页单独选择，
+            // 早先写死 window 导致「回岛后再出岛，自由走动变回独立窗口」（用户报障）。
+            patchPrefs({ petMode: getPrefs().petOutMode ?? 'window' })
           }
         },
     { type: 'separator' },

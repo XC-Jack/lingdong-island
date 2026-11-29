@@ -4,7 +4,7 @@
  *
  * P1  默认没有 petMode → 不出宠物窗口，岛里岛仔照常（.collapsed-pet 计数 1）
  * P2  设置页「独立小窗口」不再是禁用态，也没有「还没做」标签
- * P3  点它 → prefs.json 落盘 petMode=window
+ * P3  点它 → 只落盘 petOutMode=window，宠物仍在岛里；再点「让桌宠出岛」才按 window 出去
  * P4  → 出现一个 URL 含 pet.html 的渲染进程
  * P5  → 岛里 .collapsed-pet 计数变 0（它出门了，不能出现两只）
  * P6  → 宠物窗口里 .pet-wrap 的 data-pet-size=full，渲染宽度 > 100
@@ -15,8 +15,8 @@
  * P11 prefs 里写屏幕外坐标 → 重启后 clamp 回「桌宠图片可见」范围（不会「丢了找不回来」）；
  *      两种模式统一边界后（用户 m02392「两个统一，都可以碰边」），独立小窗口也能
  *      贴到屏幕边：重启落点 = 图片正好贴住工作区边，真拖一次也能拖到边
- * P12 切回「只在岛里」→ 宠物窗口消失、岛里岛仔回来、petMode 落盘 island
- * P13 「自由走动」已放开：点它落盘 petMode=free、开宠物窗口、窗口在二维里自己移动
+ * P12 「让桌宠回到岛里」→ 宠物窗口消失、岛里岛仔回来、petMode 落盘 island、petOutMode 保留
+ * P13 「自由走动」：点它只落盘 petOutMode=free，不立刻出去；再点「让桌宠出岛」才开宠物窗口、窗口在二维里自己移动
  *      （横向+纵向都有）、方向→视图映射正确、尺寸不漂移、按「桌宠图片」留白放宽
  *      边界且运行时真能贴到屏幕边（用户 m02126 反馈「贴边不行」后改成首段朝最近边贴住，
  *      m02689 反馈「一直绕屏幕走没变化」后首段之后改随机漫步，首段贴边语义保留）；
@@ -186,6 +186,23 @@ async function petBounds() {
   })()`))
 }
 
+/**
+ * 等主进程能按 pet.html 认出宠物窗口。
+ *
+ * CDP 的 target 在窗口创建后立刻就有，但 `webContents.getURL()` 要等 load 完才有值；
+ * 刚重启时直接 petBounds() 会读到 none（P11 首跑就栽在这，与功能无关）。
+ */
+async function waitPetBounds({ timeoutMs = 15000, gapMs = 100 } = {}) {
+  const t0 = Date.now()
+  let last = { none: true }
+  while (Date.now() - t0 < timeoutMs) {
+    last = await petBounds()
+    if (!last.none) return last
+    await sleep(gapMs)
+  }
+  return last
+}
+
 /** 主显示器工作区 */
 async function workArea() {
   return JSON.parse(await mainEval(
@@ -271,6 +288,28 @@ async function stopApp(child) {
 }
 
 const readPrefs = () => JSON.parse(readFileSync(PREFS, 'utf8'))
+
+/**
+ * 模拟托盘 / 岛内右键的「让桌宠出岛」。
+ *
+ * 菜单是系统原生 popup，e2e 点不到（见 P9g 的说明），所以走它同一条落地路径：
+ * 主进程那边是 `patchPrefs({ petMode: getPrefs().petOutMode ?? 'window' })`，
+ * 渲染层的 `prefsSet` 进的是同一个 applyPatch，行为等价。
+ */
+async function petOutByPref() {
+  const mode = readPrefs().petOutMode ?? 'window'
+  await islandEval(`window.island.prefsSet({ petMode: ${JSON.stringify(mode)} }).then(() => 'ok')`)
+  await waitForPrefs((p) => p.petMode === mode, 8000, `落盘 petMode=${mode}`)
+  await waitForTarget('pet', true, 15000, '宠物窗口出现')
+  return mode
+}
+
+/** 模拟「让桌宠回到岛里」 */
+async function petBackToIsland() {
+  await islandEval(`window.island.prefsSet({ petMode: 'island' }).then(() => 'ok')`)
+  await waitForPrefs((p) => p.petMode === 'island', 8000, '落盘 petMode=island')
+  await waitForTarget('pet', false, 10000, '宠物窗口关闭')
+}
 function writePrefs(extra = {}) {
   writeFileSync(PREFS, JSON.stringify({
     musicIntro: true,
@@ -371,13 +410,20 @@ try {
       free.disabled === false && free.soon === false, JSON.stringify(free))
   }
 
-  // ========== P3–P8 切到独立小窗口 ==========
+  // ========== P3–P8 选「独立小窗口」再出岛 ==========
   {
+    // SPEC-pet-out-mode（2026-11-29）：设置页只选出岛方式，不立刻出岛。
     await settingsEval(`(document.querySelector('.pet-set-mode[data-mode="window"]').click(), 'ok')`)
-    await waitForPrefs((p) => p.petMode === 'window', 8000, '落盘 petMode=window')
-    ok('P3 点「独立小窗口」后 prefs.json 落盘 petMode=window', true)
+    await waitForPrefs((p) => p.petOutMode === 'window', 8000, '落盘 petOutMode=window')
+    ok('P3a 点「独立小窗口」后落盘 petOutMode=window', true)
+    ok('P3b 选完没有立刻出岛（宠物仍在岛里）',
+      (await hasTarget('pet')) === false && (await waitIslandPetCount(1)) === 1,
+      JSON.stringify({ petTarget: await hasTarget('pet'), islandPet: await waitIslandPetCount(1) }))
 
-    await waitForTarget('pet', true, 15000, '宠物窗口出现')
+    const outMode = await petOutByPref()
+    ok('P3c 点「让桌宠出岛」后按设置方式出岛（petMode=petOutMode）', outMode === 'window',
+      `实际 ${outMode}`)
+
     ok('P4 出现 URL 含 pet.html 的渲染进程', true)
     // 验收条件 2 的后半句：岛不能因为开了宠物窗口就没了
     ok('P4b 岛窗口仍在（两个窗口共存，不是替换）', await hasTarget('island'), '岛 target 不见了')
@@ -774,12 +820,18 @@ try {
       //   2. 行为断言：直接走 patchPrefs 的同一路径，确认切过去窗口真的开/关
       //      （P5 / P12 已经在测，这里只补「菜单那一层没接错」）。
       const menuSrc = readFileSync(join(ROOT, 'src', 'main', 'index.ts'), 'utf8')
-      const hasOutItem = menuSrc.includes("label: '让桌宠出岛…'") && menuSrc.includes("patchPrefs({ petMode: 'window' })")
+      // SPEC-pet-out-mode（2026-11-29）：出岛不再写死 window，按设置页选的 petOutMode 出去。
+      const hasOutItem =
+        menuSrc.includes("label: '让桌宠出岛…'") &&
+        menuSrc.includes("patchPrefs({ petMode: getPrefs().petOutMode ?? 'window' })")
       const hasBackItem = menuSrc.includes("label: '让桌宠回到岛里'") && menuSrc.includes("patchPrefs({ petMode: 'island' })")
-      ok('P9g-1 右键菜单有「让桌宠出岛…」且它把 petMode 写成 window', hasOutItem,
+      ok('P9g-1 右键菜单有「让桌宠出岛…」且它按 petOutMode 出岛', hasOutItem,
         '菜单项与 patchPrefs 调用必须成对出现，只加标签不接线等于没做')
       ok('P9g-2 右键菜单有「让桌宠回到岛里」且它把 petMode 写成 island', hasBackItem,
         '已经出去了就该显示收回，一个开关比两个入口省事')
+      const petSectionSrc = readFileSync(join(ROOT, 'src', 'renderer', 'src', 'settings', 'DeskPetSection.tsx'), 'utf8')
+      ok('P9g-3 设置页只写 petOutMode，不再直接改 petMode',
+        petSectionSrc.includes('prefsSet({ petOutMode: m })') && !petSectionSrc.includes('prefsSet({ petMode:'))
 
       // ========== P9h 点一下播「大笑」动作（SPEC-deskpet-action，2026-11-12 第五轮）==========
       //
@@ -1309,7 +1361,7 @@ try {
     await stopApp(child)
     child = await startApp()
     await waitForTarget('pet', true, 15000, '重启后宠物窗口出现')
-    const b = await petBounds()
+    const b = await waitPetBounds()
     ok('P10 重启后宠物窗口出现在上次拖到的位置（±2px）',
       !b.none && Math.abs(b.x - recorded.x) <= 2 && Math.abs(b.y - recorded.y) <= 2,
       JSON.stringify({ recorded, bounds: b }))
@@ -1323,7 +1375,7 @@ try {
     writePrefs({ petMode: 'window', petWindowPos: { x: -5000, y: -5000 } })
     child = await startApp()
     await waitForTarget('pet', true, 15000, '重启后宠物窗口出现')
-    const b = await petBounds()
+    const b = await waitPetBounds()
     area = await workArea()
     // 用户 m02392「两个统一，都可以碰边」后，clampPetPos 与 walkLimits 共用
     // prefsStore.ts 的 PET_IMG_PAD_X=45 / PET_IMG_PAD_Y=42：屏幕外坐标会被拉到
@@ -1367,34 +1419,39 @@ try {
         el.dispatchEvent(new PointerEvent('pointerup',{bubbles:true,button:0,pointerId:9,isPrimary:true,screenX:600}));
         return 'ok'
       })()`)
+      // 判据放宽到「明显越过工作区左缘」而不是精确 -45：
+      // 拖动循环跟的是**物理光标**，人手碰一下鼠标就会让窗口平移几像素；
+      // 旧「整窗可见」边界会把它精确拉回 area.x(0)，所以 -10 足以区分两种实现。
       ok('P11c 独立小窗口拖动时也能贴到屏幕边（与自由走动同一套图片边界，不会被拉回整窗可见）',
-        !dragged.none && dragged.x <= area.x - 45 + 3,
+        !dragged.none && dragged.x < area.x - 10,
         JSON.stringify({ dragged, expectX: area.x - 45, workArea: area }))
     }
   }
 
-  // ========== P12 切回「只在岛里」 ==========
+  // ========== P12 「让桌宠回到岛里」（设置页不再有「只在岛里」按钮） ==========
   {
-    await openSettings('pet', `!!document.querySelector('.pet-set-mode[data-mode="island"]')`)
-    await settingsEval(`(document.querySelector('.pet-set-mode[data-mode="island"]').click(), 'ok')`)
-    await waitForPrefs((p) => p.petMode === 'island', 8000, '落盘 petMode=island')
-    ok('P12a 切回「只在岛里」后 petMode 落盘 island', true)
-
-    await waitForTarget('pet', false, 10000, '宠物窗口关闭')
-    ok('P12b 宠物窗口关掉了', true)
+    await petBackToIsland()
+    ok('P12a 回岛后 petMode 落盘 island', true)
+    ok('P12b 宠物窗口关掉了', (await hasTarget('pet')) === false)
+    ok('P12c 出岛方式记忆还在（petOutMode 没被回岛清掉）',
+      readPrefs().petOutMode === 'window', `实际 ${JSON.stringify(readPrefs().petOutMode)}`)
 
     const count = await waitIslandPetCount(1)
-    ok('P12c 岛里的岛仔回来了', count === 1, `实际 ${count}`)
+    ok('P12d 岛里的岛仔回来了', count === 1, `实际 ${count}`)
   }
 
   // ========== P13 自由走动（SPEC-deskpet-walk / SPEC-deskpet-walk-polish / SPEC-deskpet-walk-roam） ==========
   {
+    await openSettings('pet', `!!document.querySelector('.pet-set-mode[data-mode="free"]')`)
     await settingsEval(`(document.querySelector('.pet-set-mode[data-mode="free"]').click(), 'ok')`)
-    await waitForPrefs((p) => p.petMode === 'free', 8000, '落盘 petMode=free')
-    ok('P13a 点「自由走动」落盘 petMode=free', true)
+    await waitForPrefs((p) => p.petOutMode === 'free', 8000, '落盘 petOutMode=free')
+    ok('P13a 点「自由走动」只落盘 petOutMode=free', true)
+    ok('P13a2 选完没有立刻出岛', (await hasTarget('pet')) === false)
 
-    await waitForTarget('pet', true, 15000, '宠物窗口出现')
-    ok('P13b free 模式开了独立宠物窗口', true)
+    const outMode = await petOutByPref()
+    ok('P13b 出岛按设置方式 free 出来（回岛后再出岛不会变回独立窗口）', outMode === 'free',
+      `实际 ${outMode}`)
+    ok('P13b2 free 模式开了独立宠物窗口', true)
 
     // 等窗口 bounds 能读到（target 存在 ≠ 页面加载完），再量走动前后的坐标。
     let b0 = null
@@ -1577,19 +1634,17 @@ try {
         `diagonal=${diagonal} interior=${interior}`)
     }
 
-    // 切回 island：关掉宠物窗口，保证 P14「窗口现在关着」的前提成立。
-    await settingsEval(`(document.querySelector('.pet-set-mode[data-mode="island"]').click(), 'ok')`)
-    await waitForPrefs((p) => p.petMode === 'island', 8000, '落盘 petMode=island')
-    await waitForTarget('pet', false, 10000, '宠物窗口关闭')
-    ok('P13h 切回「只在岛里」后宠物窗口关掉、走动停止', true)
+    // 收回岛里：关掉宠物窗口，保证 P14「窗口现在关着」的前提成立。
+    await petBackToIsland()
+    ok('P13h 收回岛里后宠物窗口关掉、走动停止', true)
   }
 
   // ========== P14 窗口属性：不进任务栏、置顶（验收条件 3） ==========
   {
-    // 宠物窗口现在关着（P12 切回 island 了），先放出去
+    // 宠物窗口现在关着（P13h 收回了），选出岛方式再放出去
     await settingsEval(`(document.querySelector('.pet-set-mode[data-mode="window"]').click(), 'ok')`)
-    await waitForPrefs((p) => p.petMode === 'window', 8000, '落盘 petMode=window')
-    await waitForTarget('pet', true, 15000, '宠物窗口出现')
+    await waitForPrefs((p) => p.petOutMode === 'window', 8000, '落盘 petOutMode=window')
+    await petOutByPref()
     // CDP 的 target 在 loadURL 之前就存在了，此时 webContents.getURL() 还是空串，
     // 按 URL 找窗口会找不到（实测第一次就栽在这）。等到窗口真的 show 出来再说：
     // showInactive() 挂在 ready-to-show 上，光能读到 bounds 时可能还没显示

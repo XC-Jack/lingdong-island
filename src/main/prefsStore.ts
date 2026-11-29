@@ -1,13 +1,14 @@
 import { app, BrowserWindow, ipcMain, screen } from 'electron'
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { AVOID_MODES, CLOCK_FORMATS, ISLAND_THEMES, PET_MODES, PET_SKIN_IDS, SHORTCUT_PAGES } from '../shared/types'
+import { AVOID_MODES, CLOCK_FORMATS, ISLAND_THEMES, PET_MODES, PET_OUT_MODES, PET_SKIN_IDS, SHORTCUT_PAGES } from '../shared/types'
 import type {
   AvoidMode,
   ClockFormat,
   IslandTheme,
   NeteaseCdpMode,
   PetMode,
+  PetOutMode,
   PetSkinId,
   PetWindowPos,
   ShortcutMap,
@@ -51,6 +52,11 @@ interface PrefsShape {
   petSkin?: PetSkinId
   /** 桌宠出现模式（SPEC-deskpet-skin）。缺失 = `island`（只在岛里，现有行为） */
   petMode?: PetMode
+  /**
+   * 出岛方式（SPEC-pet-out-mode，2026-11-29）。缺失时按当前 `petMode` 推导：
+   * 正在自由走动 → `free`，其余 → `window`。设置页只改这个值，不改变宠物当前状态。
+   */
+  petOutMode?: PetOutMode
   /**
    * 桌宠独立小窗口的位置（SPEC-deskpet-out）。缺失 = 首次出现时给默认位置（右下角）。
    * 只记坐标不记显示器，越界时由 `clampPetPos` 拉回工作区。
@@ -194,6 +200,13 @@ function normalizePetSkin(v: unknown): PetSkinId | undefined {
 function normalizePetMode(v: unknown): PetMode | undefined {
   return typeof v === 'string' && (PET_MODES as readonly string[]).includes(v)
     ? (v as PetMode)
+    : undefined
+}
+
+/** 校验出岛方式（SPEC-pet-out-mode）：只有 window / free */
+function normalizePetOutMode(v: unknown): PetOutMode | undefined {
+  return typeof v === 'string' && (PET_OUT_MODES as readonly string[]).includes(v)
+    ? (v as PetOutMode)
     : undefined
 }
 
@@ -388,6 +401,9 @@ function load(): PrefsShape {
     if (ps) out.petSkin = ps
     const pm = normalizePetMode(parsed.petMode)
     if (pm) out.petMode = pm
+    // 出岛方式（SPEC-pet-out-mode）：缺失时按升级前的实际状态推导一次，
+    // 老用户「正在自由走动」就继续用 free，其余默认独立窗口。
+    out.petOutMode = normalizePetOutMode(parsed.petOutMode) ?? (pm === 'free' ? 'free' : 'window')
     const pw = normalizePetWindowPos(parsed.petWindowPos)
     if (pw) out.petWindowPos = pw
     const am = normalizeAvoidMode(parsed.avoidMode)
@@ -524,7 +540,7 @@ function applyPatch(payload: unknown): PrefsShape | null {
   const data = load()
   // 快照一份用于事后比较（load() 每次返回新对象，直接引用会被后续赋值改掉）
   const before = JSON.stringify(data)
-  const { pagesCustom, shelfView, musicIntro, noteIntro, petSkin, petMode, petWindowPos, avoidMode, neteaseCdpMode, clockFormat, islandTheme, shortcuts, widgetSizes, desktopLyricEnabled, collapsedLyric, musicSourcePin, musicKnownPlayers } =
+  const { pagesCustom, shelfView, musicIntro, noteIntro, petSkin, petMode, petOutMode, petWindowPos, avoidMode, neteaseCdpMode, clockFormat, islandTheme, shortcuts, widgetSizes, desktopLyricEnabled, collapsedLyric, musicSourcePin, musicKnownPlayers } =
     (payload ?? {}) as {
       pagesCustom?: unknown
       shelfView?: unknown
@@ -532,6 +548,7 @@ function applyPatch(payload: unknown): PrefsShape | null {
       noteIntro?: unknown
       petSkin?: unknown
       petMode?: unknown
+      petOutMode?: unknown
       petWindowPos?: unknown
       avoidMode?: unknown
       neteaseCdpMode?: unknown
@@ -564,6 +581,9 @@ function applyPatch(payload: unknown): PrefsShape | null {
   const pm = normalizePetMode(petMode)
   if (pm) data.petMode = pm
   else if (petMode !== undefined) delete data.petMode
+  const pom = normalizePetOutMode(petOutMode)
+  if (pom) data.petOutMode = pom
+  else if (petOutMode !== undefined) delete data.petOutMode
   const pw = normalizePetWindowPos(petWindowPos)
   if (pw) data.petWindowPos = pw
   else if (petWindowPos !== undefined) delete data.petWindowPos
