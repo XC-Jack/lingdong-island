@@ -13,7 +13,7 @@
 // N12 页面管理里能取消随手记页；重启不复活（noteIntro 挡住重复补入）
 // 用法：node scripts/e2e-notes.mjs（需先 npm run build；CDP 端口 9321）
 // 数据隔离：isolate-userdata.mjs 把 userData 指到 .tmp/e2e-userdata
-import { spawn, USER_DATA } from './isolate-userdata.mjs'
+import { execFileSync, spawn, USER_DATA } from './isolate-userdata.mjs'
 import { readFileSync, writeFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -66,6 +66,43 @@ function cdp(wsUrl, expression, awaitPromise = false) {
     }
     ws.onerror = () => { clearTimeout(timer); reject(new Error('ws error')) }
   })
+}
+
+// N13 用系统级 keybd_event 触发 Ctrl+Alt+N（Electron globalShortcut 走 RegisterHotKey，
+// 只有真实的键盘输入才会产生 WM_HOTKEY；CDP 的合成按键到不了主进程）。
+/** 系统级按 Ctrl+Alt+<主键>（默认 N=0x4E；改键用例传 M=0x4D） */
+function hotkeyPs(mainVk) {
+  return `Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public class QuickNoteKey {
+  [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
+}
+'@
+[QuickNoteKey]::keybd_event(0x11,0,0,[UIntPtr]::Zero)
+[QuickNoteKey]::keybd_event(0x12,0,0,[UIntPtr]::Zero)
+[QuickNoteKey]::keybd_event(0x${mainVk.toString(16).toUpperCase()},0,0,[UIntPtr]::Zero)
+Start-Sleep -Milliseconds 120
+[QuickNoteKey]::keybd_event(0x${mainVk.toString(16).toUpperCase()},0,2,[UIntPtr]::Zero)
+[QuickNoteKey]::keybd_event(0x12,0,2,[UIntPtr]::Zero)
+[QuickNoteKey]::keybd_event(0x11,0,2,[UIntPtr]::Zero)`
+}
+
+function pressHotkey(mainVk = 0x4e) {
+  try {
+    execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', hotkeyPs(mainVk)], {
+      windowsHide: true,
+      stdio: 'ignore'
+    })
+    return true
+  } catch (e) {
+    fail('N13 快捷键模拟失败：' + (e?.message ?? e))
+    return false
+  }
+}
+
+function pressQuickHotkey() {
+  return pressHotkey(0x4e)
 }
 
 const env = { ...process.env }
@@ -194,6 +231,13 @@ try {
   {
     await cdp(wsUrl, `document.querySelector('.note-sticky')?.click(); true`)
     await sleep(400)
+    // 2026-11-28 用户「标签不要一打开，字体就是全选状态」：打开已有便签只落光标在末尾
+    const sel = await cdp(wsUrl, `(() => {
+      const el = document.querySelector('.note-editor-input')
+      return el ? { s: el.selectionStart, e: el.selectionEnd, len: el.value.length } : null
+    })()`)
+    ok('N5a0 打开已有便签不全选（光标在末尾）',
+      !!sel && sel.s === sel.len && sel.e === sel.len, JSON.stringify(sel))
     await cdp(wsUrl, `document.querySelector('.note-editor-del')?.click(); true`)
     await sleep(600)
     const items = await cdp(wsUrl, `document.querySelectorAll('.note-sticky').length`)
@@ -476,7 +520,7 @@ try {
     const stillWall = await cdp(wsUrl, `!document.querySelector('.note-editor-input')`)
     ok('N10j Shift+回车不进入编辑页', stillWall === true)
 
-    // 自绘光标：聚焦且无选区时应显示 3px 竖条
+    // 原生光标（SPEC-native-caret-shortcut-setting）：不再叠自绘竖条，caret-color 不是透明
     await cdp(wsUrl, `(() => {
       const el = document.querySelector('.note-input')
       el.focus()
@@ -488,13 +532,15 @@ try {
     })()`)
     await sleep(300)
     const caretMeta = await cdp(wsUrl, `(() => {
-      const b = document.querySelector('.note-caret-bar')
-      if (!b) return null
-      const r = b.getBoundingClientRect()
-      return { display: getComputedStyle(b).display, w: Math.round(r.width * 100) / 100, h: Math.round(r.height * 100) / 100 }
+      const el = document.querySelector('.note-input')
+      return {
+        caret: getComputedStyle(el).caretColor,
+        bar: !!document.querySelector('.note-caret-bar'),
+        mirror: !!document.querySelector('.note-caret-mirror')
+      }
     })()`)
-    ok('N10k 自绘光标显示且为 3px 竖条',
-      !!caretMeta && caretMeta.display !== 'none' && caretMeta.w >= 1 && caretMeta.h >= 8,
+    ok('N10k 使用原生光标（无自绘竖条、caret 非透明）',
+      !!caretMeta && caretMeta.bar === false && caretMeta.mirror === false && caretMeta.caret !== 'transparent',
       JSON.stringify(caretMeta))
 
     // 清空输入并失焦，避免过滤影响后面的右键菜单用例
@@ -571,6 +617,144 @@ try {
     ok('N11e 菜单编辑进入编辑页', editor === true)
     await cdp(wsUrl, `document.querySelector('.note-editor-back')?.click(); true`)
     await sleep(350)
+  }
+
+  // ===== N13 全局快捷键 Ctrl+Alt+N 呼出随手记 =====
+  {
+    const startupLogFile = join(USER_DATA, 'startup.log')
+    const log = existsSync(startupLogFile) ? readFileSync(startupLogFile, 'utf8') : ''
+    ok('N13a 启动日志确认随手记快捷键注册成功', log.includes('shortcut notes registered'), log.slice(-300))
+
+    // 先收起：Esc 直接收起岛（window 监听，不受输入框 stopPropagation 影响）
+    await cdp(wsUrl, `window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); true`)
+    await sleep(700)
+    const collapsed = await cdp(wsUrl, `!document.querySelector('.island')?.classList.contains('expanded')`)
+    ok('N13b Esc 后岛已收起', collapsed === true)
+
+    pressQuickHotkey()
+    await sleep(1000)
+    const state = await cdp(wsUrl, `(() => ({
+      expanded: document.querySelector('.island')?.classList.contains('expanded') ?? false,
+      notes: !!document.querySelector('.note-panel'),
+      focused: document.activeElement?.classList.contains('note-input') ?? false,
+      title: document.querySelector('.panel-title')?.textContent || ''
+    }))()`)
+    ok('N13c 快捷键后岛展开并直达随手记页', state.expanded && state.notes && state.title === '随手记', JSON.stringify(state))
+    ok('N13d 快捷键后输入框获得焦点', state.focused === true, JSON.stringify(state))
+
+    // 离焦后再按一次：仍在随手记页，只重新聚焦
+    await cdp(wsUrl, `document.activeElement?.blur(); true`)
+    await sleep(200)
+    pressQuickHotkey()
+    await sleep(800)
+    const again = await cdp(wsUrl, `(() => ({
+      notes: !!document.querySelector('.note-panel'),
+      focused: document.activeElement?.classList.contains('note-input') ?? false
+    }))()`)
+    ok('N13e 再按一次仍停在随手记页并重新聚焦', again.notes === true && again.focused === true, JSON.stringify(again))
+
+    // 从别的页呼出：回网格 → 进待办页 → 快捷键应直接跳回随手记
+    await cdp(wsUrl, `document.querySelector('.panel-back')?.click(); true`)
+    await sleep(800)
+    await cdp(wsUrl, `document.querySelector('.widget[data-page="0"]')?.click(); true`)
+    await sleep(1000)
+    const onTodo = await cdp(wsUrl, `!!document.querySelector('.todo-panel')`)
+    pressQuickHotkey()
+    await sleep(1000)
+    const jumped = await cdp(wsUrl, `(() => ({
+      notes: !!document.querySelector('.note-panel'),
+      focused: document.activeElement?.classList.contains('note-input') ?? false,
+      title: document.querySelector('.panel-title')?.textContent || ''
+    }))()`)
+    ok('N13f 从别的页按快捷键直达随手记并聚焦',
+      onTodo === true && jumped.notes === true && jumped.focused === true && jumped.title === '随手记',
+      JSON.stringify({ onTodo, ...jumped }))
+
+    // 手动隐藏（菜单「暂时隐藏灵动岛」同一条路径）后，快捷键要能把岛找回来
+    await cdp(wsUrl, `window.island.manualHide(); true`)
+    await sleep(800)
+    const hiddenState = await cdp(wsUrl, `document.querySelector('.island')?.classList.contains('expanded') ?? false`)
+    pressQuickHotkey()
+    await sleep(1000)
+    const restored = await cdp(wsUrl, `(() => ({
+      expanded: document.querySelector('.island')?.classList.contains('expanded') ?? false,
+      notes: !!document.querySelector('.note-panel'),
+      focused: document.activeElement?.classList.contains('note-input') ?? false,
+      title: document.querySelector('.panel-title')?.textContent || ''
+    }))()`)
+    ok('N13g 手动隐藏后快捷键恢复岛并直达随手记',
+      hiddenState === false && restored.expanded && restored.notes && restored.focused && restored.title === '随手记',
+      JSON.stringify({ hiddenState, ...restored }))
+
+    // N13h 返回网格后岛高与窗口高一致（SPEC-notes-bottom-edge-caret：
+    // 收缩方向若先切视图再收窗，窗口底部会露出十几像素透明缝 = 用户报的「下黑边」）
+    await cdp(wsUrl, `document.querySelector('.panel-back')?.click(); true`)
+    await sleep(600)
+    const gridGeo = await cdp(wsUrl, `(() => {
+      const i = document.querySelector('.island')
+      const r = i?.getBoundingClientRect()
+      return { grid: i?.classList.contains('view-grid') ?? false, innerH: innerHeight, islandH: r ? +r.height.toFixed(1) : 0 }
+    })()`)
+    ok('N13h 回网格后岛高与窗口高一致（无底部透明缝）',
+      gridGeo.grid && Math.abs(gridGeo.innerH - gridGeo.islandH) <= 1,
+      JSON.stringify(gridGeo))
+
+    // N13i–N13o 每个组件各有一条快捷键（SPEC-page-shortcuts）：
+    // 改随手记 → 系统级按键能呼出笔记；非法组合被拒绝且旧值保留；恢复默认；
+    // 给待办设一条 → 按键直达待办页；重复分配被拦下；最后清掉待办。
+    const setM = await cdp(wsUrl, `window.island.setShortcut('notes', 'Control+Alt+M')`, true)
+    ok('N13i 自定义随手记快捷键注册成功', setM?.ok === true && setM.accelerator === 'Control+Alt+M', JSON.stringify(setM))
+    pressHotkey(0x4d)
+    await sleep(1000)
+    const jumpedM = await cdp(wsUrl, `(() => ({
+      notes: !!document.querySelector('.note-panel'),
+      focused: document.activeElement?.classList.contains('note-input') ?? false
+    }))()`)
+    ok('N13j 新快捷键 Ctrl+Alt+M 能呼出随手记并聚焦', jumpedM.notes === true && jumpedM.focused === true, JSON.stringify(jumpedM))
+    const bad = await cdp(wsUrl, `window.island.setShortcut('notes', 'NotAKey+')`, true)
+    ok('N13k 非法组合被拒绝、旧组合保留',
+      bad?.ok === false && bad.error === 'invalid' && bad.accelerator === 'Control+Alt+M',
+      JSON.stringify(bad))
+    const reset = await cdp(wsUrl, `window.island.setShortcut('notes', null)`, true)
+    ok('N13l 清除随手记快捷键（可为空，不强制回默认）',
+      reset?.ok === true && reset.accelerator === null, JSON.stringify(reset))
+    // 清除后系统里也不该再响应：收起岛按 Ctrl+Alt+N 应保持收起
+    await cdp(wsUrl, `window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); true`)
+    await sleep(700)
+    pressHotkey(0x4e)
+    await sleep(800)
+    const afterClear = await cdp(wsUrl, `(() => ({
+      expanded: document.querySelector('.island')?.classList.contains('expanded') ?? false,
+      notes: !!document.querySelector('.note-panel')
+    }))()`)
+    ok('N13l2 清除后 Ctrl+Alt+N 不再呼出随手记',
+      afterClear.expanded === false && afterClear.notes === false, JSON.stringify(afterClear))
+    const prefsAfterClear = JSON.parse(readFileSync(PREFS, 'utf8'))
+    ok('N13l3 prefs 记为显式关闭（notes=null，不回落默认）',
+      prefsAfterClear.shortcuts?.notes === null, JSON.stringify(prefsAfterClear.shortcuts))
+
+    // 非随手记组件：待办设 Ctrl+Alt+T，收起岛后按键应直达待办页
+    const setT = await cdp(wsUrl, `window.island.setShortcut('todo', 'Control+Alt+T')`, true)
+    ok('N13m 待办快捷键注册成功', setT?.ok === true && setT.accelerator === 'Control+Alt+T', JSON.stringify(setT))
+    await cdp(wsUrl, `window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); true`)
+    await sleep(700)
+    pressHotkey(0x54)
+    await sleep(1000)
+    const jumpedTodo = await cdp(wsUrl, `(() => ({
+      expanded: document.querySelector('.island')?.classList.contains('expanded') ?? false,
+      todo: !!document.querySelector('.todo-panel'),
+      title: document.querySelector('.panel-title')?.textContent || ''
+    }))()`)
+    ok('N13n 待办快捷键 Ctrl+Alt+T 直达待办页',
+      jumpedTodo.expanded && jumpedTodo.todo && jumpedTodo.title === '待办', JSON.stringify(jumpedTodo))
+
+    // 同一个组合不能分给两个组件
+    const dup = await cdp(wsUrl, `window.island.setShortcut('shelf', 'Control+Alt+T')`, true)
+    ok('N13o 重复分配给其它组件被拦下',
+      dup?.ok === false && dup.error === 'used' && dup.usedBy === 'todo',
+      JSON.stringify(dup))
+    const clearTodo = await cdp(wsUrl, `window.island.setShortcut('todo', null)`, true)
+    ok('N13p 清除待办快捷键', clearTodo?.ok === true && clearTodo.accelerator === null, JSON.stringify(clearTodo))
   }
 
   // ===== N12 页面管理可关闭且不复活 =====

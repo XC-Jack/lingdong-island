@@ -1,7 +1,7 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
-import type { AppInfo, AvoidMode, CleanupItemDef, CleanupItemScan, CleanupRunResult, CleanupScope, CleanupTargetId, ClockFormat, IslandTheme, LyricQuery, LyricResult, MusicCommand, MusicState, NeteaseCdpMode, PetMode, PetSkinId, PetWindowPos, AdminCleanupId, AdminCleanupRunResult, AdminCleanupScanResult, ResidueBackup, ResidueCleanResult, ResidueScanResult, SettingsSection, ShelfItem, ShelfOpenResult, ShelfRevealResult, SoftwareResidueScanResult, ResidueCleanupRunResult, ResidueUndoResult, ResidueCleanupBackup, ResidueDiscardBackupResult, Note, Todo, UpdateState } from '../shared/types'
+import type { AppInfo, AvoidMode, CleanupItemDef, CleanupItemScan, CleanupRunResult, CleanupScope, CleanupTargetId, ClockFormat, IslandTheme, LyricQuery, LyricResult, MusicCommand, MusicState, NeteaseCdpMode, PetMode, PetSkinId, PetWindowPos, AdminCleanupId, AdminCleanupRunResult, AdminCleanupScanResult, ResidueBackup, ResidueCleanResult, ResidueScanResult, SettingsSection, ShortcutKey, ShortcutMap, ShelfItem, ShelfOpenResult, ShelfRevealResult, SoftwareResidueScanResult, ResidueCleanupRunResult, ResidueUndoResult, ResidueCleanupBackup, ResidueDiscardBackupResult, Note, Todo, UpdateState } from '../shared/types'
 
-export type { Note, Todo, ShelfItem, ShelfOpenResult, ShelfRevealResult, SettingsSection, AppInfo, MusicState, MusicCommand, LyricQuery, LyricResult, UpdateState, CleanupItemDef, CleanupItemScan, CleanupRunResult, CleanupScope, CleanupTargetId, ResidueScanResult, ResidueCleanResult, ResidueBackup, SoftwareResidueScanResult, ResidueCleanupRunResult, ResidueUndoResult, ResidueCleanupBackup, ResidueDiscardBackupResult, AdminCleanupScanResult, AdminCleanupRunResult, AdminCleanupId }
+export type { Note, Todo, ShelfItem, ShelfOpenResult, ShelfRevealResult, SettingsSection, ShortcutKey, ShortcutMap, AppInfo, MusicState, MusicCommand, LyricQuery, LyricResult, UpdateState, CleanupItemDef, CleanupItemScan, CleanupRunResult, CleanupScope, CleanupTargetId, ResidueScanResult, ResidueCleanResult, ResidueBackup, SoftwareResidueScanResult, ResidueCleanupRunResult, ResidueUndoResult, ResidueCleanupBackup, ResidueDiscardBackupResult, AdminCleanupScanResult, AdminCleanupRunResult, AdminCleanupId }
 
 /** Wi-Fi / 网线状态（收起态 US-005，与主进程 statusStore 保持一致） */
 export interface WifiSnapshot {
@@ -327,6 +327,14 @@ const api = {
     return ipcRenderer.invoke('prefs:set', payload)
   },
   /**
+   * 修改某个组件的全局快捷键（SPEC-page-shortcuts）：主进程先尝试注册，成功才落盘并广播；
+   * accelerator=null 表示清除（回到组件默认，随手记回到 Control+Alt+N）。
+   * 失败时返回旧组合，界面据此提示「被占用 / 已分配给别的组件」。
+   */
+  setShortcut(key: ShortcutKey, accelerator: string | null): Promise<ShortcutResult> {
+    return ipcRenderer.invoke('island:set-shortcut', key, accelerator)
+  },
+  /**
    * 桌宠独立小窗口的拖动（SPEC-deskpet-out）。
    *
    * 为什么不在渲染层直接改窗口位置：渲染层没有窗口控制权（contextIsolation），
@@ -605,6 +613,15 @@ const api = {
   onCodeArrived(cb: (code: string) => void): void {
     ipcRenderer.on('island:code-arrived', (_e, code: string) => cb(code))
   },
+  /** 组件全局快捷键 / 菜单「随手记…」（SPEC-page-shortcuts）：主进程推送目标页面索引，
+   * 渲染层负责展开并切到该页。返回取消订阅函数（与其它 on* 一致）。 */
+  onOpenPage(cb: (page: number) => void): () => void {
+    const handler = (_e: Electron.IpcRendererEvent, page: number): void => cb(page)
+    ipcRenderer.on('island:open-page', handler)
+    return () => {
+      ipcRenderer.removeListener('island:open-page', handler)
+    }
+  },
   /** US-039 点击验证码横幅 → 复制验证码到剪贴板（渲染层 clipboard 已弃用，走主进程） */
   clipboardWriteText(text: string): Promise<boolean> {
     return ipcRenderer.invoke('clipboard:write-text', text)
@@ -713,6 +730,24 @@ export interface PrefsShape {
   desktopLyricEnabled?: boolean
   /** 收起态歌词条（SPEC-collapsed-lyric-bar）；缺失=true，开启时收起态常驻音乐检测 */
   collapsedLyric?: boolean
+  /**
+   * 各组件全局快捷键（SPEC-page-shortcuts）：只存用户显式设置的值；
+   * 缺失 = 组件默认（目前只有随手记默认 Control+Alt+N）。
+   */
+  shortcuts?: ShortcutMap
+}
+
+/** 设置组件全局快捷键的结果（SPEC-page-shortcuts） */
+export interface ShortcutResult {
+  ok: boolean
+  /** 处理后的组合键；null = 该组件未设置（清除后且没有默认） */
+  accelerator: string | null
+  /** 失败原因：occupied=被其它程序占用；invalid=格式不支持；used=已分配给另一组件 */
+  error?: 'occupied' | 'invalid' | 'failed' | 'used'
+  /** error=used 时，占用这个组合的组件 */
+  usedBy?: ShortcutKey
+  /** 已保存但该组件页在「页面管理」里被关闭，重新打开后才会注册 */
+  inactive?: boolean
 }
 contextBridge.exposeInMainWorld('island', api)
 

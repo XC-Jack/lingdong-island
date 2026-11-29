@@ -1849,8 +1849,6 @@ body {
   resize: none;
   field-sizing: content;
   overflow-y: auto;
-  /* 原生光标透明，改由 .note-caret-bar 画 2px 强调色竖条（Chromium 无法加粗原生 caret） */
-  caret-color: transparent;
   scrollbar-width: none;
   transition:
     border-color 140ms ease,
@@ -2138,8 +2136,6 @@ body {
   line-height: 1.5;
   font-family: inherit;
   outline: none;
-  /* 原生光标透明，改由 .note-caret-bar 画 2px 强调色竖条 */
-  caret-color: transparent;
   /* 不要 Windows 原生滚动条的上下箭头；滚轮/方向键仍可滚动 */
   scrollbar-width: none;
 }
@@ -2148,40 +2144,7 @@ body {
   display: none;
 }
 
-/* ---------- 自绘插入光标（2026-11-28 第五轮） ---------- */
-/* 隐藏镜像层：同字体、同 padding/border 的 pre-wrap 容器，用来量光标坐标 */
-.note-caret-mirror {
-  position: absolute;
-  left: 0;
-  top: 0;
-  margin: 0;
-  visibility: hidden;
-  pointer-events: none;
-  overflow-wrap: break-word;
-}
-
-.note-caret-bar {
-  position: absolute;
-  display: none;
-  width: 3px;
-  border-radius: 1.5px;
-  background: var(--accent);
-  box-shadow: 0 0 3px color-mix(in srgb, var(--accent) 60%, transparent);
-  pointer-events: none;
-  z-index: 2;
-  animation: note-caret-pulse 1.06s ease-in-out infinite;
-}
-
-@keyframes note-caret-pulse {
-  0%,
-  55% {
-    opacity: 1;
-  }
-  70%,
-  100% {
-    opacity: 0.35;
-  }
-}
+/* 原生插入光标（2026-11-28 第六轮撤掉自绘粗竖条：用户觉得太丑，改回系统光标） */
 
 .note-editor-input::placeholder {
   color: var(--ink-4);

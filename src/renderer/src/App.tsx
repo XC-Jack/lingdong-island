@@ -1456,111 +1456,6 @@ function noteColorIndex(id: string): number {
 }
 
 /**
- * 自绘插入光标（2026-11-28 用户反馈「编辑时光标基本看不到」）。
- * Chromium 的 caret 固定 1px，岛上 zoom 0.75 再缩成 0.75px，几乎看不见，且 CSS 无法加粗。
- * 做法：用隐藏镜像层量出光标坐标，叠一条 3px 强调色竖条；只在聚焦且没有选区时显示。
- * 镜像是同一字体的 pre-wrap 容器，所以换行后的坐标也准。原生 caret 在样式里设为透明。
- */
-function CaretBar({ target }: { target: React.RefObject<HTMLTextAreaElement | null> }): React.JSX.Element {
-  const mirrorRef = useRef<HTMLDivElement | null>(null)
-  const barRef = useRef<HTMLDivElement | null>(null)
-
-  useEffect(() => {
-    const el = target.current
-    const mirror = mirrorRef.current
-    const bar = barRef.current
-    if (!el || !mirror || !bar) return
-
-    let raf = 0
-    const update = (): void => {
-      raf = 0
-      if (document.activeElement !== el || el.selectionStart !== el.selectionEnd) {
-        bar.style.display = 'none'
-        return
-      }
-      const cs = getComputedStyle(el)
-      mirror.style.fontFamily = cs.fontFamily
-      mirror.style.fontSize = cs.fontSize
-      mirror.style.fontWeight = cs.fontWeight
-      mirror.style.fontStyle = cs.fontStyle
-      mirror.style.lineHeight = cs.lineHeight
-      mirror.style.letterSpacing = cs.letterSpacing
-      mirror.style.wordSpacing = cs.wordSpacing
-      mirror.style.padding = cs.padding
-      mirror.style.borderWidth = cs.borderWidth
-      mirror.style.borderStyle = 'solid'
-      mirror.style.borderColor = 'transparent'
-      mirror.style.boxSizing = cs.boxSizing
-      mirror.style.width = `${el.offsetWidth}px`
-      mirror.style.whiteSpace = 'pre-wrap'
-      mirror.style.overflowWrap = cs.overflowWrap
-      mirror.style.wordBreak = cs.wordBreak
-      mirror.style.tabSize = cs.tabSize
-
-      mirror.textContent = el.value.slice(0, el.selectionStart)
-      const marker = document.createElement('span')
-      marker.textContent = '\u200b'
-      mirror.append(marker)
-
-      const left = marker.offsetLeft - el.scrollLeft
-      const top = marker.offsetTop - el.scrollTop
-      const lh = Number.parseFloat(cs.lineHeight) || Number.parseFloat(cs.fontSize) * 1.4
-      if (top < -lh || top > el.clientHeight) {
-        bar.style.display = 'none'
-        return
-      }
-      bar.style.display = 'block'
-      bar.style.left = `${left}px`
-      bar.style.top = `${Math.max(0, top)}px`
-      bar.style.height = `${lh}px`
-    }
-    const schedule = (): void => {
-      if (!raf) raf = requestAnimationFrame(update)
-    }
-
-    el.addEventListener('input', schedule)
-    el.addEventListener('keydown', schedule)
-    el.addEventListener('keyup', schedule)
-    el.addEventListener('click', schedule)
-    el.addEventListener('mouseup', schedule)
-    el.addEventListener('scroll', schedule)
-    el.addEventListener('focus', schedule)
-    el.addEventListener('blur', schedule)
-    el.addEventListener('compositionstart', schedule)
-    el.addEventListener('compositionupdate', schedule)
-    el.addEventListener('compositionend', schedule)
-    document.addEventListener('selectionchange', schedule)
-    const ro = new ResizeObserver(schedule)
-    ro.observe(el)
-    schedule()
-
-    return () => {
-      if (raf) cancelAnimationFrame(raf)
-      el.removeEventListener('input', schedule)
-      el.removeEventListener('keydown', schedule)
-      el.removeEventListener('keyup', schedule)
-      el.removeEventListener('click', schedule)
-      el.removeEventListener('mouseup', schedule)
-      el.removeEventListener('scroll', schedule)
-      el.removeEventListener('focus', schedule)
-      el.removeEventListener('blur', schedule)
-      el.removeEventListener('compositionstart', schedule)
-      el.removeEventListener('compositionupdate', schedule)
-      el.removeEventListener('compositionend', schedule)
-      document.removeEventListener('selectionchange', schedule)
-      ro.disconnect()
-    }
-  }, [target])
-
-  return (
-    <>
-      <div ref={mirrorRef} className="note-caret-mirror" aria-hidden="true" />
-      <div ref={barRef} className="note-caret-bar" aria-hidden="true" />
-    </>
-  )
-}
-
-/**
  * 随手记面板（SPEC-quick-notes；polish 补编辑/置顶/搜索；wall 改两列便签墙）。
  *
  * 交互取舍（SPEC-quick-notes-wall）：
@@ -1684,19 +1579,16 @@ function NotePanel({ onCount }: { onCount: (n: number) => void }): React.JSX.Ele
     if (draft.trim()) wallRef.current?.scrollTo({ top: 0 })
   }, [draft])
 
-  // 进入编辑页时聚焦：编辑旧便签全选（与待办双击改名一致）；
-  // 新建（尤其从标题进来的）把光标放到末尾，避免一按键就把刚写的标题覆盖掉
+  // 进入编辑页时聚焦并把光标放到末尾（新建、编辑都如此）。
+  // 2026-11-28 用户「标签不要一打开，字体就是全选状态」：旧版编辑已有便签会 el.select()
+  // 全选正文，一打字就整段覆盖；现在只在末尾落光标，想全选可以 Ctrl+A。
   useEffect(() => {
     if (!openId && !creating) return
     const el = editRef.current
     if (!el) return
     el.focus()
-    if (creating) {
-      const end = el.value.length
-      el.setSelectionRange(end, end)
-    } else {
-      el.select()
-    }
+    const end = el.value.length
+    el.setSelectionRange(end, end)
   }, [openId, creating])
 
   // 右键菜单：点菜单外或 Esc 关闭；Esc 用捕获阶段，避免触发岛根节点的收起
@@ -1863,7 +1755,6 @@ function NotePanel({ onCount }: { onCount: (n: number) => void }): React.JSX.Ele
               }
             }}
           />
-          <CaretBar target={editRef} />
         </div>
         <div className="note-editor-actions">
           {!creating && current && (
@@ -1936,7 +1827,6 @@ function NotePanel({ onCount }: { onCount: (n: number) => void }): React.JSX.Ele
               }
             }}
           />
-          <CaretBar target={inputRef} />
         </div>
         <button
           type="button"
@@ -4148,7 +4038,13 @@ function CollapsedStatusRow({
   /** 前奏期显示第一句但压暗，既不是空白也不假装已经唱到 */
   const prelude = activeIdx < 0 && lines.length > 0
   const lineText = activeIdx >= 0 ? lines[activeIdx].text : (lines[0]?.text ?? '')
-  const active = enabled && music?.active === true && lines.length > 0
+  /**
+   * 歌词条只在**正在播放**且有歌词时生效（2026-11-29 用户「我没播放音乐，怎么岛还是这样」）。
+   * 原来 `active` 只要求有音乐会话，暂停也保留歌词条方便看词/继续播放；但暂停/残留的
+   * 媒体会话（浏览器、Rainmeter、微信等）会让岛长时间停在歌词条，用户不认这个状态。
+   * 暂停即回到普通胶囊；要继续播放去音乐页或让播放器自己恢复。
+   */
+  const active = enabled && music?.active === true && music.playing === true && lines.length > 0
 
   /**
    * 上报「歌词条是否生效」。
@@ -4168,7 +4064,8 @@ function CollapsedStatusRow({
       return
     }
     if (!music) return
-    if (!music.active) {
+    // 暂停/没在播：立刻退出歌词模式，退回普通胶囊（不能等歌词查询结果）
+    if (!music.active || !music.playing) {
       onLyricMode(false)
       return
     }
@@ -4182,8 +4079,8 @@ function CollapsedStatusRow({
       onLyricMode(false)
       return
     }
-    onLyricMode(hasLyric)
-  }, [enabled, music, music?.active, active, hasLyric, lyric, lyricKey, onLyricMode])
+    onLyricMode(active)
+  }, [enabled, music, music?.active, music?.playing, active, hasLyric, lyric, lyricKey, onLyricMode])
 
   if (!active) return <>{order.map((k) => renderItem(k))}</>
 
@@ -4355,6 +4252,12 @@ export default function App(): React.JSX.Element {
   const [banner, setBanner] = useState<{ item: NotifyItem; count: number } | null>(null)
   const bannerTimer = useRef<number | null>(null)
   const bannerCountRef = useRef<number>(0)
+  // 组件全局快捷键（SPEC-page-shortcuts）：主进程每推来一个页面索引 +1，App 负责切页；
+  // 目标页写在 ref 里，tick 只当「有事发生」的信号。切到随手记时由 pending 标记驱动一次聚焦。
+  const [openPageTick, setOpenPageTick] = useState(0)
+  const lastOpenPageTick = useRef(0)
+  const openPageTarget = useRef<number | null>(null)
+  const quickFocusPending = useRef(false)
   const hoverRef = useRef(false)
   /* 组件网格拖动的运行时标记（SPEC-widget-drag）。
      声明在这么早的位置，是因为 scheduleCollapse（下面）要读它决定「拖动中不收起」；
@@ -4599,6 +4502,14 @@ export default function App(): React.JSX.Element {
       showCode(code)
     })
   }, [])
+  // 组件快捷键 / 菜单「随手记…」：主进程已经显示并聚焦窗口，这里只把页面切过去。
+  // 不能直接用 tick 当切页 effect 的依赖——它不会再归零，后续任何切页都会误触发。
+  useEffect(() => {
+    return window.island.onOpenPage((target) => {
+      openPageTarget.current = target
+      setOpenPageTick((n) => n + 1)
+    })
+  }, [])
   const showCode = (code: string): void => {
     if (codeBannerTimer.current !== null) window.clearTimeout(codeBannerTimer.current)
     setCodeBanner(code)
@@ -4769,6 +4680,8 @@ export default function App(): React.JSX.Element {
     const lyricToggle = lyricModeRef.current
     let snapTimer = 0
     let releaseClamp: (() => void) | null = null
+    /** 这次展开上报尺寸的 Promise：歌词态切换要等主进程收到后才能一步 setBounds */
+    let reportPromise: Promise<unknown> | null = null
     if (el) {
       // 量目标尺寸而不是过渡起点：`.island` 有 220ms 的宽高过渡，切到 expanded 的
       // 这一刻量到的是旧的收起尺寸（39），会把窗口开到 114 高、面板底部被裁。
@@ -4789,7 +4702,7 @@ export default function App(): React.JSX.Element {
           const h = Math.ceil(r.height)
           if (viewRef.current === 'grid') gridSizeCache.current = { w, h }
           intendedWinSize.current = { w, h }
-          reportExpandedSize(w, h)
+          reportPromise = reportExpandedSize(w, h)
           if (lyricToggle) {
             releaseClamp = clampIslandToWindow(el, w, h)
           } else {
@@ -4811,8 +4724,21 @@ export default function App(): React.JSX.Element {
     }
     if (lyricToggle) {
       setEntrance(null)
-      window.island?.setExpanded(expanded, true)
+      // 从收起歌词条展开到普通页时，宽度是变窄（400 → 255），常规入场插值不生效，
+      // 只能走主进程的一步 setBounds。但这一步必须等「新尺寸」先到主进程：
+      // 否则会用上一页/初始的尺寸（实测 255×113），岛被 clamp 在窗口里近 1 秒，
+      // 用户看到的是「展开后只剩页面顶部一条」（2026-11-28 用户截图报障）。
+      // 收起方向没有这个问题（setCollapsedWidth 与 setExpanded 同信道、顺序稳定）。
+      let cancelled = false
+      if (expanded && reportPromise) {
+        void reportPromise.finally(() => {
+          if (!cancelled) window.island?.setExpanded(true, true)
+        })
+      } else {
+        window.island?.setExpanded(expanded, true)
+      }
       return () => {
+        cancelled = true
         window.clearTimeout(snapTimer)
         releaseClamp?.()
         if (el) el.style.transition = ''
@@ -5554,18 +5480,33 @@ export default function App(): React.JSX.Element {
     const fromLyric = lyricPanelOpen
     zoomFromRef.current = pageFadeRef.current?.getBoundingClientRect() ?? null
     zoomFromLyricRef.current = fromLyric
+    const enterGrid = (): void => {
+      beginNavSnap()
+      setView('grid')
+    }
     if (fromLyric) {
       // 宽页返回：窗口先不缩，等岛自己收窄到网格尺寸后再落窗口（morphIslandSize）。
       // 这里只记下岛当前（宽页）的尺寸作为补间起点。
       const r = islandRef.current?.getBoundingClientRect()
       morphStartRef.current = r ? { w: r.width, h: r.height } : null
-    } else {
-      morphStartRef.current = null
-      growWindowTo(gridSizeCache.current)
+      enterGrid()
+      return
     }
-    beginNavSnap()
-    setView('grid')
-  }, [beginNavSnap, growWindowTo, lyricPanelOpen])
+    morphStartRef.current = null
+    const grid = gridSizeCache.current
+    growWindowTo(grid)
+    // 收缩方向要先收窗口、再切视图（2026-11-28，用户报「下黑边」）。
+    // 岛在切视图那一帧就跳到网格的 271.5，窗口却要等这次上报 + 主进程 setBounds 才从
+    // 随手记页的 285 收到 272；中间窗口底部露出约 13px 透明带，深色桌面上就是一条黑边，
+    // 主进程被抓屏/重合成卡住时能持续几百毫秒。随手记页的可操作内容到 269 为止，
+    // 先收窗口只会裁掉底部内边距，看不见内容跳动。变大方向仍由上面的 growWindowTo 先扩。
+    if (grid && (grid.w < window.innerWidth - 2 || grid.h < window.innerHeight - 2)) {
+      intendedWinSize.current = grid
+      void reportExpandedSize(grid.w, grid.h).then(enterGrid, enterGrid)
+      return
+    }
+    enterGrid()
+  }, [beginNavSnap, growWindowTo, lyricPanelOpen, reportExpandedSize])
 
   /* ---------- 组件网格拖动换位（SPEC-widget-drag，2026-11-27） ----------
      用户原话「按着它的时候鼠标可以拖动」：**按下就能拖**，不需要先按住等 350ms。
@@ -5871,6 +5812,57 @@ export default function App(): React.JSX.Element {
     // 铃铛是直达通知页的入口：不管刚才在网格还是别的页，都直接进通知页
     setView(2)
   }, [beginNavSnap, clearCollapseTimer, page, primeWindowSize])
+
+  // 组件快捷键 → 展开并直达目标页（SPEC-page-shortcuts），与铃铛直达通知页同一套路。
+  // 已在目标页时不重放切页动画，只让下面的聚焦 effect 把光标送回输入框（随手记）。
+  const openComponentPage = useCallback(
+    (target: number) => {
+      clearCollapseTimer()
+      beginNavSnap()
+      if (!expandedRef.current) {
+        window.island.setExpanded(true)
+        expandedRef.current = true
+        setExpanded(true)
+      }
+      if (page !== target) {
+        primeWindowSize(target)
+        setPage(target)
+        setPageAnim((n) => n + 1)
+      }
+      setView(target)
+    },
+    [beginNavSnap, clearCollapseTimer, page, primeWindowSize]
+  )
+
+  useEffect(() => {
+    if (openPageTick === 0 || openPageTick === lastOpenPageTick.current) return
+    lastOpenPageTick.current = openPageTick
+    const target = openPageTarget.current
+    if (target === null) return
+    // 页面管理里关掉的组件：主进程本不该注册它的快捷键，这里再兜一层，
+    // 避免按到「看不到的页面」把岛弄成空面板。
+    if (!enabledPages.includes(target)) return
+    quickFocusPending.current = target === 5 // 随手记才有输入框要聚焦
+    openComponentPage(target)
+  }, [openPageTick, openComponentPage, enabledPages])
+
+  // 切页渲染完成后再聚焦：输入框/编辑框都是 textarea，直接 focus 即可让原生光标接管。
+  // 编辑页开着时优先聚焦编辑框，不打断已有草稿；否则聚焦底部输入框，光标放末尾。
+  useEffect(() => {
+    if (!quickFocusPending.current) return
+    if (!expandedRef.current || view !== 5) return
+    quickFocusPending.current = false
+    const id = window.requestAnimationFrame(() => {
+      const el =
+        document.querySelector<HTMLTextAreaElement>('.note-editor-input') ??
+        document.querySelector<HTMLTextAreaElement>('.note-input')
+      if (!el) return
+      el.focus()
+      const end = el.value.length
+      el.setSelectionRange(end, end)
+    })
+    return () => window.cancelAnimationFrame(id)
+  }, [openPageTick, view])
 
   const onDragOverRoot = (e: React.DragEvent): void => {
     e.preventDefault()
