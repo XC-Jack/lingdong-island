@@ -5701,8 +5701,10 @@ export default function App(): React.JSX.Element {
       const px = cctx.getImageData(0, 0, 2, H).data
       const d = img.data
       for (let y = 0; y < H; y++) {
-        const li = y * 4
-        const ri = (y + H) * 4
+        // cols 是 2 宽 × H 高：每行 8 字节，左列在 x=0、右列在 x=1。
+        // 下方插值时 W×H 输出画布每行是 W*4 字节，别和这里的行距混了。
+        const li = y * 8
+        const ri = y * 8 + 4
         const l0 = px[li]
         const l1 = px[li + 1]
         const l2 = px[li + 2]
