@@ -733,6 +733,49 @@ div.pm-row[draggable='true'] {
   gap: 8px;
   padding: 2px 0 6px;
 }
+
+/* 透明玻璃的文字颜色（SPEC-glass-clear-ink-option）：只在选中第 4 套时出现 */
+.clear-ink-set {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 12px;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.02);
+  margin-bottom: 6px;
+}
+.clear-ink-name {
+  font-size: 12.5px;
+  color: rgba(242, 243, 245, 0.72);
+}
+.clear-ink-opts {
+  display: flex;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+}
+.clear-ink-opt {
+  height: 24px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 999px;
+  font-family: inherit;
+  font-size: 12px;
+  color: rgba(242, 243, 245, 0.62);
+  background: transparent;
+  cursor: pointer;
+}
+.clear-ink-opt:hover {
+  color: #f2f3f5;
+}
+.clear-ink-opt.on {
+  background: #f2f3f5;
+  color: #14161b;
+  font-weight: 600;
+}
 .theme-card {
   display: flex;
   align-items: center;
@@ -788,12 +831,13 @@ div.pm-row[draggable='true'] {
 .theme-prev[data-t='mono']::before {
   background: linear-gradient(180deg, #34373d 0%, #1b1d21 100%);
 }
-/* 透明玻璃：彩色桌面 + 几乎无色的胶囊（SPEC-glass-clear）。示意图只表达材质，不模拟抓屏 */
+/* 透明玻璃：浅色彩色桌面 + 几乎无色的胶囊（SPEC-glass-clear）。
+   2026-11-29 黑字改版后桌布改浅色，否则预览里的黑色示意字看不见。 */
 .theme-prev[data-t='glass-clear']::before {
   background:
-    radial-gradient(60% 50% at 20% 10%, #7ba7e8 0%, transparent 62%),
-    radial-gradient(55% 45% at 84% 30%, #e0a06a 0%, transparent 64%),
-    linear-gradient(160deg, #2a3442 0%, #161c25 55%, #0b0f14 100%);
+    radial-gradient(60% 50% at 20% 10%, #f3d6e4 0%, transparent 62%),
+    radial-gradient(55% 45% at 84% 30%, #d7e3f5 0%, transparent 64%),
+    linear-gradient(160deg, #efe9f4 0%, #dcd7e6 55%, #c9c4d4 100%);
 }
 
 /* 胶囊：高度按岛收起态的比例缩到 18px */
@@ -831,9 +875,11 @@ div.pm-row[draggable='true'] {
   box-shadow: none;
 }
 .theme-prev[data-t='glass-clear'] .theme-prev-island {
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.2);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35);
+  background: rgba(255, 255, 255, 0.22);
+  backdrop-filter: blur(4px) saturate(1.2);
+  border: 1px solid rgba(0, 0, 0, 0.14);
+  /* 与岛内一致：无外投影、无顶沿高光 */
+  box-shadow: none;
 }
 
 /* 胶囊里的示意内容：一枚小圆点 + 一条短横，代表「图标 + 文字」 */
@@ -867,9 +913,29 @@ div.pm-row[draggable='true'] {
   background: rgba(245, 245, 247, 0.45);
 }
 .theme-prev[data-t='glass-clear'] .theme-prev-dot {
-  background: rgba(255, 255, 255, 0.9);
+  background: #14161b;
 }
 .theme-prev[data-t='glass-clear'] .theme-prev-bar {
+  background: rgba(20, 22, 27, 0.45);
+}
+
+/* 透明玻璃 · 白字版（SPEC-glass-clear-ink-option）：深色桌布 + 白色示意字，
+   与改版前的观感一致；黑字版仍用上面那套浅色桌布。 */
+.theme-prev[data-t='glass-clear'][data-ink='light']::before {
+  background:
+    radial-gradient(60% 50% at 20% 10%, #7ba7e8 0%, transparent 62%),
+    radial-gradient(55% 45% at 84% 30%, #e0a06a 0%, transparent 64%),
+    linear-gradient(160deg, #2a3442 0%, #161c25 55%, #0b0f14 100%);
+}
+.theme-prev[data-t='glass-clear'][data-ink='light'] .theme-prev-island {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35);
+}
+.theme-prev[data-t='glass-clear'][data-ink='light'] .theme-prev-dot {
+  background: rgba(255, 255, 255, 0.9);
+}
+.theme-prev[data-t='glass-clear'][data-ink='light'] .theme-prev-bar {
   background: rgba(255, 255, 255, 0.5);
 }
 

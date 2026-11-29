@@ -1014,11 +1014,17 @@ ipcMain.handle('island:set-expanded-size-animated', (_event, w: unknown, h: unkn
 //   2) 图只回给渲染层当 CSS 背景，不落盘、不进日志；渲染层也只在内存里持有。
 //   3) 由渲染层按需拉取（收起 5s / 展开 1.5s 一次），主进程不自己起定时器 —— 岛隐藏时没人拉就没有开销。
 let backdropBusy = false
+/** 本次抓屏开始时刻。desktopCapturer 偶发挂住时 finally 不会执行，不能让它永久占位（SPEC-backdrop-no-freeze） */
+let backdropStartedAt = 0
+/** 抓屏序号：迟到的旧调用返回时，不能清掉新一轮的 busy 标记 */
+let backdropSeq = 0
 
 ipcMain.handle('island:backdrop', async (): Promise<string | null> => {
   const win = mainWindow
   if (!win || win.isDestroyed() || !win.isVisible()) return null
-  if (backdropBusy) return null // 上一次还没抓完（低端机/4K 屏可能超 200ms），直接跳过这一拍
+  // 上一次还没抓完（低端机/4K 屏可能超 200ms）就跳过这一拍；
+  // 但超过 5s 视为挂死，放行新一轮——否则底图会永久停在旧帧（2026-11-29 用户报障）。
+  if (backdropBusy && Date.now() - backdropStartedAt < 5000) return null
   // 开合补间进行中不抓屏（2026-11-26，SPEC-expand-clip）：desktopCapturer.getSources 实测
   // 阻塞主进程 135~192ms，会把 16ms 的补间定时器卡出一个 100ms 级空档 —— 窗口停在原地、
   // 岛已经展开，屏幕上就是「只剩页头一条」的裁切态。
@@ -1026,8 +1032,12 @@ ipcMain.handle('island:backdrop', async (): Promise<string | null> => {
   // 无关（0.35/0.15/0.08 三档都是 300±5ms）。CDP 逐帧实测：渲染层展开态每 1.5s 拉一次，
   // 每次都在屏幕上冻出 320~365ms 的空档——用户说的「还是卡」就是它。
   // 现在补间之外再加一道「最近 1s 动过窗口就拒绝」，并由渲染层改成「停手 2.5s 才拉」。
-  if (tweenTimer || morphTimer || Date.now() - lastBoundsChangeAt < 1000) return null
+  // 尺寸闸门 1000ms → 150ms（2026-11-29）：动画本身（补间 220ms / 形态补间）由上面两个 timer
+  // 挡住，动画结束后 150ms 足够让首帧落地；原来的 1s 让「展开后底图换新」多了一秒空窗。
+  if (tweenTimer || morphTimer || Date.now() - lastBoundsChangeAt < 150) return null
   backdropBusy = true
+  backdropStartedAt = Date.now()
+  const seq = ++backdropSeq
   try {
     const bounds = win.getBounds() // DIP
     const display = screen.getDisplayMatching(bounds)
@@ -1117,7 +1127,34 @@ ipcMain.handle('island:backdrop', async (): Promise<string | null> => {
     // 抓屏失败（远程桌面、显卡驱动异常等）不能影响界面：渲染层拿不到就退回静态乳白玻璃
     return null
   } finally {
-    backdropBusy = false
+    // 只有「最新一轮」才能清 busy：挂死的旧调用后来返回时不能把新调用的标记抹掉
+    if (seq === backdropSeq) backdropBusy = false
+  }
+})
+
+/**
+ * 持续抓屏流（SPEC-backdrop-live-stream，2026-11-29）：给渲染层的 getUserMedia 找岛所在那块屏。
+ * 只在建流/换屏时调一次，返回的换算信息让渲染层把「窗口 DIP 矩形」映射到视频帧的物理像素。
+ * 快照轮询仍保留：流建立失败时回退。
+ */
+ipcMain.handle('island:capture-source', async () => {
+  const win = mainWindow
+  if (!win || win.isDestroyed()) return null
+  const bounds = win.getBounds()
+  const display = screen.getDisplayMatching(bounds)
+  // 只要 source id，不要缩略图：给 1×1，避免白等一张大图
+  const sources = await desktopCapturer.getSources({
+    types: ['screen'],
+    thumbnailSize: { width: 1, height: 1 }
+  })
+  if (!sources.length) return null
+  const src = sources.find((s) => s.display_id === String(display.id)) ?? sources[0]
+  return {
+    sourceId: src.id,
+    displayId: String(display.id),
+    scaleFactor: display.scaleFactor || 1,
+    displayBounds: display.bounds,
+    bounds
   }
 })
 

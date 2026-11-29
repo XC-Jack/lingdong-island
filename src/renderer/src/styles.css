@@ -213,19 +213,26 @@
   --music-play-ink: #1f1519;
 }
 
-/* ===== D：透明玻璃（SPEC-glass-clear，2026-11-25） =====
+/* ===== D：透明玻璃（SPEC-glass-clear，2026-11-25；黑字改版 SPEC-glass-clear-black-text，2026-11-29） =====
    与 A/B 的区别只有一点：玻璃本体不做任何染色。底色是 5.5% 的中性白，
    颜色全部来自 `.island-backdrop`（抓屏后模糊的桌面）。所以：
      · 不压深色、不压乳白、不加任何色斑；
-     · 不用外投影（用户明确「要玻璃只是要那个质感」）；
-     · 文字走白色系，次要档用白透明，深底上对比度够。
-   没有底图时（抓屏被拒/避让中）回落到深色半透明，见下方 :not(:has(...)) 规则。 */
+     · 不用外投影（用户明确「要玻璃只是要那个质感」）。
+   文字 2026-11-29 起改为固定深色（用户：「纯透明可以把字体换成黑色的，这样在纯白的页面中
+   会不会好一点」，并在选项中选定「固定黑字」）。玻璃几乎全透、文字直接压在桌面色上，
+   所以控件面/描边/浮层/强调色一并翻成亮底版本：
+     · 文字与次要档照抄 B（深字，浅底要更重）；
+     · 控件面与描边用黑叠加，白色页面上才看得出卡片、hover、选中；
+     · 弹出层用浅底，否则黑字落在原来的深色浮层上；
+     · 强调色/语义色用 B 的深一档，原浅蓝/浅绿在白底上对比不足。
+   已知取舍：背后是深色壁纸时黑字会看不清，用户已确认不做自动明暗翻转。
+   没有底图时（抓屏被拒/避让中）回落到浅色近实心，见下方 :not(:has(...)) 规则。 */
 [data-theme='glass-clear'] {
-  --ink-1: #ffffff;
-  --ink-2: color-mix(in srgb, var(--ink-1) 76%, transparent);
-  --ink-3: color-mix(in srgb, var(--ink-1) 54%, transparent);
-  --ink-4: color-mix(in srgb, var(--ink-1) 42%, transparent);
-  --ink-5: color-mix(in srgb, var(--ink-1) 22%, transparent);
+  --ink-1: #14161b;
+  --ink-2: color-mix(in srgb, var(--ink-1) 82%, transparent);
+  --ink-3: color-mix(in srgb, var(--ink-1) 62%, transparent);
+  --ink-4: color-mix(in srgb, var(--ink-1) 52%, transparent);
+  --ink-5: color-mix(in srgb, var(--ink-1) 26%, transparent);
 
   --island-top: rgba(255, 255, 255, 0.055);
   --island-bottom: rgba(255, 255, 255, 0.045);
@@ -235,10 +242,65 @@
   /* 只有那层 5.5% 的中性白，没有顶部受光带（2026-11-25 用户要求去掉顶部打光） */
   --island-veil:
     linear-gradient(180deg, var(--island-top) 0%, var(--island-bottom) 100%);
-  /* 2026-11-29 描边改 outline 后宽度翻倍，透明度对半（0.16→0.1） */
-  --border-island: rgba(255, 255, 255, 0.1);
+  /* 2026-11-29 描边改 outline 后宽度翻倍，透明度对半；黑字改版起描边改深色 */
+  --border-island: rgba(0, 0, 0, 0.1);
   /* 只留极淡内描边：无顶沿受光、无外投影。 */
-  --shadow-island: inset 0 0 0 1px rgba(255, 255, 255, 0.03);
+  --shadow-island: inset 0 0 0 1px rgba(0, 0, 0, 0.03);
+  /* 弹出层必须浅底：黑字压在深色浮层上读不了（2026-11-29） */
+  --bg-pop: rgba(251, 251, 254, 0.97);
+  --shadow-pop: 0 10px 28px rgba(12, 22, 44, 0.18);
+  --shadow-pop-sm: 0 6px 18px rgba(12, 22, 44, 0.15);
+  --bg-chip: #ffffff;
+  --bg-chip-hover: #eef1f6;
+  /* 强调色/语义色取 B 的深一档，浅色系在白色背景上作文字色对比不足 */
+  --accent: #0a6cf0;
+  --accent-hover: #2b83f6;
+  --accent-ink: #ffffff;
+  --accent-soft: color-mix(in srgb, var(--accent) 72%, var(--ink-1));
+  --ok: #12894a;
+  --ok-soft: #0d6b3c;
+  --on-ok: #ffffff;
+  --warn: #9a5b00;
+  --warn-soft: #8a5100;
+  --danger: #d92d20;
+  --danger-soft: #b4231a;
+  --danger-pale: color-mix(in srgb, var(--danger) 45%, var(--ink-1));
+  --on-danger: #ffffff;
+  --music-play: #d93a5c;
+  --music-play-hover: #c22f50;
+  --music-play-ink: #ffffff;
+
+  /* 控件面往「加深」叠：白叠加在白底上等于没有，卡片/hover/选中会分不出层次。
+     黑叠留在壁纸上几乎不可见，不会把「透明」变成一块灰。 */
+  --surface-1: rgba(0, 0, 0, 0.045);
+  --surface-2: rgba(0, 0, 0, 0.085);
+  --surface-3: rgba(0, 0, 0, 0.13);
+  --line: rgba(0, 0, 0, 0.1);
+  --line-2: rgba(0, 0, 0, 0.16);
+  --line-3: rgba(0, 0, 0, 0.24);
+
+  /* 拉丁/数字用内嵌 Inter（更接近参考图里的 SF），中文回退到本机 Noto Sans SC */
+  --font-ui: 'Inter', 'Noto Sans SC', 'Microsoft YaHei UI', 'Segoe UI', system-ui, sans-serif;
+}
+
+/* ===== D 白字版（SPEC-glass-clear-ink-option，2026-11-29） =====
+   透明玻璃的文字颜色可选：默认深色（上面那块），用户选「白字」时走这一块。
+   文字、次要档、浮层、强调色沿用主题最初的白字配色；控件面与描边最初是「加白」，
+   用户反馈那样在深色背景上像蒙了一层白雾，已改成黑叠加（只留文字是白色），
+   玻璃本体（5.5% 中性白 veil）、模糊、字体仍由上面的基础块提供。
+   已知取舍与黑字版相反：白色页面上白字读不清，深色壁纸上清楚。 */
+[data-theme='glass-clear'][data-clear-ink='light'] {
+  --ink-1: #ffffff;
+  --ink-2: color-mix(in srgb, var(--ink-1) 76%, transparent);
+  --ink-3: color-mix(in srgb, var(--ink-1) 54%, transparent);
+  --ink-4: color-mix(in srgb, var(--ink-1) 42%, transparent);
+  --ink-5: color-mix(in srgb, var(--ink-1) 22%, transparent);
+
+  /* 2026-11-29 用户反馈「白字版像蒙了一层雾」：卡片面/描边原来往「加白」叠，
+     在深色背景上等于又加了一层白纱。改成和黑字版一样的黑叠加，只把文字留在白色，
+     玻璃本身保持清透。描边也用深色（深底上几乎看不见，交给填充自身的抗锯齿边界）。 */
+  --border-island: rgba(0, 0, 0, 0.1);
+  --shadow-island: inset 0 0 0 1px rgba(0, 0, 0, 0.03);
   --bg-pop: rgba(22, 24, 30, 0.94);
   --shadow-pop: 0 10px 28px rgba(0, 0, 0, 0.4);
   --shadow-pop-sm: 0 6px 18px rgba(0, 0, 0, 0.32);
@@ -260,17 +322,13 @@
   --music-play: #ff9aae;
   --music-play-hover: #ffb4c3;
   --music-play-ink: #24131a;
-
-  /* 控件面往「加白」叠，与玻璃同向 */
-  --surface-1: rgba(255, 255, 255, 0.045);
-  --surface-2: rgba(255, 255, 255, 0.085);
-  --surface-3: rgba(255, 255, 255, 0.13);
-  --line: rgba(255, 255, 255, 0.1);
-  --line-2: rgba(255, 255, 255, 0.16);
-  --line-3: rgba(255, 255, 255, 0.24);
-
-  /* 拉丁/数字用内嵌 Inter（更接近参考图里的 SF），中文回退到本机 Noto Sans SC */
-  --font-ui: 'Inter', 'Noto Sans SC', 'Microsoft YaHei UI', 'Segoe UI', system-ui, sans-serif;
+  /* 控件面与描边用黑叠加（与黑字版一致），深色背景上不再出现白纱 */
+  --surface-1: rgba(0, 0, 0, 0.045);
+  --surface-2: rgba(0, 0, 0, 0.085);
+  --surface-3: rgba(0, 0, 0, 0.13);
+  --line: rgba(0, 0, 0, 0.1);
+  --line-2: rgba(0, 0, 0, 0.16);
+  --line-3: rgba(0, 0, 0, 0.24);
 }
 
 /* 抓屏底图要更「化开」一点：透明档没有乳白在中间兜底，桌面细节太清楚会压字 */
@@ -279,8 +337,15 @@
 }
 
 /* 没有底图时（抓屏被拒、避让中、首帧未到）不能只剩 5.5% 的白：
-   那样白字直接压在桌面上读不了。回落成深色半透明块。 */
+   文字直接压在任意桌面上读不了。兜底颜色跟着墨色走：
+   黑字 → 浅色近实心；白字 → 深色半透明（SPEC-glass-clear-ink-option）。 */
 [data-theme='glass-clear'] .island:not(:has(.island-backdrop)) {
+  --island-top: rgba(248, 248, 250, 0.92);
+  --island-bottom: rgba(238, 238, 242, 0.95);
+  --island-veil:
+    linear-gradient(180deg, var(--island-top) 0%, var(--island-bottom) 100%);
+}
+[data-theme='glass-clear'][data-clear-ink='light'] .island:not(:has(.island-backdrop)) {
   --island-top: rgba(16, 18, 23, 0.72);
   --island-bottom: rgba(8, 9, 13, 0.78);
   --island-veil:
@@ -1919,12 +1984,14 @@ body {
   padding: 10px 12px 12px;
   gap: 0;
   border-radius: 20px;
-  background: rgba(255, 255, 255, 0.045);
-  border: 1px solid rgba(255, 255, 255, 0.09);
+  /* 黑字改版（2026-11-29）：卡片面与描边跟随主题 token 用黑叠加，
+     白色页面上才有卡片边界；顶部那 1px 白高光是玻璃质感，保留。 */
+  background: var(--surface-1);
+  border: 1px solid var(--line);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1);
 }
 [data-theme='glass-clear'] .widget:hover {
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--surface-2);
 }
 /* 透明玻璃的卡是 96 高（另三套 88），三行网格多占 24 布局 px：
    固定高度跟着抬到 386，否则最后一行被裁（2026-11-27 SPEC-widget-drag 实测）。 */

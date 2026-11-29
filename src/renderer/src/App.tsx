@@ -13,8 +13,6 @@ import stickerNote from './assets/stickers/note.svg'
 
 /** 按页面序号取贴纸：待办/置物架/通知/日程/音乐/随手记 */
 const WIDGET_STICKERS = [stickerTodo, stickerShelf, stickerBell, stickerCal, stickerMusic, stickerNote]
-/** 收起 700ms 后自动收回，给鼠标留出移入面板的时间 */
-const AUTO_COLLAPSE_MS = 700
 /** 渲染层整体缩放（styles.css `.app` 的 zoom）。getBoundingClientRect 是屏幕 px，样式写的是布局 px */
 const ZOOM = 0.75
 /**
@@ -167,6 +165,19 @@ function applyIslandTheme(v: unknown): IslandTheme {
   if (document.documentElement.dataset.theme !== t) document.documentElement.dataset.theme = t
   // 返回值给调用方同步一份 state：抓屏底图只有亮色玻璃与透明玻璃要（另外两套是不透明的）
   return t
+}
+
+/**
+ * 透明玻璃的文字颜色（SPEC-glass-clear-ink-option）落到 `<html data-clear-ink>`。
+ * 只有 glass-clear 的 CSS 读这个属性，所以其它主题下设置它没有任何视觉影响；
+ * 缺失/非法一律当 `dark`（与偏好默认值一致）。属性写在 html 上而不是 .island 上，
+ * 这样主题切换/墨色切换都只动根节点一处，岛内所有组件自动跟随。
+ */
+function applyIslandClearInk(v: unknown): void {
+  const ink = v === 'light' ? 'light' : 'dark'
+  if (document.documentElement.dataset.clearInk !== ink) {
+    document.documentElement.dataset.clearInk = ink
+  }
 }
 
 /** 通知页数据结构（与 preload/notifyStore 保持一致；独立声明避免跨 tsconfig project 引用） */
@@ -955,9 +966,6 @@ function TodoPanel({
     </div>
   )
 }
-
-/** 置物架页收起前的宽限：比待办页长一点，方便去拿文件 */
-const SHELF_COLLAPSE_MS = 4000
 
 /** 按扩展名给文件图标配色 */
 function extColor(name: string): string {
@@ -4189,7 +4197,29 @@ export default function App(): React.JSX.Element {
   // 除了写 <html data-theme>，还留一份 state 给「真透视」抓屏循环判条件。
   const [islandTheme, setIslandTheme] = useState<IslandTheme>('glass-light')
   // 岛背后的桌面底图（data URL，只在内存里）。两套玻璃主题都需要，换到纯黑极简立刻清空。
-  const [backdrop, setBackdrop] = useState<string | null>(null)
+  /**
+   * 真透视底图 + 它是哪一「形态」抓的（SPEC-backdrop-refresh-fast 2026-11-29 修订）。
+   * 收起态抓的是屏幕顶部一条窄图，展开后直接拉满会把整块玻璃染成那条图的颜色
+   * （用户看到的「窗口是黑的、岛是蓝的」就是这个）；形态对不上时宁可先不显示。
+   */
+  const [backdrop, setBackdrop] = useState<{ url: string; open: boolean } | null>(null)
+  /**
+   * 持续抓屏流（SPEC-backdrop-live-stream，2026-11-29）：快照轮询的地板是 0.72s 一拍，
+   * 用户要求「无延迟」，改成渲染层持有一条屏幕视频流，逐帧取窗口左右两列像素合成底图。
+   * liveActive=底图来自视频流；false 时用上面的快照兜底。
+   */
+  const [liveActive, setLiveActive] = useState(false)
+  /** 换流（避让隐藏后重新显示）时 +1，让绘制循环重新挂到新 video 上 */
+  const [liveGen, setLiveGen] = useState(0)
+  const liveCanvasRef = useRef<HTMLCanvasElement | null>(null)
+  const liveVideoRef = useRef<HTMLVideoElement | null>(null)
+  const liveStreamRef = useRef<MediaStream | null>(null)
+  /** 快照兜底路径的「立刻抓一拍」触发器：展开时不用等满 2s 的收起态节拍 */
+  const snapshotKickRef = useRef<(() => void) | null>(null)
+  const liveMetaRef = useRef<{
+    scaleFactor: number
+    displayBounds: { x: number; y: number; width: number; height: number }
+  } | null>(null)
   // 底图亮度档（0~1，2026-11-25）：`--island-lit`，让暗色玻璃在亮背景上自动加深。
   const [backdropLit, setBackdropLit] = useState(0)
   const [now, setNow] = useState(() => new Date())
@@ -4296,6 +4326,7 @@ export default function App(): React.JSX.Element {
         if (typeof prefs.desktopLyricEnabled === 'boolean') setDesktopLyricEnabled(prefs.desktopLyricEnabled)
         if (typeof prefs.collapsedLyric === 'boolean') setCollapsedLyricEnabled(prefs.collapsedLyric)
         setIslandTheme(applyIslandTheme(prefs.islandTheme))
+        applyIslandClearInk(prefs.islandClearInk)
         // 尺寸是独立偏好项，不受 pagesCustomDirty 影响；用户改过就不再被启动回填覆盖
         if (!widgetSizesDirty.current) setWidgetSizes(normalizeWidgetSizes(prefs.widgetSizes))
         if (pagesCustomDirty.current) return
@@ -4324,7 +4355,7 @@ export default function App(): React.JSX.Element {
   const quickFocusPending = useRef(false)
   const hoverRef = useRef(false)
   /* 组件网格拖动的运行时标记（SPEC-widget-drag）。
-     声明在这么早的位置，是因为 scheduleCollapse（下面）要读它决定「拖动中不收起」；
+     声明在这么早的位置，是因为附近的 Esc / 指针回调要读它判断「拖动中」；
      拖动本身的完整逻辑在 openPageFromGrid 附近。 */
   /** 按下但还没起拖时的起点（屏幕 px + 指针 id + 按下的页面）；null = 没有按下中的指针 */
   const gridPress = useRef<{ x: number; y: number; id: number; page: number } | null>(null)
@@ -4334,16 +4365,13 @@ export default function App(): React.JSX.Element {
   const gridSwallowClick = useRef(false)
   /** 上面那个标记的失效定时器 */
   const gridSwallowTimer = useRef<number | null>(null)
-  /** 拖动中（按下起拖前也算），给 scheduleCollapse / Esc 用 */
+  /** 拖动中（按下起拖前也算），给 Esc 取消拖动用 */
   const gridDragging = useRef(false)
   // 岛内右键的原生菜单是否打开（SPEC-app-menu-collapse）。菜单是独立窗口：打开瞬间岛会失焦，
   // 光标移向菜单时也会触发 mouseleave。这两条平时都会收岛，菜单开着时必须暂缓，
   // 否则用户还没来得及点「暂时隐藏灵动岛」，岛就缩回去了（2026-11-25 用户报障）。
   const appMenuOpenRef = useRef(false)
-  // 歌词面板开着（SPEC-music-lyric-pin）：定时收起到点时读它，开着就放弃这次收起。
-  // 用 ref 而不是 state 是刻意的——收起定时器回调不该因为面板开合而重建。
-  const lyricOpenRef = useRef(false)
-  // 另存一份 state：面板开合要把岛尺寸从 340 布局 px 跳到 max-content（不可过渡），
+  // 面板开合要把岛尺寸从 340 布局 px 跳到 max-content（不可过渡），
   // 需要在该次渲染后立刻量最终尺寸并同步窗口（见下面的 layout effect）。
   const [lyricPanelOpen, setLyricPanelOpen] = useState(false)
   const onLyricOpenChange = useCallback((open: boolean) => {
@@ -4351,7 +4379,6 @@ export default function App(): React.JSX.Element {
     // （MusicPanel 的 effect 还会补调一次，那次拿到的是新尺寸，但那时补间已经消费完这个 ref。）
     const r = islandRef.current?.getBoundingClientRect()
     if (r && r.width > 0 && r.height > 0) morphStartRef.current = { w: r.width, h: r.height }
-    lyricOpenRef.current = open
     setLyricPanelOpen((prev) => (prev === open ? prev : open))
   }, [])
   // US-036 诊断探针：让 blur 回调读到最新 expanded（useEffect 闭包会过期）
@@ -5079,18 +5106,16 @@ export default function App(): React.JSX.Element {
     })
   }, [])
 
-  // 右键菜单关闭（SPEC-app-menu-collapse）：打开期间的失焦、鼠标移开都已被压住，这里补一次判定——
-  // 光标不在岛上（用户点了菜单项）就按「鼠标移开」同一口径收起；还在岛上就继续留着。
+  // 右键菜单关闭（SPEC-app-menu-collapse → 由 SPEC-island-stay-expanded 取代）：
+  // 只复位「菜单开着」的标记；不再按光标位置决定是否收起。岛是否收起只看失焦与 Esc。
   useEffect(() => {
     window.island.onAppMenuClosed(() => {
       appMenuOpenRef.current = false
-      if (!hoverRef.current) {
-        setExpanded(false)
-        window.island.logDiag('collapse after app menu closed; cursor off island')
-      }
     })
   }, [])
 
+  // SPEC-island-stay-expanded：展开后不再自动收起，收起定时器不再排程。
+  // 这个清理函数保留为空操作守卫（多个避让/展开回调仍会调它，也列在它们的依赖里）。
   const clearCollapseTimer = useCallback(() => {
     if (collapseTimer.current !== null) {
       window.clearTimeout(collapseTimer.current)
@@ -5099,41 +5124,13 @@ export default function App(): React.JSX.Element {
   }, [])
   clearCollapseTimerRef.current = clearCollapseTimer
 
-  const scheduleCollapse = useCallback(() => {
-    clearCollapseTimer()
-    collapseTimer.current = window.setTimeout(() => {
-      // 到点后先看「用户是不是正在输入框里」：输入框聚焦（activeElement 是输入控件）时绝不能收。
-      // US-036 真凶：展开/切页的窗口尺寸动画会误触发一次 mouseleave，定时器到点时用户
-      // 正在添加框打字（手不在鼠标上、没有 mousemove 来重新触发 mouseenter），岛就被收走了。
-      // 之前用 document.hasFocus() 判断不行——中文输入法组合瞬间它也会抖成 false。
-      // 点桌面/点其他窗口时输入框必然失焦（activeElement 回到 body），收起行为不受影响。
-      // 歌词面板开着就别按「鼠标离开」收：用户要求「除非点桌面或再点歌词 ui，否则一直展开」
-      // （SPEC-music-lyric-pin）。点桌面走的是失焦路径，不经过这里。
-      if (lyricOpenRef.current) return
-      // 右键菜单开着（光标移到菜单上必然触发过 mouseleave）：这次不收，等菜单关闭再判断。
-      if (appMenuOpenRef.current) return
-      // 正在拖动组件卡（SPEC-widget-drag）：拖到网格外沿时 island 会收到 mouseleave，
-      // 这时收岛等于把用户手里的卡凭空抽走。松手后 hover 状态自己会重新排收起。
-      if (gridDragging.current || gridPress.current !== null) return
-      const el = document.activeElement
-      if (hoverRef.current || (el instanceof HTMLElement && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable))) return
-      setExpanded(false)
-      window.island.logDiag('collapse by schedule timer; no active input')
-      // 组件网格与待办页用同一档收起时长（网格是「首页」，语义同 page 0）
-    }, view === 'grid' || view === 0 ? AUTO_COLLAPSE_MS : SHELF_COLLAPSE_MS)
-  }, [clearCollapseTimer, view])
-
   const toggle = useCallback(() => {
     setExpanded((prev) => {
       const next = !prev
-      if (next) {
-        clearCollapseTimer()
-      } else {
-        scheduleCollapse()
-      }
+      if (next) clearCollapseTimer()
       return next
     })
-  }, [clearCollapseTimer, scheduleCollapse])
+  }, [clearCollapseTimer])
 
   // 开心事件：勾掉待办、拖文件进岛 → 岛仔开心 1.8s
   const pulseHappy = useCallback(() => {
@@ -5264,9 +5261,9 @@ export default function App(): React.JSX.Element {
     clearCollapseTimer()
   }
 
+  // SPEC-island-stay-expanded：展开态鼠标移开不收起，只记录 hover 状态。
   const onLeave = (): void => {
     hoverRef.current = false
-    if (expanded) scheduleCollapse()
   }
 
   // 拖文件悬停在岛上（含收起态）：通知主进程放大窗口，切到置物架页，暂停收回。
@@ -5314,12 +5311,11 @@ export default function App(): React.JSX.Element {
           return
         }
         setExpanded(false)
-        scheduleCollapse()
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [expanded, scheduleCollapse, gridEdit])
+  }, [expanded, gridEdit])
 
   // 收起岛或离开网格时退出编辑态：下次展开/回到网格从普通状态开始
   useEffect(() => {
@@ -5380,6 +5376,7 @@ export default function App(): React.JSX.Element {
       if (typeof prefs.desktopLyricEnabled === 'boolean') setDesktopLyricEnabled(prefs.desktopLyricEnabled)
       if (typeof prefs.collapsedLyric === 'boolean') setCollapsedLyricEnabled(prefs.collapsedLyric)
       setIslandTheme(applyIslandTheme(prefs.islandTheme))
+      applyIslandClearInk(prefs.islandClearInk)
       // 尺寸表整表覆盖：广播来自已落盘的真实状态（包括「删掉某个键」这种变化）
       widgetSizesDirty.current = true
       setWidgetSizes(normalizeWidgetSizes(prefs.widgetSizes))
@@ -5393,18 +5390,29 @@ export default function App(): React.JSX.Element {
   }, [])
 
   /**
-   * 最近一次用户输入（指针/滚轮/键盘）的时刻。抓屏会冻主进程约 300ms，
+   * 最近一次用户输入的时刻：指针/滚轮与键盘分开记。抓屏会冻主进程约 315ms，
    * 必须挑「用户停手」的时候，详见下面的底图拉取循环。
    */
   const lastInputAtRef = useRef(-1e9)
+  const lastKeyAtRef = useRef(-1e9)
   useEffect(() => {
     const touch = (): void => {
       lastInputAtRef.current = performance.now()
     }
-    const types = ['pointermove', 'pointerdown', 'wheel', 'keydown'] as const
+    const touchKey = (): void => {
+      lastKeyAtRef.current = performance.now()
+    }
+    // 2026-11-29（SPEC-backdrop-refresh-fast）：不再把 pointermove 算作「正在交互」。
+    // 用户盯着岛等底图更新时，鼠标往往就在面板上移动，旧逻辑每动一下就把抓屏推后 2.5s，
+    // 实测「背后换成白窗 + 鼠标在岛上每 150ms 移动」6 秒内底图一次都没刷新。
+    // 2026-11-29 续：点按/滚轮的静默期 2.5s → 1s（点完岛再挪窗口，不该等 2.5 秒）；
+    // 键盘单独保留 2.5s——打字中途抓屏会冻 315ms，输入会顿一下。
+    const types = ['pointerdown', 'wheel'] as const
     for (const t of types) window.addEventListener(t, touch, { passive: true })
+    window.addEventListener('keydown', touchKey, { passive: true })
     return () => {
       for (const t of types) window.removeEventListener(t, touch)
+      window.removeEventListener('keydown', touchKey)
     }
   }, [])
 
@@ -5426,7 +5434,13 @@ export default function App(): React.JSX.Element {
   useEffect(() => {
     // 亮色乳白玻璃、暗色玻璃、透明玻璃都靠真透视底图（后两者本体染色少，全靠它出质感）；
     // 纯黑极简是不透明块面，不抓屏。
-    if (islandTheme === 'mono' || avoidHidden) {
+    // 避让隐藏**不重建流**（重建要主进程 getSources 阻塞 300ms，恢复显示时会先看到旧颜色）：
+    // 由下面单独的 effect 把帧率降到 5fps，恢复显示时再提回 30fps，最近一帧最多旧 0.2s。
+    if (islandTheme === 'mono') {
+      liveStreamRef.current?.getTracks().forEach((t) => t.stop())
+      liveStreamRef.current = null
+      liveVideoRef.current = null
+      setLiveActive(false)
       setBackdrop(null)
       setBackdropLit(0)
       return
@@ -5466,40 +5480,278 @@ export default function App(): React.JSX.Element {
       }
       img.src = url
     }
-    /** 拉一次底图；返回是否拿到（没拿到就早点重试——启动初期窗口还没 show 时会返回 null） */
+    /**
+     * 拉一次底图；返回是否拿到（没拿到就早点重试——启动初期窗口还没 show 时会返回 null）。
+     * IPC 外包 4s 超时（SPEC-backdrop-no-freeze）：主进程抓屏若挂死，这个 Promise 永不落地，
+     * 下面的循环就再也排不出下一拍，底图会永久停在旧帧——用户看到的「等了很久还是蓝的」。
+     */
     const pull = (): Promise<boolean> => {
       if (document.hidden) return Promise.resolve(false)
-      return window.island
-        .islandBackdrop()
+      return new Promise<string | null>((resolve) => {
+        const t = window.setTimeout(() => resolve(null), 4000)
+        window.island.islandBackdrop().then(
+          (url) => {
+            window.clearTimeout(t)
+            resolve(url)
+          },
+          () => {
+            window.clearTimeout(t)
+            resolve(null)
+          }
+        )
+      })
         .then((url) => {
           if (alive && url) {
-            setBackdrop(url)
+            setBackdrop({ url, open: expandedRef.current })
             measure(url)
           }
           return !!url
         })
         .catch(() => false) // 失败静默：底图是锦上添花，不能因此报错或弹窗
     }
-    // 用户停手 2.5s 才抓：抓一次主进程冻约 300ms，任何动画/交互期间都不许碰。
-    const INPUT_QUIET_MS = 2500
-    const RETRY_MS = 1200
-    const tick = (): void => {
-      if (document.hidden || performance.now() - lastInputAtRef.current < INPUT_QUIET_MS) {
-        timer = window.setTimeout(tick, RETRY_MS)
-        return
+    // ---- 快照轮询（兜底路径）----
+    // 用户停手才抓：抓一次主进程冻约 315ms（2026-11-29 实测 312~320ms），动画/交互期间不许碰。
+    // 2026-11-29（SPEC-backdrop-refresh-fast）：用户反馈「透明变化太慢」——换一个窗口到岛背后，
+    // 原节奏要等 8s（展开）/ 20s（收起）才刷新。随后用户要求「不想要延迟」，展开态再压到
+    // **成功后 0.4s** 再抓：一轮约 0.72s（含抓屏 315ms），背景变化后 0.3~0.7s 就能看到。
+    // 收起态保持 2s：小胶囊里岛仔在呼吸，抓屏越勤、卡顿感越明显，而胶囊玻璃只有一条。
+    // 不按 hover 暂停：用户盯着岛等它变的时候，鼠标往往就在岛上，暂停反而让「太慢」复现。
+    // 展开/收起/切页动画仍由主进程的补间闸门拒绝，不受影响。
+    // 只有持续流建立失败时才启动它（SPEC-backdrop-live-stream）。
+    const startSnapshot = (): void => {
+      const POINTER_QUIET_MS = 1000
+      const KEY_QUIET_MS = 2500
+      const RETRY_MS = 300
+      const tick = (): void => {
+        const now = performance.now()
+        const quietLeft = Math.max(
+          POINTER_QUIET_MS - (now - lastInputAtRef.current),
+          KEY_QUIET_MS - (now - lastKeyAtRef.current)
+        )
+        if (document.hidden || quietLeft > 0) {
+          // 隐藏（避让/摸边未显示）期间也要短间隔探：一显示就抓，别等 1 秒以上
+          timer = window.setTimeout(tick, document.hidden ? RETRY_MS : Math.min(RETRY_MS, quietLeft))
+          return
+        }
+        void pull().then((ok) => {
+          if (!alive) return
+          // 失败多半是主进程「刚变过窗口尺寸」的闸门挡住了：很快重试，别等 1.5 秒
+          timer = window.setTimeout(tick, ok ? (expandedRef.current ? 400 : 2000) : RETRY_MS)
+        })
       }
-      void pull().then((ok) => {
-        if (!alive) return
-        timer = window.setTimeout(tick, ok ? (expanded ? 8000 : 20000) : 1500)
-      })
+      // 2026-11-29：原来这里等 1.2s（展开）/ 3s（收起）才抓第一拍。避让模式下岛是
+      // 「摸边显示几秒就回隐」，每次重新显示都从 0 开始等，加上主进程 1s 尺寸闸门，
+      // 展开后能有近 3 秒显示的是收起态那条窄图拉满（用户看到的「整块蓝」就是这么来的）。
+      // 现在立刻试第一拍：动画期间由主进程闸门拒绝，被拒 300ms 后马上再试。
+      timer = window.setTimeout(tick, 120)
+      snapshotKickRef.current = () => {
+        if (timer) window.clearTimeout(timer)
+        tick()
+      }
     }
-    // 刚启动/刚展开先等入场动画与首帧落定，别一上来就冻一下。
-    timer = window.setTimeout(tick, expanded ? 1200 : 3000)
+    // ---- 优先持续抓屏流（SPEC-backdrop-live-stream，2026-11-29）----
+    // 快照地板 0.72s，用户要求「无延迟」。视频流每帧都有，展开/换背景都是 1 帧内跟上。
+    void (async () => {
+      try {
+        const src = await window.island.captureSource()
+        if (!alive) return
+        if (!src) throw new Error('no capture source')
+        const physW = Math.max(64, Math.round(src.displayBounds.width * src.scaleFactor))
+        const physH = Math.max(64, Math.round(src.displayBounds.height * src.scaleFactor))
+        const stream = await navigator.mediaDevices.getUserMedia({
+          audio: false,
+          // Electron 的桌面捕获走旧版 mandatory 约束；TS 的 MediaTrackConstraints 没这个字段
+          video: {
+            mandatory: {
+              chromeMediaSource: 'desktop',
+              chromeMediaSourceId: src.sourceId,
+              maxWidth: physW,
+              maxHeight: physH,
+              maxFrameRate: 30
+            }
+          } as unknown as MediaTrackConstraints
+        })
+        if (!alive) {
+          stream.getTracks().forEach((t) => t.stop())
+          return
+        }
+        const v = document.createElement('video')
+        v.muted = true
+        v.srcObject = stream
+        await v.play()
+        if (!alive) {
+          stream.getTracks().forEach((t) => t.stop())
+          return
+        }
+        liveStreamRef.current = stream
+        liveVideoRef.current = v
+        liveMetaRef.current = { scaleFactor: src.scaleFactor, displayBounds: src.displayBounds }
+        setBackdrop(null)
+        setLiveActive(true)
+        setLiveGen((g) => g + 1)
+      } catch {
+        // 系统拒绝/远程桌面/旧驱动：退回快照轮询，功能不退化
+        if (!alive) return
+        setLiveActive(false)
+        startSnapshot()
+      }
+    })()
     return () => {
       alive = false
       if (timer) window.clearTimeout(timer)
+      snapshotKickRef.current = null
+      liveStreamRef.current?.getTracks().forEach((t) => t.stop())
+      liveStreamRef.current = null
+      liveVideoRef.current = null
     }
-  }, [islandTheme, expanded, avoidHidden])
+  }, [islandTheme])
+
+  /**
+   * 避让隐藏时把持续流降到 5fps（保留最近一帧、省 CPU/GPU），恢复显示再提回 30fps。
+   * 不 stop track：stop 之后重建要走主进程 getSources（约 300ms 阻塞），
+   * 摸边显示的头半秒就只能看到旧颜色。
+   */
+  useEffect(() => {
+    if (!liveActive) return
+    const track = liveStreamRef.current?.getVideoTracks()[0]
+    if (!track) return
+    void track
+      .applyConstraints({ frameRate: avoidHidden ? 5 : 30 })
+      .catch(() => {
+        /* 老驱动不支持动态改帧率就维持现状，不影响功能 */
+      })
+  }, [avoidHidden, liveActive, liveGen])
+
+  /**
+   * 持续抓屏流的绘制循环（SPEC-backdrop-live-stream）。
+   * 每来一个新视频帧：只取窗口左右各 1 列的屏幕像素，按行 smoothstep 横向插值填满小画布。
+   * 岛自身永远不会进底图（采的是窗口外侧的列），所以不会自捕获变暗。
+   * 画布固定 128×128，交给 CSS 放大 + blur(26px)，再高的分辨率也看不出来。
+   */
+  useEffect(() => {
+    if (!liveActive) return
+    const canvas = liveCanvasRef.current
+    const video = liveVideoRef.current
+    const meta = liveMetaRef.current
+    if (!canvas || !video || !meta) return
+    let alive = true
+    const W = 128
+    const H = 128
+    canvas.width = W
+    canvas.height = H
+    const ctx = canvas.getContext('2d')
+    const cols = document.createElement('canvas')
+    cols.width = 2
+    cols.height = H
+    const cctx = cols.getContext('2d')
+    if (!ctx || !cctx) return
+    const img = ctx.createImageData(W, H)
+    const litCanvas = document.createElement('canvas')
+    litCanvas.width = 8
+    litCanvas.height = 8
+    const litCtx = litCanvas.getContext('2d')
+    let frames = 0
+    const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, v))
+    const draw = (): void => {
+      if (!alive || video.readyState < 2 || !video.videoWidth) return
+      const physW = meta.displayBounds.width * meta.scaleFactor || 1
+      const physH = meta.displayBounds.height * meta.scaleFactor || 1
+      const kx = video.videoWidth / physW
+      const ky = video.videoHeight / physH
+      const winX = (window.screenX - meta.displayBounds.x) * kx
+      const winY = (window.screenY - meta.displayBounds.y) * ky
+      const winW = window.outerWidth * kx
+      const winH = window.outerHeight * ky
+      const vw = video.videoWidth
+      const vh = video.videoHeight
+      // 左右各取窗口外 1 列（再往外 1px 避开窗口圆角的抗锯齿）
+      const leftX = clamp(Math.round(winX) - 2, 0, vw - 1)
+      const rightX = clamp(Math.round(winX + winW) + 1, 0, vw - 1)
+      const topY = clamp(Math.round(winY), 0, vh - 1)
+      const hY = clamp(Math.round(winH), 1, vh - topY)
+      cctx.clearRect(0, 0, 2, H)
+      cctx.drawImage(video, leftX, topY, 1, hY, 0, 0, 1, H)
+      cctx.drawImage(video, rightX, topY, 1, hY, 1, 0, 1, H)
+      const px = cctx.getImageData(0, 0, 2, H).data
+      const d = img.data
+      for (let y = 0; y < H; y++) {
+        const li = y * 4
+        const ri = (y + H) * 4
+        const l0 = px[li]
+        const l1 = px[li + 1]
+        const l2 = px[li + 2]
+        const r0 = px[ri]
+        const r1 = px[ri + 1]
+        const r2 = px[ri + 2]
+        for (let x = 0; x < W; x++) {
+          const t0 = x / (W - 1)
+          const t = t0 * t0 * (3 - 2 * t0)
+          const o = (y * W + x) * 4
+          d[o] = l0 + (r0 - l0) * t
+          d[o + 1] = l1 + (r1 - l1) * t
+          d[o + 2] = l2 + (r2 - l2) * t
+          d[o + 3] = 255
+        }
+      }
+      ctx.putImageData(img, 0, 0)
+      // 亮背景加深系数：每约 0.5s 算一次，和快照路径同一个 75 分位口径
+      if (++frames % 15 === 0 && litCtx) {
+        try {
+          litCtx.drawImage(canvas, 0, 0, 8, 8)
+          const ld = litCtx.getImageData(0, 0, 8, 8).data
+          const lums: number[] = []
+          for (let i = 0; i < ld.length; i += 4) lums.push(0.2126 * ld[i] + 0.7152 * ld[i + 1] + 0.0722 * ld[i + 2])
+          lums.sort((a, b) => a - b)
+          const lum = lums[Math.floor(lums.length * 0.75)] / 255
+          setBackdropLit(Math.min(1, Math.max(0, (lum - 0.3) / 0.45)))
+        } catch {
+          /* 读不到就沿用上一档 */
+        }
+      }
+    }
+    const vv = video as HTMLVideoElement & {
+      requestVideoFrameCallback?: (cb: () => void) => number
+    }
+    let raf = 0
+    if (typeof vv.requestVideoFrameCallback === 'function') {
+      // 先画一帧：静态桌面上可能很久没有新帧，只等 rVFC 会让画布空着
+      draw()
+      const tick = (): void => {
+        if (!alive) return
+        draw()
+        vv.requestVideoFrameCallback!(tick)
+      }
+      vv.requestVideoFrameCallback(tick)
+    } else {
+      let last = 0
+      const tick = (t: number): void => {
+        if (!alive) return
+        if (t - last >= 30) {
+          last = t
+          draw()
+        }
+        raf = requestAnimationFrame(tick)
+      }
+      raf = requestAnimationFrame(tick)
+    }
+    return () => {
+      alive = false
+      if (raf) cancelAnimationFrame(raf)
+    }
+  }, [liveActive, liveGen])
+
+  /**
+   * 兜底快照路径下，展开/收起会改变「一拍多久」：收起态等到 2s 才抓下一拍，
+   * 展开后不该再等满 2s。这里在形态切换后踢一脚，立刻重排一拍（补间 220ms 后再踢，
+   * 免得被主进程的动画闸门连续拒绝）。持续流路径下 kick 是空的，什么也不做。
+   */
+  useEffect(() => {
+    if (liveActive) return
+    const kick = snapshotKickRef.current
+    if (!kick) return
+    const t = window.setTimeout(kick, 260)
+    return () => window.clearTimeout(t)
+  }, [expanded, liveActive])
 
   // 切页淡入：换页时给面板体一个短动画类
   const [pageAnim, setPageAnim] = useState(0)
@@ -6006,9 +6258,7 @@ export default function App(): React.JSX.Element {
     const from = d.page
     const sameSlot = slot === d.fromSlot
     endGridDrag()
-    // 拖动期间 mouseleave 排的收起被 scheduleCollapse 主动放弃了（拖动中不收起），
-    // 这里补排一次：否则用户把卡拖到岛外松手后，岛会一直摊着不收。
-    if (!hoverRef.current) scheduleCollapse()
+    // 拖到岛外松手也不收起（SPEC-island-stay-expanded）：展开态只由失焦与 Esc 收起。
     // 拖动结束后浏览器仍会派发一次 click：吞掉它，否则会打开组件页。
     // （endGridDrag 里已经设过一次，这里不用重复——它同一个事件循环内仍然有效。）
     if (sameSlot) return
@@ -6322,6 +6572,10 @@ export default function App(): React.JSX.Element {
     }
   }
 
+  // 形态对不上的旧图不显示：收起态那条窄图铺到展开态上，会把整块玻璃染成它那一行的颜色
+  // （2026-11-29 用户截图「下面明明是黑的、岛还是蓝的」）。等新形态的第一拍到了再挂回来。
+  const shownBackdrop = backdrop && backdrop.open === expanded ? backdrop.url : null
+
   return (
     <div className="app">
       <div
@@ -6331,7 +6585,7 @@ export default function App(): React.JSX.Element {
           navSnap ? 'nav-snap' : ''
         } ${
           entrance ? `island-anim-${entrance}` : ''
-        } ${entrance === 'open' ? 'island-entrance' : ''} ${backdrop ? 'has-backdrop' : ''}`}
+        } ${entrance === 'open' ? 'island-entrance' : ''} ${liveActive || shownBackdrop ? 'has-backdrop' : ''}`}
         // 亮背景加深系数（2026-11-25）：只有暗色玻璃主题用到，其它主题的 CSS 不引用这个变量
         style={{ '--island-lit': String(backdropLit) } as React.CSSProperties}
         ref={islandRef}
@@ -6351,7 +6605,6 @@ export default function App(): React.JSX.Element {
         onDrop={(e) => {
           onDropRoot(e)
           onDragLeaveRoot()
-          scheduleCollapse()
           if (!shelfDraggingRef.current && e.dataTransfer.files.length) pulseHappy()
         }}
         onClick={() => {
@@ -6382,13 +6635,18 @@ export default function App(): React.JSX.Element {
         {/* 真透视底图（SPEC-island-themes 第二轮）：截图 + 同款 veil，两层都在 z-index:-1，
             压在岛体背景之上、内容之下（见 styles.css 的 .island-backdrop 段）。
             没有底图时这两层不存在，岛体自己就是静态的 veil。 */}
-        {backdrop && (
+        {(liveActive || shownBackdrop) && (
           <>
-            <div
-              className="island-backdrop"
-              style={{ backgroundImage: `url(${backdrop})` }}
-              aria-hidden="true"
-            />
+            {/* 持续流：canvas 内容由上面的绘制循环逐帧写入；流不可用时退回快照背景图 */}
+            {liveActive ? (
+              <canvas ref={liveCanvasRef} className="island-backdrop" aria-hidden="true" />
+            ) : (
+              <div
+                className="island-backdrop"
+                style={{ backgroundImage: `url(${shownBackdrop})` }}
+                aria-hidden="true"
+              />
+            )}
             <div className="island-veil" aria-hidden="true" />
           </>
         )}

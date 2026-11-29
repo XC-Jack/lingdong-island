@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ReactElement } from 'react'
-import type { IslandTheme } from '../../../shared/types'
+import type { ClearInk, IslandTheme } from '../../../shared/types'
 import { ISLAND_THEMES } from '../../../shared/types'
 
 /**
@@ -31,7 +31,7 @@ const THEME_META: Record<IslandTheme, { name: string; desc: string }> = {
   },
   'glass-clear': {
     name: '透明玻璃',
-    desc: '玻璃本身几乎不染色，颜色全来自桌面，白色文字。对应苹果 Liquid Glass 的透明档。'
+    desc: '玻璃本身几乎不染色，颜色全来自桌面，文字颜色可选。对应苹果 Liquid Glass 的透明档。'
   }
 }
 
@@ -42,8 +42,14 @@ function normalizeTheme(v: unknown): IslandTheme {
     : 'glass-light'
 }
 
+/** 透明玻璃的文字颜色（SPEC-glass-clear-ink-option）：只认 light，其余按 dark */
+function normalizeClearInk(v: unknown): ClearInk {
+  return v === 'light' ? 'light' : 'dark'
+}
+
 export default function ThemeSection(): ReactElement {
   const [theme, setTheme] = useState<IslandTheme>('glass-light')
+  const [clearInk, setClearInk] = useState<ClearInk>('dark')
   const [failed, setFailed] = useState(false)
   // 用户点过之后不再接受启动回填（与桌宠分区同一个防覆盖思路）
   const dirty = useRef(false)
@@ -55,12 +61,16 @@ export default function ThemeSection(): ReactElement {
       .then((p) => {
         if (!alive || dirty.current) return
         setTheme(normalizeTheme(p.islandTheme))
+        setClearInk(normalizeClearInk(p.islandClearInk))
       })
       .catch(() => {
         /* 读不到就用默认 */
       })
     // 岛里或别处改了主题也要跟上（prefs:set 的广播会带回规整后的值）
-    const off = window.island.onPrefsChanged((p) => setTheme(normalizeTheme(p.islandTheme)))
+    const off = window.island.onPrefsChanged((p) => {
+      setTheme(normalizeTheme(p.islandTheme))
+      setClearInk(normalizeClearInk(p.islandClearInk))
+    })
     return () => {
       alive = false
       off()
@@ -76,6 +86,19 @@ export default function ThemeSection(): ReactElement {
     setTheme(next)
     window.island.prefsSet({ islandTheme: next }).catch(() => {
       setTheme(prev)
+      setFailed(true)
+    })
+  }
+
+  /** 选透明玻璃的文字颜色：乐观选中 + 写主进程，失败回滚 */
+  const pickClearInk = (next: ClearInk): void => {
+    if (next === clearInk) return
+    const prev = clearInk
+    dirty.current = true
+    setFailed(false)
+    setClearInk(next)
+    window.island.prefsSet({ islandClearInk: next }).catch(() => {
+      setClearInk(prev)
       setFailed(true)
     })
   }
@@ -99,7 +122,13 @@ export default function ThemeSection(): ReactElement {
               {/* 预览图是纯 CSS 示意图：底色代表桌面，胶囊代表岛。
                   材质取值照抄 styles.css 的四段主题（B 的乳白玻璃 / A 的暗色玻璃 / C 的实心黑 / D 的透明玻璃），
                   改了那边的 token 要同步这里。 */}
-              <span className="theme-prev" data-t={id} aria-hidden="true">
+              <span
+                className="theme-prev"
+                data-t={id}
+                // 透明玻璃的预览要跟着「白字 / 黑字」换桌布与示意字色
+                data-ink={id === 'glass-clear' ? clearInk : undefined}
+                aria-hidden="true"
+              >
                 <span className="theme-prev-island">
                   <span className="theme-prev-dot" />
                   <span className="theme-prev-bar" />
@@ -114,6 +143,31 @@ export default function ThemeSection(): ReactElement {
           )
         })}
       </div>
+      {theme === 'glass-clear' ? (
+        <div className="clear-ink-set">
+          <span className="clear-ink-name">透明玻璃的文字颜色</span>
+          <div className="clear-ink-opts" role="radiogroup" aria-label="透明玻璃的文字颜色">
+            <button
+              type="button"
+              role="radio"
+              aria-checked={clearInk === 'light'}
+              className={`clear-ink-opt ${clearInk === 'light' ? 'on' : ''}`}
+              onClick={() => pickClearInk('light')}
+            >
+              白字
+            </button>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={clearInk === 'dark'}
+              className={`clear-ink-opt ${clearInk === 'dark' ? 'on' : ''}`}
+              onClick={() => pickClearInk('dark')}
+            >
+              黑字
+            </button>
+          </div>
+        </div>
+      ) : null}
       {failed ? <div className="set-note">保存失败，请重试。</div> : null}
       <div className="pet-set-tip">
         只改桌面上的岛；这个设置窗口始终是深色，方便看清控件。切换立刻生效，不用重启。

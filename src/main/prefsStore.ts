@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { AVOID_MODES, CLOCK_FORMATS, ISLAND_THEMES, PET_MODES, PET_OUT_MODES, PET_SKIN_IDS, SHORTCUT_PAGES } from '../shared/types'
 import type {
   AvoidMode,
+  ClearInk,
   ClockFormat,
   IslandTheme,
   NeteaseCdpMode,
@@ -103,6 +104,11 @@ interface PrefsShape {
    * 与其它字段一样不在缺失时写盘，这样以后改默认主题，老用户能跟着变。
    */
   islandTheme?: IslandTheme
+  /**
+   * 透明玻璃的文字颜色（SPEC-glass-clear-ink-option）。缺失 = `dark`（深色文字）。
+   * 与其它字段一样缺失时不写盘；只对 `glass-clear` 主题有意义，其它主题忽略。
+   */
+  islandClearInk?: ClearInk
   /**
    * 各组件全局快捷键（SPEC-page-shortcuts），键见 SHORTCUT_PAGES、值是 Electron accelerator。
    * 只存用户显式设置的值；缺失 = 各组件自己的默认（目前只有随手记默认 Control+Alt+N）。
@@ -235,6 +241,11 @@ function normalizeIslandTheme(v: unknown): IslandTheme | undefined {
   return typeof v === 'string' && (ISLAND_THEMES as readonly string[]).includes(v)
     ? (v as IslandTheme)
     : undefined
+}
+
+/** 透明玻璃的文字颜色（SPEC-glass-clear-ink-option）：只认 dark/light，其它值按缺失处理 */
+function normalizeClearInk(v: unknown): ClearInk | undefined {
+  return v === 'dark' || v === 'light' ? v : undefined
 }
 
 /**
@@ -414,6 +425,8 @@ function load(): PrefsShape {
     if (cf) out.clockFormat = cf
     const th = normalizeIslandTheme(parsed.islandTheme)
     if (th) out.islandTheme = th
+    const ci = normalizeClearInk(parsed.islandClearInk)
+    if (ci) out.islandClearInk = ci
     const shortcuts = normalizeShortcuts(parsed.shortcuts)
     if (shortcuts) out.shortcuts = shortcuts
     const ws = normalizeWidgetSizes(parsed.widgetSizes)
@@ -540,7 +553,7 @@ function applyPatch(payload: unknown): PrefsShape | null {
   const data = load()
   // 快照一份用于事后比较（load() 每次返回新对象，直接引用会被后续赋值改掉）
   const before = JSON.stringify(data)
-  const { pagesCustom, shelfView, musicIntro, noteIntro, petSkin, petMode, petOutMode, petWindowPos, avoidMode, neteaseCdpMode, clockFormat, islandTheme, shortcuts, widgetSizes, desktopLyricEnabled, collapsedLyric, musicSourcePin, musicKnownPlayers } =
+  const { pagesCustom, shelfView, musicIntro, noteIntro, petSkin, petMode, petOutMode, petWindowPos, avoidMode, neteaseCdpMode, clockFormat, islandTheme, islandClearInk, shortcuts, widgetSizes, desktopLyricEnabled, collapsedLyric, musicSourcePin, musicKnownPlayers } =
     (payload ?? {}) as {
       pagesCustom?: unknown
       shelfView?: unknown
@@ -554,6 +567,7 @@ function applyPatch(payload: unknown): PrefsShape | null {
       neteaseCdpMode?: unknown
       clockFormat?: unknown
       islandTheme?: unknown
+      islandClearInk?: unknown
       shortcuts?: unknown
       widgetSizes?: unknown
       desktopLyricEnabled?: unknown
@@ -599,6 +613,9 @@ function applyPatch(payload: unknown): PrefsShape | null {
   const th = normalizeIslandTheme(islandTheme)
   if (th) data.islandTheme = th
   else if (islandTheme !== undefined) delete data.islandTheme
+  const ci = normalizeClearInk(islandClearInk)
+  if (ci) data.islandClearInk = ci
+  else if (islandClearInk !== undefined) delete data.islandClearInk
   // 整表替换：传了 shortcuts 就按它重写（缺的键 = 回各自默认）；没传则保持原值
   if (shortcuts !== undefined) {
     const next = normalizeShortcuts(shortcuts)
