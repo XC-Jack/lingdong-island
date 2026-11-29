@@ -5676,10 +5676,14 @@ export default function App(): React.JSX.Element {
     const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, v))
     const draw = (): void => {
       if (!alive || video.readyState < 2 || !video.videoWidth) return
-      const physW = meta.displayBounds.width * meta.scaleFactor || 1
-      const physH = meta.displayBounds.height * meta.scaleFactor || 1
-      const kx = video.videoWidth / physW
-      const ky = video.videoHeight / physH
+      // window.screenX / outerWidth 与 displayBounds 都是 DIP（CSS 像素），video 是物理像素。
+      // 所以「视频 px / DIP」= videoWidth / displayBounds.width，不能再乘 scaleFactor
+      // （旧写法把它算进分母，在 100% 时恰好等于 1，非 100% 缩放会把采样列算到岛左侧很远处；
+      //  2026-11-29 补验时用 --force-device-scale-factor=1.5 实测确认）。
+      const dipW = meta.displayBounds.width || 1
+      const dipH = meta.displayBounds.height || 1
+      const kx = video.videoWidth / dipW
+      const ky = video.videoHeight / dipH
       const winX = (window.screenX - meta.displayBounds.x) * kx
       const winY = (window.screenY - meta.displayBounds.y) * ky
       const winW = window.outerWidth * kx
@@ -5697,8 +5701,10 @@ export default function App(): React.JSX.Element {
       const px = cctx.getImageData(0, 0, 2, H).data
       const d = img.data
       for (let y = 0; y < H; y++) {
-        const li = y * 4
-        const ri = (y + H) * 4
+        // cols 是 2 宽 × H 高：每行 8 字节，左列在 x=0、右列在 x=1。
+        // 下方插值时 W×H 输出画布每行是 W*4 字节，别和这里的行距混了。
+        const li = y * 8
+        const ri = y * 8 + 4
         const l0 = px[li]
         const l1 = px[li + 1]
         const l2 = px[li + 2]
