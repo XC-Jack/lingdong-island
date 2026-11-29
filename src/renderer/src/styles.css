@@ -1588,6 +1588,12 @@ body {
 .wg-body.wg-edit .widget.wg-dragging {
   animation: none;
 }
+/* 拖动期间**所有卡**都停抖动：其余卡的让位位移写在内联 transform 上，
+   而 CSS 动画的 transform 优先级高于内联样式，会把这些位移整个盖掉——
+   表现就是「编辑态里拖动，卡片不跟手/不让位，看着换不了位置」。 */
+.wg-body.wg-edit.wg-reflow .widget {
+  animation: none;
+}
 .wg-body.wg-edit .widget:active {
   transform: none;
 }

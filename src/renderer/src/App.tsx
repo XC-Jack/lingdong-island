@@ -124,8 +124,16 @@ interface GridDragSession {
   body: HTMLElement | null
   /** 起拖时的 scrollTop，用来补偿自动滚动后卡片的视觉位移 */
   scrollTop0: number
+  /**
+   * 起拖时网格可滚动的最大距离（layout px）。自动滚动必须夹在这个值以内：
+   * 被拖卡的 transform 会把 scrollHeight 撑大（拖得越远越大），若按实时
+   * scrollHeight 滚，就会「滚动 → 卡片更远 → 又能滚更多」无限往下跑。
+   */
+  maxScroll0: number
   /** 自动滚动循环的 rAF 句柄；0 = 没有 */
   autoRaf: number
+  /** 滚动容器起拖时的屏幕矩形：光标在容器内但落在卡片间空隙/边缘时，就近吸附到最近的槽位 */
+  bodyRect: { left: number; top: number; right: number; bottom: number } | null
 }
 
 /**
@@ -5786,19 +5794,43 @@ export default function App(): React.JSX.Element {
     }
   }
 
-  /** 光标落在第几个槽位（用起拖快照，槽位全程不动 → 结果稳定，不震荡） */
+  /**
+   * 光标落在第几个槽位（用起拖快照，槽位全程不动 → 结果稳定，不震荡）。
+   * 自动滚动后内容相对视口上移了 (scrollTop - scrollTop0) 个 layout px（视觉 px 要乘 zoom），
+   * 把光标坐标补回去再和快照比——**不重新量 DOM**：被拖卡带着 transform，
+   * 量出来的矩形是「跟手后的位置」，会把落点算到它自己身上。
+   */
   const slotAt = (d: GridDragSession, x: number, y: number): number | null => {
+    const scrollShift = d.body ? (d.body.scrollTop - d.scrollTop0) * ZOOM : 0
+    const sy = y + scrollShift
+    let nearest = -1
+    let nearestD = Infinity
     for (let i = 0; i < d.rects.length; i++) {
       const r = d.rects[i]
-      if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) return i
+      if (x >= r.left && x <= r.right && sy >= r.top && sy <= r.bottom) return i
+      // 落点落在卡片间 10px 空隙或最后一张卡下方的空白时，就近吸附到最近的卡：
+      // 否则松手会「什么都没换」，用户观感就是拖不动（2026-11-29 反馈）。
+      // 吸附只在滚动容器内生效，拖到页头/岛外仍按取消处理。
+      const dx = x - (r.left + r.right) / 2
+      const dy = sy - (r.top + r.bottom) / 2
+      const dist = dx * dx + dy * dy
+      if (dist < nearestD) {
+        nearestD = dist
+        nearest = i
+      }
     }
+    const br = d.bodyRect
+    if (br && nearest >= 0 && x >= br.left && x <= br.right && y >= br.top && y <= br.bottom) return nearest
     return null
   }
 
   /**
    * 混排拖动时，光标停在网格上下边缘就持续自动滚动（SPEC-widget-sizes）。
    * 全小卡时网格没有可滚内容，不会进入这条路径。
-   * 只在滚动真正发生时重量一次卡片矩形；正常拖动仍然零布局读取。
+   *
+   * 滚动上限用起拖快照 `maxScroll0`，**不能**用实时 scrollHeight：被拖卡的
+   * transform 会把内容撑高，拖得越远可滚范围越大，形成「越滚越能滚」的无限下坠。
+   * 落点判断也沿用快照矩形 + scrollTop 偏移（见 slotAt），不在滚动后重量 DOM。
    */
   const scheduleAutoScroll = (d: GridDragSession): void => {
     if (!d.mixed || !d.body || d.autoRaf) return
@@ -5812,12 +5844,9 @@ export default function App(): React.JSX.Element {
       else if (d.lastY > r.bottom - edge) step = 10
       if (!step) return
       const before = d.body.scrollTop
-      d.body.scrollTop += step
-      if (d.body.scrollTop === before) return
-      for (let i = 0; i < d.cards.length; i++) {
-        const b = d.cards[i].getBoundingClientRect()
-        d.rects[i] = { left: b.left, top: b.top, right: b.right, bottom: b.bottom }
-      }
+      const next = Math.max(0, Math.min(d.maxScroll0, before + step))
+      if (next === before) return
+      d.body.scrollTop = next
       const s = slotAt(d, d.lastX, d.lastY)
       if (s !== null) d.slot = s
       paintGridDrag(d)
@@ -5928,7 +5957,14 @@ export default function App(): React.JSX.Element {
       mixed: pages.some((pid) => sizeOfPage(widgetSizes, pid) !== 'sm'),
       body,
       scrollTop0: body?.scrollTop ?? 0,
-      autoRaf: 0
+      maxScroll0: body ? Math.max(0, body.scrollHeight - body.clientHeight) : 0,
+      autoRaf: 0,
+      bodyRect: body
+        ? (() => {
+            const r = body.getBoundingClientRect()
+            return { left: r.left, top: r.top, right: r.right, bottom: r.bottom }
+          })()
+        : null
     }
     gridDrag.current = session
     gridDragging.current = true

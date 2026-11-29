@@ -10,6 +10,7 @@
 // S9  设置窗口改页面顺序（直接改 prefs.json）→ 尺寸不丢
 // S10 混排下拖动换位 → 顺序变化并写盘
 // S11 Esc 退出编辑态；之后点击卡片能正常打开页面
+// S12 混排向下拖到网格下边缘：自动滚动生效且有上限（不无限下坠）
 // 用法：node scripts/e2e-widget-size.mjs（自动启动 electron，CDP 端口 9321）
 // 注意：只改隔离目录 .tmp/e2e-userdata 里的数据，不碰真实用户数据。
 import { spawn } from './isolate-userdata.mjs'
@@ -403,6 +404,53 @@ try {
   )
   if (opened.includes('"page":true') && opened.includes('"grid":false')) ok(`S11c 退出编辑后短按仍能打开组件页`)
   else fail(`S11c 短按没打开页面：${opened}`)
+
+  // ---------- S12 混排向下拖到边缘：自动滚动必须有上限 ----------
+  // 回归 2026-11-29 用户报「组件往下拖，界面会一直往下拖」：被拖卡的 transform 会撑大
+  // scrollHeight，按实时 scrollHeight 滚就会越滚越远。正确行为是夹在起拖时的可滚范围内。
+  await s3.evalJs(`document.querySelector('.panel-back')?.click(); 1`)
+  await sleep(900)
+  const preScroll = JSON.parse(
+    await s3.evalJs(`(() => {
+      const b = document.querySelector('.wg-body')
+      return JSON.stringify({ top: b.scrollTop, max: b.scrollHeight - b.clientHeight })
+    })()`)
+  )
+  if (preScroll.max > 20) ok(`S12a 前置：大卡让网格可滚动（max=${preScroll.max}）`)
+  else fail(`S12a 前置不成立：网格不可滚（max=${preScroll.max}）`)
+
+  const orderS12 = JSON.parse(await orderOf(s3))
+  const grab = await centerOf(s3, Number(orderS12[0]))
+  const bodyBox = JSON.parse(
+    await s3.evalJs(`(() => {
+      const r = document.querySelector('.wg-body').getBoundingClientRect()
+      return JSON.stringify({ bottom: Math.round(r.bottom), left: Math.round(r.left) })
+    })()`)
+  )
+  await s3.mouse('mousePressed', grab.x, grab.y)
+  await sleep(80)
+  // 一口气拖到网格下边缘，停住 1.4 秒（让自动滚动跑满）
+  await s3.mouse('mouseMoved', grab.x, bodyBox.bottom - 6)
+  await sleep(1400)
+  const scrollNow = JSON.parse(
+    await s3.evalJs(`(() => {
+      const b = document.querySelector('.wg-body')
+      return JSON.stringify({
+        top: b.scrollTop,
+        max: b.scrollHeight - b.clientHeight,
+        grid: !!document.querySelector('.widget-grid'),
+        dragging: !!document.querySelector('.wg-dragging')
+      })
+    })()`)
+  )
+  await s3.mouse('mouseReleased', grab.x, bodyBox.bottom - 6)
+  await sleep(700)
+  if (scrollNow.top > 0) ok(`S12b 拖到下边缘会自动滚动（scrollTop=${scrollNow.top.toFixed(0)}）`)
+  else fail(`S12b 没有自动滚动：${JSON.stringify(scrollNow)}`)
+  if (scrollNow.top <= preScroll.max + 3) ok(`S12c 自动滚动有上限，没有无限下坠（${scrollNow.top.toFixed(0)} ≤ ${preScroll.max} + 3）`)
+  else fail(`S12c 滚动失控：${JSON.stringify(scrollNow)}，起拖时 max=${preScroll.max}`)
+  if (scrollNow.grid && scrollNow.dragging) ok(`S12d 滚动期间网格与被拖卡都还在`)
+  else fail(`S12d 拖动被中断：${JSON.stringify(scrollNow)}`)
 } catch (e) {
   fail(e.message)
 } finally {

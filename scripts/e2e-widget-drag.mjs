@@ -6,6 +6,7 @@
 // D5 短按（按下即松手）仍是点击：打开对应组件页
 // D6 按住不动（600ms）：进入编辑态（SPEC-widget-sizes），不打开页面、不换位；Esc 退出
 // D7 重启后顺序保持
+// D8 编辑态（抖动）里拖动换位：让位位移生效、抖动暂停、松手写盘
 // 用法：node scripts/e2e-widget-drag.mjs（自动启动 electron，CDP 端口 9321）
 // 注意：会改写隔离目录（.tmp/e2e-userdata）里的 prefs.json，不碰真实用户数据。
 import { spawn } from './isolate-userdata.mjs'
@@ -288,6 +289,59 @@ try {
   const afterRestart = JSON.parse(await orderOf(s2))
   if (sameArr(afterRestart, expected)) ok(`D7 重启后顺序保持：${afterRestart.join(',')}`)
   else fail(`D7 重启后顺序变了：期望 ${expected.join(',')}，got ${afterRestart.join(',')}`)
+
+  // ---------- D8：编辑态里也能拖动换位（2026-11-29 SPEC-widget-sizes） ----------
+  // 用户报「进入抖动状态后换不了位置」：抖动动画的 transform 优先级高于内联样式，
+  // 会让其余卡的让位位移失效。修复后拖动期间所有卡停抖动，让位要真的能看见。
+  const beforeD8 = JSON.parse(await orderOf(s2))
+  const firstD8 = Number(beforeD8[0])
+  const lastD8 = Number(beforeD8[beforeD8.length - 1])
+  const e0 = await centerOf(s2, firstD8)
+  await s2.mouse('mousePressed', e0.x, e0.y)
+  await sleep(450)
+  await s2.mouse('mouseReleased', e0.x, e0.y)
+  await sleep(400)
+  const inEdit = await s2.evalJs(`!!document.querySelector('.wg-body.wg-edit')`)
+  if (inEdit) ok(`D8a 长按进入编辑态`)
+  else fail(`D8a 没进入编辑态`)
+
+  const g0 = await centerOf(s2, firstD8)
+  const g1 = await centerOf(s2, lastD8)
+  await s2.mouse('mousePressed', g0.x, g0.y)
+  await sleep(80)
+  for (let k = 1; k <= 6; k++) {
+    await s2.mouse('mouseMoved', g0.x + ((g1.x - g0.x) * k) / 6, g0.y + ((g1.y - g0.y) * k) / 6)
+    await sleep(60)
+  }
+  const editDrag = JSON.parse(
+    await s2.evalJs(`(() => {
+      const others = [...document.querySelectorAll('.widget[data-page]:not(.wg-dragging)')]
+      const one = others[0]
+      return JSON.stringify({
+        dragging: !!document.querySelector('.wg-dragging'),
+        moved: others.filter(c => (c.style.transform || '').includes('translate')).length,
+        otherAnim: one ? getComputedStyle(one).animationName : null
+      })
+    })()`)
+  )
+  if (editDrag.dragging && editDrag.moved > 0) ok(`D8b 编辑态拖动：被拖卡跟手、其余卡让位（${editDrag.moved} 张）`)
+  else fail(`D8b 编辑态拖动没有让位：${JSON.stringify(editDrag)}`)
+  if (editDrag.otherAnim === 'none') ok(`D8c 拖动期间抖动动画已暂停（不会盖掉让位位移）`)
+  else fail(`D8c 抖动动画仍在跑，会盖掉让位：${editDrag.otherAnim}`)
+  await s2.mouse('mouseReleased', g1.x, g1.y)
+  await sleep(800)
+  const afterD8 = JSON.parse(await orderOf(s2))
+  if (!sameArr(afterD8, beforeD8) && afterD8[afterD8.length - 1] === String(firstD8)) {
+    ok(`D8d 编辑态松手后换位成功：${beforeD8.join(',')} → ${afterD8.join(',')}`)
+  } else {
+    fail(`D8d 编辑态拖动没换位：${beforeD8.join(',')} → ${afterD8.join(',')}`)
+  }
+  const persistedD8 = readPages()
+  if (persistedD8 && sameArr(persistedD8, afterD8.map(Number))) ok(`D8e 编辑态换位已写进 prefs.json`)
+  else fail(`D8e 编辑态换位没写盘：${JSON.stringify(persistedD8)}`)
+  const stillEdit = await s2.evalJs(`!!document.querySelector('.wg-body.wg-edit')`)
+  if (stillEdit) ok(`D8f 换位后仍在编辑态`)
+  else fail(`D8f 换位后误退出编辑态`)
 } catch (e) {
   fail(e.message)
 } finally {
