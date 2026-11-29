@@ -348,16 +348,19 @@ body {
   isolation: isolate;
   /* 抓屏底图的定位基准。岛内浮层各自有 relative 包裹层，不受影响（已逐个核对）。 */
   position: relative;
-  /* 边缘描边用 outline 画，不用 border：岛在窗口里居中，左沿常落在 x=0.375 这类
-     半像素位置，1 设备 px 的 border 在圆弧上会被光栅化成断续的白点（2026-11-29
-     用户截图「不润滑、不规整」）。outline 不占布局，可以画到 2 设备 px 宽
-     （2.7 布局 px × 0.75 ≈ 2.025 → 2 设备 px），圆弧上是连续的一圈。
-     ⚠️ 亮色玻璃的 --border-island 现在是 transparent（见上面 token 注释）：
-     即使 2 设备 px 那条线在截图里仍像一条灰边，亮色玻璃的边缘改由填充边界自己勾出。
-     暗色 / 透明玻璃仍靠这圈 outline 勾边。
-     透明 border 仍保留 1px：内容和窗口尺寸都按「border 1px + padding」算好的，
-     换成 0 会让内容盒子变大 1 设备 px，网格高度账就变了。 */
-  border: 1px solid transparent;
+  /* 边缘不画线，并且**不留透明 border**（2026-11-29 用户第三轮反馈「不润滑、不规整」，
+     随后又指出边缘「有点黑色的东西」）。
+     为什么不能留 `border: 1px solid transparent`：`overflow: hidden` 的子层
+     （.island-backdrop / .island-veil）只裁到 padding box，透明 border 那 1 设备 px
+     里没有不透明底图，只剩岛体背景那层 62% 的乳白 veil；这圈半透明像素合到暗桌面上，
+     比旁边「底图 + veil」的实心本体更暗，看起来就是一圈黑边（1x 截取实测：
+     边缘像素 alpha 169、本体 alpha 251，同色但透光）。
+     改为 `border: 0` 并把内边距各补回 1.3333px：声明的 1px 在 zoom 0.75 下会被
+     光栅化取整成 1 设备 px（= 1.3333 布局 px），补 1px 会少 0.5 视觉 px、胶囊窗口窄 1px；
+     补 1.3333 才能让内容盒子、岛宽高、窗口尺寸与原来完全一致，同时底图和 veil 铺到
+     最外沿，边缘只剩填充自己的抗锯齿，不再有暗圈。
+     outline 仍留给暗色 / 透明玻璃勾边（亮色玻璃 --border-island 是 transparent）。 */
+  border: 0;
   outline: 2.7px solid var(--border-island);
   outline-offset: -2.7px;
   /* 顶沿再压一道 1px 内高光：模拟玻璃受光的锐边，让边缘「切」出来而不是糊进背景 */
@@ -545,7 +548,9 @@ body {
   border-radius: 26px;
   display: flex;
   align-items: center;
-  padding: 0 19px;
+  /* 19 + 1.3333：border 改 0 后按设备像素补回（见 .island 的 border 注释），
+     胶囊内容宽度、外宽与窗口尺寸与原来完全一致，底图铺满到边缘 */
+  padding: 0 20.3333px;
   gap: 12px;
   cursor: default;
   /* 横幅锚点：.collapsed-banner 相对本岛定位（覆盖在胶囊上方弹出） */
@@ -587,10 +592,12 @@ body {
   border-radius: var(--r-lg);
   /* 2026-11-16 用户 m03988「两边有点多余，去除掉」：24→16。内容区宽度反而 +16，
      配合上面 min-width 380→340，视觉岛宽 285→255，两侧空白各少约 11 视觉 px。 */
-  padding: 20px 16px;
+  /* 16 / 20 各 +1.3333：border 改 0 后按设备像素补回（见 .island 的 border 注释），
+     内容区布局尺寸与原来完全一致，底图与 veil 铺满到最外沿 */
+  padding: 21.3333px 17.3333px;
   /* 固定高度后不再为浮层让高度（SPEC-fixed-page-size）：浮层都在岛内展开，
-     padding-bottom 恒为 20。 */
-  padding-bottom: 20px;
+     padding-bottom 恒为 21.3333（= 原 1 设备 px border + 20）。 */
+  padding-bottom: 21.3333px;
   display: flex;
   flex-direction: column;
 }
@@ -1453,9 +1460,10 @@ body {
 .widget-grid {
   width: 308px;
   /* 占满岛的内容高度，让 .wg-body 有确定高度、超出时自己滚动（SPEC-widget-sizes）。
-     全小卡时内容恰好 284 = 320 - 页头 28 - 间距 8，不会出现滚动。
-     320 = 岛高 362 - 上下内边距 40 - 岛体上下边框 2（box-sizing: border-box，
-     早先按 322 算漏了 border，全小卡会多出 2px 溢出）。 */
+     全小卡时内容 283.333 = 319.333 - 页头 28 - 间距 8（clientHeight 取整 283），
+     三行卡 284，纵向只会溢出不到 1px，肉眼不可见。
+     319.333 = 岛高 362 - 上下内边距 42.6667（2 × 21.3333，含原 1 设备 px 边框补回的量；
+     box-sizing: border-box）。2026-11-29 前是 border 1px + padding 20，实际数值相同。 */
   flex: 1;
   min-height: 0;
   position: relative;
