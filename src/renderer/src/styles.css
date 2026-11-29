@@ -39,10 +39,12 @@
     radial-gradient(95% 85% at 104% 4%, var(--island-cool) 0%, transparent 62%),
     radial-gradient(135% 120% at 92% 106%, var(--island-warm) 0%, transparent 68%),
     linear-gradient(180deg, var(--island-top) 0%, var(--island-bottom) 100%);
-  /* 2026-11-29 用户「岛的边边好像有点发光发白」：0.85 → 0.6。
-     1px 白边在 0.75 缩放下会被抗锯齿摊成约 2 个设备像素的柔光，纯白 85% 看着像发光；
-     降到 60% 仍能勾出玻璃边，又不抢内容。 */
-  --border-island: rgba(255, 255, 255, 0.6);
+  /* 2026-11-29 用户两轮反馈「岛的边边好像有点发光发白 / 不润滑、不规整」：
+     白边不再用 border 画（见 .island 的 outline），改成 2 设备 px 宽的 outline。
+     宽度翻倍后视觉强度也要对半：0.85 → 0.6（第一轮）→ 0.3（当前）。
+     为什么不能继续用 1px border：岛在窗口里居中，左沿常落在 x=0.375 这类半像素位置，
+     1 设备 px 的描边在圆弧上覆盖率忽高忽低，会断成点点（1x 截图放大 8 倍可复现）。 */
+  --border-island: rgba(255, 255, 255, 0.3);
   /* 无阴影、无顶光（2026-11-25 用户要求：先去掉岛下方投影，再去掉顶部打光） */
   --shadow-island: none;
   --bg-pop: rgba(251, 251, 254, 0.97);
@@ -109,7 +111,8 @@
   --island-hi: transparent;
   --island-cool: rgba(126, 170, 255, 0.1);
   --island-warm: rgba(255, 154, 122, 0.08);
-  --border-island: rgba(255, 255, 255, 0.26);
+  /* 2026-11-29 描边改 outline 后宽度翻倍，透明度对半（0.26→0.16），保持原来的边缘强度 */
+  --border-island: rgba(255, 255, 255, 0.16);
   /* 无阴影、无顶光（2026-11-25 用户要求） */
   --shadow-island: none;
   --bg-pop: rgba(20, 21, 26, 0.94);
@@ -230,7 +233,8 @@
   /* 只有那层 5.5% 的中性白，没有顶部受光带（2026-11-25 用户要求去掉顶部打光） */
   --island-veil:
     linear-gradient(180deg, var(--island-top) 0%, var(--island-bottom) 100%);
-  --border-island: rgba(255, 255, 255, 0.16);
+  /* 2026-11-29 描边改 outline 后宽度翻倍，透明度对半（0.16→0.1） */
+  --border-island: rgba(255, 255, 255, 0.1);
   /* 只留极淡内描边：无顶沿受光、无外投影。 */
   --shadow-island: inset 0 0 0 1px rgba(255, 255, 255, 0.03);
   --bg-pop: rgba(22, 24, 30, 0.94);
@@ -342,7 +346,15 @@ body {
   isolation: isolate;
   /* 抓屏底图的定位基准。岛内浮层各自有 relative 包裹层，不受影响（已逐个核对）。 */
   position: relative;
-  border: 1px solid var(--border-island);
+  /* 边缘描边用 outline 画，不用 border：岛在窗口里居中，左沿常落在 x=0.375 这类
+     半像素位置，1 设备 px 的 border 在圆弧上会被光栅化成断续的白点（2026-11-29
+     用户截图「不润滑、不规整」）。outline 不占布局，可以画到 2 设备 px 宽
+     （2.7 布局 px × 0.75 ≈ 2.025 → 2 设备 px），圆弧上是连续的一圈。
+     透明 border 仍保留 1px：内容和窗口尺寸都按「border 1px + padding」算好的，
+     换成 0 会让内容盒子变大 1 设备 px，网格高度账就变了。 */
+  border: 1px solid transparent;
+  outline: 2.7px solid var(--border-island);
+  outline-offset: -2.7px;
   /* 顶沿再压一道 1px 内高光：模拟玻璃受光的锐边，让边缘「切」出来而不是糊进背景 */
   box-shadow: var(--shadow-island);
   overflow: hidden;
