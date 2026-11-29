@@ -28,7 +28,7 @@
 
 1. 固定的提交哈希（独立验收针对这个提交）。
 2. 自检记录：跑了哪些命令、结果如何、**哪些没验证**。
-3. 如果是用户可见的改动：重新打包并安装（用户机器上跑的是安装版 `D:\软件\灵动岛\`），并说明「做了什么 + 怎么验证」。
+3. 如果是用户可见的改动：重新打包并安装（用户机器上跑的是安装版 `D:\Program Files (x86)\灵动岛\lingdong-island`），并说明「做了什么 + 怎么验证」。
 4. 更新 [`docs/状态.md`](docs/状态.md) 的一句话状态。
 
 记录事实请分档，不要混：`[实测]`（跑过命令/读过文件位置，附出处）／`[推断]`（写明依据与最可能错在哪）／`[未验证]`。
@@ -47,5 +47,5 @@
 - 单仓库单工作树，`src/` 是普通目录，**没有**嵌套 Git 仓库（博主模板里的 `src/.git/` 不适用于本项目）。
 - 版本回溯靠 Git 标签，标签清单见 `docs/facts/版本历史.md`；未打标签的轮次用 `git log --oneline` 检索。
 - 远端仓库：`https://github.com/XC-Jack/lingdong-island`（公开，2026-11-17 首次推送）。`origin` 已配置；是否 push 仍按当次用户指示，不默认推送。
-- 项目根 `D:/Users/honor/Documents/Project/灵动岛`；安装版在 `D:\软件\灵动岛\`；运行数据在 `%APPDATA%\lingdong-island\`。
+- 项目根 `D:\Project\lingdong-island`；安装版在 `D:\Program Files (x86)\灵动岛\lingdong-island`（2026-11-29 实测；以注册表卸载项为准）；运行数据在 `%APPDATA%\lingdong-island\`。
 - `.backups/` 是本地快照（Git 忽略），`.tmp/` 是可再生成的辅助文件，都不算备份。
