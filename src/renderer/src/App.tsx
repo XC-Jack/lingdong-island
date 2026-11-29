@@ -5368,22 +5368,29 @@ export default function App(): React.JSX.Element {
   }, [])
 
   /**
-   * 最近一次用户输入（指针/滚轮/键盘）的时刻。抓屏会冻主进程约 300ms，
+   * 最近一次用户输入的时刻：指针/滚轮与键盘分开记。抓屏会冻主进程约 315ms，
    * 必须挑「用户停手」的时候，详见下面的底图拉取循环。
    */
   const lastInputAtRef = useRef(-1e9)
+  const lastKeyAtRef = useRef(-1e9)
   useEffect(() => {
     const touch = (): void => {
       lastInputAtRef.current = performance.now()
     }
+    const touchKey = (): void => {
+      lastKeyAtRef.current = performance.now()
+    }
     // 2026-11-29（SPEC-backdrop-refresh-fast）：不再把 pointermove 算作「正在交互」。
     // 用户盯着岛等底图更新时，鼠标往往就在面板上移动，旧逻辑每动一下就把抓屏推后 2.5s，
     // 实测「背后换成白窗 + 鼠标在岛上每 150ms 移动」6 秒内底图一次都没刷新。
-    // 真正的交互（按下、滚轮、按键）仍会暂停抓屏 2.5s；动画由主进程闸门保护。
-    const types = ['pointerdown', 'wheel', 'keydown'] as const
+    // 2026-11-29 续：点按/滚轮的静默期 2.5s → 1s（点完岛再挪窗口，不该等 2.5 秒）；
+    // 键盘单独保留 2.5s——打字中途抓屏会冻 315ms，输入会顿一下。
+    const types = ['pointerdown', 'wheel'] as const
     for (const t of types) window.addEventListener(t, touch, { passive: true })
+    window.addEventListener('keydown', touchKey, { passive: true })
     return () => {
       for (const t of types) window.removeEventListener(t, touch)
+      window.removeEventListener('keydown', touchKey)
     }
   }, [])
 
@@ -5474,17 +5481,25 @@ export default function App(): React.JSX.Element {
         })
         .catch(() => false) // 失败静默：底图是锦上添花，不能因此报错或弹窗
     }
-    // 用户停手 2.5s 才抓：抓一次主进程冻约 300ms，任何动画/交互期间都不许碰。
+    // 用户停手才抓：抓一次主进程冻约 315ms（2026-11-29 实测 312~320ms），动画/交互期间不许碰。
     // 2026-11-29（SPEC-backdrop-refresh-fast）：用户反馈「透明变化太慢」——换一个窗口到岛背后，
-    // 原节奏要等 8s（展开）/ 20s（收起）才刷新。成功后的等待收到 2s（实测一轮约 2.4s，
-    // 含抓屏本身的约 300ms）。不按 hover 暂停：用户盯着岛等它变的时候，鼠标往往就在岛上，
-    // 暂停反而让「太慢」复现。展开/收起/切页动画仍由主进程的补间闸门拒绝，不受影响。
-    const INPUT_QUIET_MS = 2500
-    const RETRY_MS = 1200
-    const REFRESH_MS = 2000
+    // 原节奏要等 8s（展开）/ 20s（收起）才刷新。随后用户要求「不想要延迟」，展开态再压到
+    // **成功后 0.4s** 再抓：一轮约 0.72s（含抓屏 315ms），背景变化后 0.3~0.7s 就能看到。
+    // 收起态保持 2s：小胶囊里岛仔在呼吸，抓屏越勤、卡顿感越明显，而胶囊玻璃只有一条。
+    // 不按 hover 暂停：用户盯着岛等它变的时候，鼠标往往就在岛上，暂停反而让「太慢」复现。
+    // 展开/收起/切页动画仍由主进程的补间闸门拒绝，不受影响。
+    const POINTER_QUIET_MS = 1000
+    const KEY_QUIET_MS = 2500
+    const RETRY_MS = 400
+    const REFRESH_MS = expanded ? 400 : 2000
     const tick = (): void => {
-      if (document.hidden || performance.now() - lastInputAtRef.current < INPUT_QUIET_MS) {
-        timer = window.setTimeout(tick, RETRY_MS)
+      const now = performance.now()
+      const quietLeft = Math.max(
+        POINTER_QUIET_MS - (now - lastInputAtRef.current),
+        KEY_QUIET_MS - (now - lastKeyAtRef.current)
+      )
+      if (document.hidden || quietLeft > 0) {
+        timer = window.setTimeout(tick, document.hidden ? 1200 : RETRY_MS)
         return
       }
       void pull().then((ok) => {
