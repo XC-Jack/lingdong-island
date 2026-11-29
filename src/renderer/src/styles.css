@@ -283,17 +283,67 @@
   --font-ui: 'Inter', 'Noto Sans SC', 'Microsoft YaHei UI', 'Segoe UI', system-ui, sans-serif;
 }
 
+/* ===== D 白字版（SPEC-glass-clear-ink-option，2026-11-29） =====
+   透明玻璃的文字颜色可选：默认深色（上面那块），用户选「白字」时走这一块。
+   取值就是 2026-11-29 改黑字之前的那套白字配色；只覆盖与明暗相关的 token，
+   玻璃材质（5.5% 中性白 veil）、模糊、字体仍由上面的基础块提供。
+   已知取舍与黑字版相反：白色页面上白字读不清，深色壁纸上清楚。 */
+[data-theme='glass-clear'][data-clear-ink='light'] {
+  --ink-1: #ffffff;
+  --ink-2: color-mix(in srgb, var(--ink-1) 76%, transparent);
+  --ink-3: color-mix(in srgb, var(--ink-1) 54%, transparent);
+  --ink-4: color-mix(in srgb, var(--ink-1) 42%, transparent);
+  --ink-5: color-mix(in srgb, var(--ink-1) 22%, transparent);
+
+  /* 白字版描边/内阴影回到白色系，深色浮层与浅色系强调色也和改版前一致 */
+  --border-island: rgba(255, 255, 255, 0.1);
+  --shadow-island: inset 0 0 0 1px rgba(255, 255, 255, 0.03);
+  --bg-pop: rgba(22, 24, 30, 0.94);
+  --shadow-pop: 0 10px 28px rgba(0, 0, 0, 0.4);
+  --shadow-pop-sm: 0 6px 18px rgba(0, 0, 0, 0.32);
+  --bg-chip: rgba(26, 28, 34, 0.92);
+  --bg-chip-hover: rgba(40, 43, 51, 0.94);
+  --accent: #5b9dff;
+  --accent-hover: #7db1ff;
+  --accent-ink: #06111f;
+  --accent-soft: #9cc0ff;
+  --ok: #6fdc9b;
+  --ok-soft: #8ee7b3;
+  --on-ok: #0d1a12;
+  --warn: #ecc36b;
+  --warn-soft: #f0cf85;
+  --danger: #ff8fa3;
+  --danger-soft: #ffb1c0;
+  --danger-pale: color-mix(in srgb, var(--danger) 45%, var(--ink-1));
+  --on-danger: #ffffff;
+  --music-play: #ff9aae;
+  --music-play-hover: #ffb4c3;
+  --music-play-ink: #24131a;
+  --surface-1: rgba(255, 255, 255, 0.045);
+  --surface-2: rgba(255, 255, 255, 0.085);
+  --surface-3: rgba(255, 255, 255, 0.13);
+  --line: rgba(255, 255, 255, 0.1);
+  --line-2: rgba(255, 255, 255, 0.16);
+  --line-3: rgba(255, 255, 255, 0.24);
+}
+
 /* 抓屏底图要更「化开」一点：透明档没有乳白在中间兜底，桌面细节太清楚会压字 */
 [data-theme='glass-clear'] .island-backdrop {
   filter: blur(26px) saturate(1.7);
 }
 
 /* 没有底图时（抓屏被拒、避让中、首帧未到）不能只剩 5.5% 的白：
-   黑字直接压在任意桌面上读不了。回落成浅色近实心块（2026-11-29 黑字改版，
-   原为深色半透明 + 白字）。 */
+   文字直接压在任意桌面上读不了。兜底颜色跟着墨色走：
+   黑字 → 浅色近实心；白字 → 深色半透明（SPEC-glass-clear-ink-option）。 */
 [data-theme='glass-clear'] .island:not(:has(.island-backdrop)) {
   --island-top: rgba(248, 248, 250, 0.92);
   --island-bottom: rgba(238, 238, 242, 0.95);
+  --island-veil:
+    linear-gradient(180deg, var(--island-top) 0%, var(--island-bottom) 100%);
+}
+[data-theme='glass-clear'][data-clear-ink='light'] .island:not(:has(.island-backdrop)) {
+  --island-top: rgba(16, 18, 23, 0.72);
+  --island-bottom: rgba(8, 9, 13, 0.78);
   --island-veil:
     linear-gradient(180deg, var(--island-top) 0%, var(--island-bottom) 100%);
 }

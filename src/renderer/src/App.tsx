@@ -169,6 +169,19 @@ function applyIslandTheme(v: unknown): IslandTheme {
   return t
 }
 
+/**
+ * 透明玻璃的文字颜色（SPEC-glass-clear-ink-option）落到 `<html data-clear-ink>`。
+ * 只有 glass-clear 的 CSS 读这个属性，所以其它主题下设置它没有任何视觉影响；
+ * 缺失/非法一律当 `dark`（与偏好默认值一致）。属性写在 html 上而不是 .island 上，
+ * 这样主题切换/墨色切换都只动根节点一处，岛内所有组件自动跟随。
+ */
+function applyIslandClearInk(v: unknown): void {
+  const ink = v === 'light' ? 'light' : 'dark'
+  if (document.documentElement.dataset.clearInk !== ink) {
+    document.documentElement.dataset.clearInk = ink
+  }
+}
+
 /** 通知页数据结构（与 preload/notifyStore 保持一致；独立声明避免跨 tsconfig project 引用） */
 interface NotifyItem {
   id: number
@@ -4296,6 +4309,7 @@ export default function App(): React.JSX.Element {
         if (typeof prefs.desktopLyricEnabled === 'boolean') setDesktopLyricEnabled(prefs.desktopLyricEnabled)
         if (typeof prefs.collapsedLyric === 'boolean') setCollapsedLyricEnabled(prefs.collapsedLyric)
         setIslandTheme(applyIslandTheme(prefs.islandTheme))
+        applyIslandClearInk(prefs.islandClearInk)
         // 尺寸是独立偏好项，不受 pagesCustomDirty 影响；用户改过就不再被启动回填覆盖
         if (!widgetSizesDirty.current) setWidgetSizes(normalizeWidgetSizes(prefs.widgetSizes))
         if (pagesCustomDirty.current) return
@@ -5380,6 +5394,7 @@ export default function App(): React.JSX.Element {
       if (typeof prefs.desktopLyricEnabled === 'boolean') setDesktopLyricEnabled(prefs.desktopLyricEnabled)
       if (typeof prefs.collapsedLyric === 'boolean') setCollapsedLyricEnabled(prefs.collapsedLyric)
       setIslandTheme(applyIslandTheme(prefs.islandTheme))
+      applyIslandClearInk(prefs.islandClearInk)
       // 尺寸表整表覆盖：广播来自已落盘的真实状态（包括「删掉某个键」这种变化）
       widgetSizesDirty.current = true
       setWidgetSizes(normalizeWidgetSizes(prefs.widgetSizes))
@@ -5481,8 +5496,13 @@ export default function App(): React.JSX.Element {
         .catch(() => false) // 失败静默：底图是锦上添花，不能因此报错或弹窗
     }
     // 用户停手 2.5s 才抓：抓一次主进程冻约 300ms，任何动画/交互期间都不许碰。
+    // 2026-11-29（SPEC-backdrop-refresh-fast）：用户反馈「透明变化太慢」——换一个窗口到岛背后，
+    // 原节奏要等 8s（展开）/ 20s（收起）才刷新。成功后的等待收到 2s（实测一轮约 2.4s，
+    // 含抓屏本身的约 300ms）。不按 hover 暂停：用户盯着岛等它变的时候，鼠标往往就在岛上，
+    // 暂停反而让「太慢」复现。展开/收起/切页动画仍由主进程的补间闸门拒绝，不受影响。
     const INPUT_QUIET_MS = 2500
     const RETRY_MS = 1200
+    const REFRESH_MS = 2000
     const tick = (): void => {
       if (document.hidden || performance.now() - lastInputAtRef.current < INPUT_QUIET_MS) {
         timer = window.setTimeout(tick, RETRY_MS)
@@ -5490,7 +5510,7 @@ export default function App(): React.JSX.Element {
       }
       void pull().then((ok) => {
         if (!alive) return
-        timer = window.setTimeout(tick, ok ? (expanded ? 8000 : 20000) : 1500)
+        timer = window.setTimeout(tick, ok ? REFRESH_MS : 1500)
       })
     }
     // 刚启动/刚展开先等入场动画与首帧落定，别一上来就冻一下。

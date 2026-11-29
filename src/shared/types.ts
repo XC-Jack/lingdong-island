@@ -574,6 +574,14 @@ export const CLOCK_FORMATS: ClockFormat[] = ['time', 'date', 'dateWeek']
 export const ISLAND_THEMES = ['glass-light', 'glass-dark', 'mono', 'glass-clear'] as const
 export type IslandTheme = (typeof ISLAND_THEMES)[number]
 
+/**
+ * 透明玻璃主题的文字颜色（SPEC-glass-clear-ink-option，2026-11-29）。
+ * dark=深色文字（默认，白色页面上可读）／light=白色文字（主题最初的观感，深色壁纸上可读）。
+ * 只对 `glass-clear` 有意义，其它主题忽略；值直接作为 `<html data-clear-ink>`。
+ * ⚠️ 已落盘的值不能改名。
+ */
+export type ClearInk = 'dark' | 'light'
+
 /** 网易云后台控制的三档策略（SPEC-netease-cdp-mode） */
 export type NeteaseCdpMode = 'auto' | 'manual' | 'off'
 

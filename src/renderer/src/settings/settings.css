@@ -733,6 +733,49 @@ div.pm-row[draggable='true'] {
   gap: 8px;
   padding: 2px 0 6px;
 }
+
+/* 透明玻璃的文字颜色（SPEC-glass-clear-ink-option）：只在选中第 4 套时出现 */
+.clear-ink-set {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 12px;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.02);
+  margin-bottom: 6px;
+}
+.clear-ink-name {
+  font-size: 12.5px;
+  color: rgba(242, 243, 245, 0.72);
+}
+.clear-ink-opts {
+  display: flex;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+}
+.clear-ink-opt {
+  height: 24px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 999px;
+  font-family: inherit;
+  font-size: 12px;
+  color: rgba(242, 243, 245, 0.62);
+  background: transparent;
+  cursor: pointer;
+}
+.clear-ink-opt:hover {
+  color: #f2f3f5;
+}
+.clear-ink-opt.on {
+  background: #f2f3f5;
+  color: #14161b;
+  font-weight: 600;
+}
 .theme-card {
   display: flex;
   align-items: center;
@@ -874,6 +917,26 @@ div.pm-row[draggable='true'] {
 }
 .theme-prev[data-t='glass-clear'] .theme-prev-bar {
   background: rgba(20, 22, 27, 0.45);
+}
+
+/* 透明玻璃 · 白字版（SPEC-glass-clear-ink-option）：深色桌布 + 白色示意字，
+   与改版前的观感一致；黑字版仍用上面那套浅色桌布。 */
+.theme-prev[data-t='glass-clear'][data-ink='light']::before {
+  background:
+    radial-gradient(60% 50% at 20% 10%, #7ba7e8 0%, transparent 62%),
+    radial-gradient(55% 45% at 84% 30%, #e0a06a 0%, transparent 64%),
+    linear-gradient(160deg, #2a3442 0%, #161c25 55%, #0b0f14 100%);
+}
+.theme-prev[data-t='glass-clear'][data-ink='light'] .theme-prev-island {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35);
+}
+.theme-prev[data-t='glass-clear'][data-ink='light'] .theme-prev-dot {
+  background: rgba(255, 255, 255, 0.9);
+}
+.theme-prev[data-t='glass-clear'][data-ink='light'] .theme-prev-bar {
+  background: rgba(255, 255, 255, 0.5);
 }
 
 .theme-card-text {
