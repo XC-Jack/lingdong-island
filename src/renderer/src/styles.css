@@ -1432,9 +1432,16 @@ body {
    卡面只用 surface token，图标底色由语义 token 派生，三套主题自动成立。 */
 .widget-grid {
   width: 308px;
+  /* 占满岛的内容高度，让 .wg-body 有确定高度、超出时自己滚动（SPEC-widget-sizes）。
+     全小卡时内容恰好 284 = 320 - 页头 28 - 间距 8，不会出现滚动。
+     320 = 岛高 362 - 上下内边距 40 - 岛体上下边框 2（box-sizing: border-box，
+     早先按 322 算漏了 border，全小卡会多出 2px 溢出）。 */
+  flex: 1;
+  min-height: 0;
+  position: relative;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
 }
 
 /* 网格页头：左「灵动岛」+ 日期，右侧收起态那套状态组件 */
@@ -1473,9 +1480,32 @@ body {
 }
 
 .wg-body {
+  /* 行高固定 88（透明玻璃 96，见后面的覆盖）：中/大卡会让总高超过可视区，
+     此时容器纵向滚动、页头不动。隐藏滚动条（与待办页/随手记一致的观感）。 */
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
   display: grid;
   grid-template-columns: 1fr 1fr;
+  grid-auto-rows: 88px;
+  grid-auto-flow: row dense;
+  align-content: start;
   gap: 10px;
+}
+.wg-body::-webkit-scrollbar {
+  display: none;
+}
+
+/* ---------- 组件尺寸（SPEC-widget-sizes，2026-11-29） ---------- */
+/* 中 = 两列宽一行；大 = 两列宽两行。dense 让后面的小卡补洞。 */
+.widget.size-md {
+  grid-column: span 2;
+}
+.widget.size-lg {
+  grid-column: span 2;
+  grid-row: span 2;
 }
 
 /* 组件卡：2 列方格，五张卡等大（2026-11-27 SPEC-widget-drag）。
@@ -1540,6 +1570,227 @@ body {
 /* 被拖的卡压在最上层，别被后面让位的卡盖住 */
 .wg-body.wg-reflow .widget.wg-dragging {
   position: relative;
+}
+
+/* ---------- 编辑态（SPEC-widget-sizes，2026-11-29） ----------
+   长按 350ms 进入：卡片轻微抖动（iOS 主屏的「可整理」暗示），页头右侧换成「完成」。
+   抖动只动 transform；被拖的卡必须停掉动画，否则 CSS 动画会盖掉跟手的内联 transform。 */
+@keyframes wg-jiggle {
+  from { transform: rotate(-0.6deg); }
+  to { transform: rotate(0.6deg); }
+}
+.wg-body.wg-edit .widget {
+  animation: wg-jiggle 420ms ease-in-out infinite alternate;
+}
+.wg-body.wg-edit .widget:nth-child(even) {
+  animation-direction: alternate-reverse;
+}
+.wg-body.wg-edit .widget.wg-dragging {
+  animation: none;
+}
+.wg-body.wg-edit .widget:active {
+  transform: none;
+}
+
+.wg-done {
+  flex: none;
+  border: none;
+  border-radius: 999px;
+  padding: 6px 16px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  background: var(--ink-1);
+  color: var(--bg-chip);
+  cursor: pointer;
+}
+.wg-done:hover {
+  opacity: 0.88;
+}
+
+/* 尺寸菜单：贴着网格右下角弹出，不遮住待办卡的主体内容 */
+.wg-size-pop {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  width: 176px;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px;
+  border-radius: 16px;
+  background: var(--bg-pop);
+  box-shadow: var(--shadow-pop);
+  color: var(--ink-1);
+}
+.wg-size-title {
+  padding: 6px 10px 4px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--ink-3);
+}
+.wg-size-opt {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: none;
+  border-radius: 10px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+.wg-size-opt:hover {
+  background: var(--surface-2);
+}
+.wg-size-opt.on {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent-soft);
+}
+.wg-size-sig {
+  flex: none;
+  width: 18px;
+  height: 14px;
+  border: 1.5px solid currentColor;
+  border-radius: 3px;
+  opacity: 0.55;
+}
+.wg-size-sig.sm {
+  width: 9px;
+  height: 9px;
+  margin: 0 4.5px;
+}
+.wg-size-sig.md {
+  height: 9px;
+  margin-top: 2.5px;
+}
+.wg-size-sig.lg {
+  width: 11px;
+  height: 18px;
+  margin-left: 3.5px;
+}
+.wg-size-name {
+  flex: none;
+}
+.wg-size-dim {
+  margin-left: auto;
+  font-size: 10px;
+  color: var(--ink-4);
+}
+.wg-size-opt.on .wg-size-dim {
+  color: inherit;
+  opacity: 0.7;
+}
+.wg-size-check {
+  flex: none;
+  font-size: 11px;
+}
+
+/* 拖动落点高亮（混排时没有让位动画，用它告诉用户会落在哪张卡的位置） */
+.widget.wg-target {
+  outline: 2px solid color-mix(in srgb, var(--accent) 72%, transparent);
+  outline-offset: -2px;
+}
+
+/* ---------- 待办中/大卡的内容（SPEC-widget-sizes） ---------- */
+.wg-todo-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+.wg-todo-head .widget-label {
+  font-size: 13px;
+}
+.wg-todo-count {
+  margin-left: auto;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.wg-todo-ring {
+  width: 30px;
+  height: 30px;
+  flex: none;
+}
+.wg-todo-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  margin-top: 7px;
+  min-height: 0;
+}
+.wg-task {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--ink-1);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.3;
+  text-align: left;
+  cursor: pointer;
+}
+.wg-task:hover .wg-task-text {
+  color: var(--accent-soft);
+}
+.wg-check {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  border-radius: 4px;
+  border: 1.5px solid color-mix(in srgb, var(--ink-1) 30%, transparent);
+  position: relative;
+}
+.wg-task.done .wg-check {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.wg-task.done .wg-check::after {
+  content: '';
+  position: absolute;
+  left: 3.5px;
+  top: 0.5px;
+  width: 4px;
+  height: 7px;
+  border: solid var(--accent-ink);
+  border-width: 0 1.6px 1.6px 0;
+  transform: rotate(42deg);
+}
+.wg-task-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wg-task.done .wg-task-text {
+  color: var(--ink-4);
+}
+.wg-task-empty {
+  font-size: 11px;
+  color: var(--ink-4);
+}
+.wg-todo-next {
+  margin-top: auto;
+  width: 100%;
+  font-size: 10.5px;
+  color: var(--ink-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* 彩色小图标：iOS 组件里每个 App 一个色相。全部由现有 token 派生，不新增裸色值 */
@@ -1660,6 +1911,28 @@ body {
 [data-theme='glass-clear'] .widget[data-page='3'] .widget-sticker { transform: rotate(6deg); }
 [data-theme='glass-clear'] .widget[data-page='4'] .widget-sticker { transform: rotate(-11deg); }
 [data-theme='glass-clear'] .widget[data-page='5'] .widget-sticker { transform: rotate(-7deg); }
+
+/* 透明玻璃的中/大待办卡（SPEC-widget-sizes）：贴纸会挤掉任务行，改用彩色小图标；
+   环状进度在这个主题里本来就不画（用数字），大卡保持一致。 */
+[data-theme='glass-clear'] .wg-body {
+  grid-auto-rows: 96px;
+}
+[data-theme='glass-clear'] .widget.size-md .widget-sticker,
+[data-theme='glass-clear'] .widget.size-lg .widget-sticker {
+  display: none;
+}
+[data-theme='glass-clear'] .widget.size-md .widget-icon,
+[data-theme='glass-clear'] .widget.size-lg .widget-icon {
+  display: inline-flex;
+}
+[data-theme='glass-clear'] .widget.size-md .widget-label,
+[data-theme='glass-clear'] .widget.size-lg .widget-label {
+  margin-top: 0;
+}
+[data-theme='glass-clear'] .widget.size-md .wg-todo-ring,
+[data-theme='glass-clear'] .widget.size-lg .wg-todo-ring {
+  display: none;
+}
 
 [data-theme='glass-clear'] .widget-num {
   display: block;

@@ -4,7 +4,7 @@
 // D3 按下后移动即进入拖动（不等长按）：被拖卡加 .wg-dragging、其余卡让位
 // D4 松手换位：顺序改变、写进 prefs.json、松手不误开页面
 // D5 短按（按下即松手）仍是点击：打开对应组件页
-// D6 按住不动（600ms）松手：不换位，按点击处理打开组件页
+// D6 按住不动（600ms）：进入编辑态（SPEC-widget-sizes），不打开页面、不换位；Esc 退出
 // D7 重启后顺序保持
 // 用法：node scripts/e2e-widget-drag.mjs（自动启动 electron，CDP 端口 9321）
 // 注意：会改写隔离目录（.tmp/e2e-userdata）里的 prefs.json，不碰真实用户数据。
@@ -71,6 +71,10 @@ async function openSession() {
       ws.send(JSON.stringify({ id: myId, method, params }))
     })
   }
+  // 窗口若被别的窗口遮住，Chromium 会把页面当 hidden 并停掉 rAF，
+  // 展开入场那段逐帧逻辑就永远跑不完（实测 island-entrance 卡住、窗口停在半路）。
+  // 拉到前台再测，避免机器上开着别的窗口时随机失败。
+  await call('Page.bringToFront').catch(() => {})
   const evalJs = async (expression) => {
     const r = await call('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true })
     if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? '页面异常')
@@ -245,24 +249,33 @@ try {
   await session.evalJs(`document.querySelector('.panel-back')?.click(); 1`)
   await sleep(900)
 
-  // ---------- D6：按住不动（哪怕按很久）松手仍是点击，不换位 ----------
-  // 2026-11-27 起不再有「长按」概念：判据是「有没有移动」，不是「按了多久」。
+  // ---------- D6：按住不动 600ms → 进入编辑态（SPEC-widget-sizes） ----------
+  // 2026-11-29 起长按有了新含义：350ms 不动进编辑态（抖动 + 完成），不打开页面、不换位。
+  // 短按（D5）仍按点击处理，这条只验长按。
   const beforeIdle = JSON.parse(await orderOf(session))
   const d = await centerOf(session, beforeIdle[0])
   await session.mouse('mousePressed', d.x, d.y)
   await sleep(600) // 按得够久，但完全不动
   await session.mouse('mouseReleased', d.x, d.y)
-  await sleep(900)
-  // 按住不动松手 = 一次点击 → 照常打开组件页（这正是「按着不动」该有的结果）
-  const idleView = await session.evalJs(`JSON.stringify({ grid: !!document.querySelector('.widget-grid'), page: !!document.querySelector('.page-fade') })`)
-  if (idleView.includes('"page":true')) ok(`D6a 按住不动松手按点击处理：打开了组件页`)
-  else fail(`D6a 按住不动松手没打开页面：${idleView}`)
-  // 回到网格再比顺序：此时网格才在 DOM 里（页面态下网格已卸载，读不到卡片）
-  await session.evalJs(`document.querySelector('.panel-back')?.click(); 1`)
-  await sleep(900)
+  await sleep(500)
+  const idleView = JSON.parse(
+    await session.evalJs(`JSON.stringify({
+      edit: !!document.querySelector('.wg-body.wg-edit'),
+      grid: !!document.querySelector('.widget-grid'),
+      page: !!document.querySelector('.page-fade')
+    })`)
+  )
+  if (idleView.edit && idleView.grid && !idleView.page) ok(`D6a 按住不动 600ms 进入编辑态，没打开页面`)
+  else fail(`D6a 长按行为不对：${JSON.stringify(idleView)}`)
+  // Esc 退出编辑态（不收起岛），再核对顺序
+  await session.evalJs(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); 1`)
+  await sleep(300)
+  const afterEsc = await session.evalJs(`!!document.querySelector('.wg-body.wg-edit')`)
+  if (afterEsc === false) ok(`D6b Esc 退出编辑态`)
+  else fail(`D6b Esc 没退出编辑态`)
   const afterIdle = JSON.parse(await orderOf(session))
-  if (sameArr(afterIdle, beforeIdle)) ok(`D6b 按住不动 600ms 松手：顺序不变（没有误换位）`)
-  else fail(`D6b 按住不动却换了位：${beforeIdle.join(',')} → ${afterIdle.join(',')}`)
+  if (sameArr(afterIdle, beforeIdle)) ok(`D6c 按住不动 600ms：顺序不变（没有误换位）`)
+  else fail(`D6c 按住不动却换了位：${beforeIdle.join(',')} → ${afterIdle.join(',')}`)
 
   await session.close()
   session = null

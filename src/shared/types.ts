@@ -52,6 +52,21 @@ export interface ShelfRevealResult {
 }
 
 /**
+ * 组件网格卡片尺寸（SPEC-widget-sizes，2026-11-29）。
+ * sm = 1 列 × 1 行（现状）／md = 2 列 × 1 行／lg = 2 列 × 2 行。
+ * ⚠️ 已落盘的值不能改名，否则用户选择会静默丢失。
+ */
+export const WIDGET_SIZES = ['sm', 'md', 'lg'] as const
+export type WidgetSize = (typeof WIDGET_SIZES)[number]
+
+/**
+ * 各组件卡的尺寸偏好：键 = 页面索引字符串（'0'..'5'），缺失 = sm。
+ * 只存非 sm 的项（spec：prefs 里不堆默认值）。放在 prefs 顶层而不是 pagesCustom 里，
+ * 因为设置窗口写 pagesCustom 时只带 pages/collapsed/order，合进去会被整体覆盖。
+ */
+export type WidgetSizes = Record<string, WidgetSize>
+
+/**
  * 可配全局快捷键的组件（SPEC-page-shortcuts，2026-11-28 用户第二轮澄清）。
  *
  * 用户原话：「整体的快捷键，快捷键可以给每个组件设置，单独弄一块是快捷键的，
