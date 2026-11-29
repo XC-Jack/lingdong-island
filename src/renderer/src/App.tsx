@@ -84,6 +84,14 @@ function clampIslandToWindow(el: HTMLElement, targetW: number, targetH: number):
 const GRID_DRAG_SLOP = 6
 
 /**
+ * 拖到网格上下边缘多少布局 px 内，直接插到最前 / 最后（SPEC-widget-sizes，2026-11-29）。
+ * 混排拖动按「指针落在哪张卡上」定落点，往上拖到最顶时若指针停在第二张卡上，
+ * 就只能换到第二位；边缘吸附让「拖到最顶 = 第一位」，不用先精确对准第一张卡。
+ * 仅在混排（有中/大卡）生效；全小卡保持「hover 哪张落哪张」的原手感。
+ */
+const GRID_EDGE_INSERT = 28
+
+/**
  * 长按多久进入组件编辑态（SPEC-widget-sizes，2026-11-29）。
  * 与 iOS 主屏一致：350ms 足够区别于点击，又不至于等得烦。
  * 期间指针移动超过 GRID_DRAG_SLOP 就改判为拖动，不再进入编辑态。
@@ -5803,6 +5811,15 @@ export default function App(): React.JSX.Element {
   const slotAt = (d: GridDragSession, x: number, y: number): number | null => {
     const scrollShift = d.body ? (d.body.scrollTop - d.scrollTop0) * ZOOM : 0
     const sy = y + scrollShift
+    const br = d.bodyRect
+    // 上下边缘吸附（2026-11-29 反馈）：混排时指针进入上下边缘带就直接落到最前 / 最后，
+    // 不必先对准第一张 / 最后一张卡（用户原话「组件变大后…选中了第二个就拖不上去」）。
+    // 只在混排生效：全小卡每张都在原位、hover 哪张就是哪张，保持原手感，避免 4↔5 误落。
+    if (d.mixed && br && d.rects.length > 0 && x >= br.left && x <= br.right) {
+      const edge = GRID_EDGE_INSERT * ZOOM
+      if (y <= br.top + edge) return 0
+      if (y >= br.bottom - edge) return d.rects.length - 1
+    }
     let nearest = -1
     let nearestD = Infinity
     for (let i = 0; i < d.rects.length; i++) {
@@ -5819,7 +5836,6 @@ export default function App(): React.JSX.Element {
         nearest = i
       }
     }
-    const br = d.bodyRect
     if (br && nearest >= 0 && x >= br.left && x <= br.right && y >= br.top && y <= br.bottom) return nearest
     return null
   }

@@ -372,6 +372,46 @@ try {
   if (sameArr(pagesOf(), afterDrag.map(Number))) ok(`S10c 新顺序写进 prefs.json`)
   else fail(`S10c 顺序没写盘：${JSON.stringify(pagesOf())}`)
 
+  // ---------- S10d 混排：拖到顶部边缘、指针停在第二列上方 → 仍落到第一位 ----------
+  // 用户反馈：大卡在场时往上拖到最顶，指针只要停在第二张卡上就换不到第一位，
+  // 必须先精确对准第一张。边缘吸附后「拖到最顶 = 第一位」。
+  // 大卡在场时网格可滚，最后一张卡可能在视口外 → 先滚到底，保证能按到它
+  await s3.evalJs(`(() => { const b = document.querySelector('.wg-body'); b.scrollTop = b.scrollHeight; return 1 })()`)
+  await sleep(300)
+  const orderS10d = JSON.parse(await orderOf(s3))
+  const dragPage = Number(orderS10d[orderS10d.length - 1])
+  // 按大卡的顶部留白区起拖：大卡中心落在任务按钮上，任务按钮会 stopPropagation（不触发拖动）
+  const grabD = JSON.parse(
+    await s3.evalJs(`(() => {
+      const r = document.querySelector('.widget[data-page="${dragPage}"]').getBoundingClientRect()
+      return JSON.stringify({ x: Math.round(r.left + r.width / 2), y: Math.round(r.top + 4) })
+    })()`)
+  )
+  const bodyBoxD = JSON.parse(
+    await s3.evalJs(`(() => {
+      const r = document.querySelector('.wg-body').getBoundingClientRect()
+      return JSON.stringify({ top: Math.round(r.top), left: Math.round(r.left), right: Math.round(r.right) })
+    })()`)
+  )
+  // x 故意落在右半（第二列的横向范围），y 停在网格顶部边缘带内
+  const edgeX = Math.round(bodyBoxD.left + (bodyBoxD.right - bodyBoxD.left) * 0.72)
+  const edgeY = bodyBoxD.top + 6
+  await s3.mouse('mousePressed', grabD.x, grabD.y)
+  await sleep(80)
+  for (let k = 1; k <= 6; k++) {
+    await s3.mouse('mouseMoved', grabD.x + ((edgeX - grabD.x) * k) / 6, grabD.y + ((edgeY - grabD.y) * k) / 6)
+    await sleep(50)
+  }
+  await sleep(250)
+  await s3.mouse('mouseReleased', edgeX, edgeY)
+  await sleep(700)
+  const afterEdge = JSON.parse(await orderOf(s3))
+  if (Number(afterEdge[0]) === dragPage) ok(`S10d 拖到顶部边缘（第二列上方）落到第一位：${afterEdge.join(',')}`)
+  else fail(`S10d 顶边没落到第一位：拖的是 ${dragPage}，结果 ${afterEdge.join(',')}`)
+  await sleep(300)
+  if (sameArr(pagesOf(), afterEdge.map(Number))) ok(`S10e 边缘换位后的顺序写进 prefs.json`)
+  else fail(`S10e 边缘换位没写盘：${JSON.stringify(pagesOf())}`)
+
   // ---------- S11 Esc 退出编辑 + 正常点击 ----------
   // 先长按进编辑态，再按 Esc：只退出编辑，不收起岛
   const e0 = await centerOf(s3, Number(afterDrag[0]))
@@ -410,6 +450,9 @@ try {
   // scrollHeight，按实时 scrollHeight 滚就会越滚越远。正确行为是夹在起拖时的可滚范围内。
   await s3.evalJs(`document.querySelector('.panel-back')?.click(); 1`)
   await sleep(900)
+  // 从确定的位置开始：滚到顶
+  await s3.evalJs(`(() => { const b = document.querySelector('.wg-body'); if (b) b.scrollTop = 0; return 1 })()`)
+  await sleep(300)
   const preScroll = JSON.parse(
     await s3.evalJs(`(() => {
       const b = document.querySelector('.wg-body')
@@ -420,7 +463,13 @@ try {
   else fail(`S12a 前置不成立：网格不可滚（max=${preScroll.max}）`)
 
   const orderS12 = JSON.parse(await orderOf(s3))
-  const grab = await centerOf(s3, Number(orderS12[0]))
+  // 第一张现在可能是大卡（S10d 之后）：同样按顶部留白区起拖，别落在任务按钮上
+  const grab = JSON.parse(
+    await s3.evalJs(`(() => {
+      const r = document.querySelector('.widget[data-page="${Number(orderS12[0])}"]').getBoundingClientRect()
+      return JSON.stringify({ x: Math.round(r.left + r.width / 2), y: Math.round(r.top + 4) })
+    })()`)
+  )
   const bodyBox = JSON.parse(
     await s3.evalJs(`(() => {
       const r = document.querySelector('.wg-body').getBoundingClientRect()

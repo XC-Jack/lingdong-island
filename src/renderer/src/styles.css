@@ -39,7 +39,10 @@
     radial-gradient(95% 85% at 104% 4%, var(--island-cool) 0%, transparent 62%),
     radial-gradient(135% 120% at 92% 106%, var(--island-warm) 0%, transparent 68%),
     linear-gradient(180deg, var(--island-top) 0%, var(--island-bottom) 100%);
-  --border-island: rgba(255, 255, 255, 0.85);
+  /* 2026-11-29 用户「岛的边边好像有点发光发白」：0.85 → 0.6。
+     1px 白边在 0.75 缩放下会被抗锯齿摊成约 2 个设备像素的柔光，纯白 85% 看着像发光；
+     降到 60% 仍能勾出玻璃边，又不抢内容。 */
+  --border-island: rgba(255, 255, 255, 0.6);
   /* 无阴影、无顶光（2026-11-25 用户要求：先去掉岛下方投影，再去掉顶部打光） */
   --shadow-island: none;
   --bg-pop: rgba(251, 251, 254, 0.97);
