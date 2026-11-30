@@ -333,6 +333,27 @@ const api = {
       ipcRenderer.removeListener('data:imported', h)
     }
   },
+  /* ---------- 全局快速记一条（SPEC-quick-capture） ---------- */
+  /** 打开快速记一条小窗（主进程快捷键走同一条路径；e2e 也用它） */
+  quickCaptureOpen(): Promise<boolean> {
+    return ipcRenderer.invoke('quick:open')
+  },
+  /** 把内容存为今天的日程；空串返回 false、不保存 */
+  quickCaptureSave(text: string): Promise<boolean> {
+    return ipcRenderer.invoke('quick:save', text)
+  },
+  /** 收起小窗（Esc 用） */
+  quickCaptureHide(): void {
+    ipcRenderer.send('quick:hide')
+  },
+  /** 小窗每次被呼出时主进程发一次：清空输入并聚焦 */
+  onQuickCaptureReset(cb: () => void): () => void {
+    const h = (): void => cb()
+    ipcRenderer.on('quick:reset', h)
+    return () => {
+      ipcRenderer.removeListener('quick:reset', h)
+    }
+  },
   /** 界面偏好（US-032）：读 / 写。存 userData/prefs.json（localStorage 跨重启会丢，不用它） */
   prefsGet(): Promise<PrefsShape> {
     return ipcRenderer.invoke('prefs:get')

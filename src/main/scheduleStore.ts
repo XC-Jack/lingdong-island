@@ -247,6 +247,51 @@ function remindDue(): void {
   if (changed) save()
 }
 
+/**
+ * 新增一条日程（`schedule:add` 与「快速记一条」共用，SPEC-quick-capture）。
+ * 文本 trim 后为空返回 null、不写盘；其余字段的规范化规则见各参数注释。
+ */
+export function addScheduleItem(
+  text: string,
+  time: string | null,
+  day?: string | null,
+  repeat?: unknown,
+  repeatUntil?: unknown
+): ScheduleItem | null {
+  const t = String(text ?? '').trim()
+  if (!t) return null
+  // time 规范化：接受 'HH:mm'，其它/null 一律存 null
+  const norm = typeof time === 'string' && /^\d{1,2}:\d{2}$/.test(time.trim())
+    ? time.trim().padStart(5, '0')
+    : null
+  // day 规范化：接受 'YYYY-MM-DD'，其它/缺省一律落到今天
+  const d = typeof day === 'string' && DAY_RE.test(day.trim()) ? day.trim() : dayKey()
+  const rep: ScheduleRepeat = SCHEDULE_REPEATS.includes(repeat as ScheduleRepeat)
+    ? (repeat as ScheduleRepeat)
+    : 'none'
+  const rawUntil = typeof repeatUntil === 'string' && DAY_RE.test(repeatUntil.trim())
+    ? repeatUntil.trim()
+    : null
+  // 不重复 / 结束日期早于开始日：都按「不设结束」处理
+  const until = rep === 'none' || (rawUntil !== null && rawUntil < d) ? null : rawUntil
+  const it: ScheduleItem = {
+    id: randomUUID(),
+    text: t,
+    day: d,
+    time: norm,
+    done: false,
+    reminded: false,
+    lastRemindedAt: null,
+    repeat: rep,
+    repeatUntil: until,
+    repeatDay: rep === 'monthly' ? Number(d.slice(8, 10)) : null,
+    createdAt: Date.now()
+  }
+  items.push(it)
+  save()
+  return it
+}
+
 export function setupScheduleStore(): void {
   load()
   // 每分钟检查一次提醒；对齐到整分（setInterval 从启动时刻起算，误差最多一个周期）。
@@ -269,36 +314,7 @@ export function setupScheduleStore(): void {
       repeat?: unknown,
       repeatUntil?: unknown
     ) => {
-      const t = String(text ?? '').trim()
-      if (!t) return items
-      // time 规范化：接受 'HH:mm'，其它/null 一律存 null
-      const norm = typeof time === 'string' && /^\d{1,2}:\d{2}$/.test(time.trim())
-        ? time.trim().padStart(5, '0')
-        : null
-      // day 规范化：接受 'YYYY-MM-DD'，其它/缺省一律落到今天
-      const d = typeof day === 'string' && DAY_RE.test(day.trim()) ? day.trim() : dayKey()
-      const rep: ScheduleRepeat = SCHEDULE_REPEATS.includes(repeat as ScheduleRepeat)
-        ? (repeat as ScheduleRepeat)
-        : 'none'
-      const rawUntil = typeof repeatUntil === 'string' && DAY_RE.test(repeatUntil.trim())
-        ? repeatUntil.trim()
-        : null
-      // 不重复 / 结束日期早于开始日：都按「不设结束」处理
-      const until = rep === 'none' || (rawUntil !== null && rawUntil < d) ? null : rawUntil
-      items.push({
-        id: randomUUID(),
-        text: t,
-        day: d,
-        time: norm,
-        done: false,
-        reminded: false,
-        lastRemindedAt: null,
-        repeat: rep,
-        repeatUntil: until,
-        repeatDay: rep === 'monthly' ? Number(d.slice(8, 10)) : null,
-        createdAt: Date.now(),
-      })
-      save()
+      addScheduleItem(text, time, day, repeat, repeatUntil)
       return items
     }
   )

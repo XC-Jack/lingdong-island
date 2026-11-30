@@ -73,13 +73,16 @@ export type WidgetSizes = Record<string, WidgetSize>
  * 六个组件都可以弄快捷，只是默认都没有设置，只有便签设置了」。
  * key 存 prefs.shortcuts；page 是岛内页面索引；defaultAccelerator 只有随手记有。
  */
-export type ShortcutKey = 'todo' | 'shelf' | 'notify' | 'schedule' | 'music' | 'notes'
+export type ShortcutKey = 'todo' | 'shelf' | 'notify' | 'schedule' | 'music' | 'notes' | 'quick'
 
 export interface ShortcutPageDef {
   key: ShortcutKey
+  /** 岛内页面索引；-1 = 不对应页面（如「快速记一条」），始终启用 */
   page: number
   label: string
   defaultAccelerator?: string
+  /** 设置页里这一行下方的说明；缺省时用「在任意界面按下，直接打开…」 */
+  hint?: string
 }
 
 export const SHORTCUT_PAGES: ShortcutPageDef[] = [
@@ -89,7 +92,15 @@ export const SHORTCUT_PAGES: ShortcutPageDef[] = [
   { key: 'schedule', page: 3, label: '日程' },
   { key: 'music', page: 4, label: '音乐' },
   // 默认只给随手记一条；其余五个默认为「未设置」
-  { key: 'notes', page: 5, label: '随手记', defaultAccelerator: 'Control+Alt+N' }
+  { key: 'notes', page: 5, label: '随手记', defaultAccelerator: 'Control+Alt+N' },
+  // 快速记一条（SPEC-quick-capture）：不展开岛，直接弹极简输入框
+  {
+    key: 'quick',
+    page: -1,
+    label: '快速记一条',
+    defaultAccelerator: 'Control+Alt+Space',
+    hint: '在任意界面按下，弹出极简输入框；回车存为今天的日程，Esc 取消'
+  }
 ]
 
 /**

@@ -1017,7 +1017,7 @@ export default function SettingsApp(): ReactElement {
                     <Row
                       key={def.key}
                       label={def.label}
-                      hint={`在任意界面按下，直接打开${def.label}`}
+                      hint={def.hint ?? `在任意界面按下，直接打开${def.label}`}
                     >
                       <div className="set-shortcut">
                         <span
