@@ -209,6 +209,8 @@ interface ScheduleItem {
   time: string | null
   done: boolean
   reminded: boolean
+  /** 上次提醒的毫秒时间戳；null = 还没提醒过（SPEC-schedule-repeat-remind） */
+  lastRemindedAt: number | null
   createdAt: number
 }
 

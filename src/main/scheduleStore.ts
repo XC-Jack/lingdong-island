@@ -2,15 +2,18 @@ import { app, ipcMain } from 'electron'
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
+import { getPrefs } from './prefsStore'
+import type { ScheduleRemindEvery } from '../shared/types'
 
 /**
- * 日程（M8 → US-014 跨天）。
+ * 日程（M8 → US-014 跨天；SPEC-schedule-repeat-remind 重复提醒）。
  *
- * - 每条：{ id, text, day: 'YYYY-MM-DD', time: 'HH:mm' | null, done, reminded, createdAt }
+ * - 每条：{ id, text, day: 'YYYY-MM-DD', time: 'HH:mm' | null, done, reminded, lastRemindedAt, createdAt }
  * - day 是日程归属的日期；旧数据（没有 day 字段）在首次启动时迁移到「迁移当天」
  * - time 为空 = 当天无具体时间；有时到点前触发提醒（Electron Notification）
+ * - 到点后若仍未勾掉，按设置里的全局间隔（scheduleRemindEvery）继续补提醒
  * - 持久化到 userData\schedule.json，与待办/置物架同模式
- * - 提醒只在日程自己那一天触发，reminded 标记持久化防重复弹
+ * - 提醒只在日程自己那一天触发，lastRemindedAt 持久化防重复弹
  */
 
 export interface ScheduleItem {
@@ -20,6 +23,8 @@ export interface ScheduleItem {
   time: string | null // 'HH:mm' 24 小时制，null = 无具体时间
   done: boolean
   reminded: boolean
+  /** 上次提醒的毫秒时间戳；null = 还没提醒过。旧数据缺字段按 null（SPEC-schedule-repeat-remind） */
+  lastRemindedAt: number | null
   createdAt: number
 }
 
@@ -58,6 +63,7 @@ function load(): void {
       time: typeof it.time === 'string' ? it.time : null,
       done: Boolean(it.done),
       reminded: Boolean(it.reminded),
+      lastRemindedAt: typeof it.lastRemindedAt === 'number' ? it.lastRemindedAt : null,
       createdAt: typeof it.createdAt === 'number' ? it.createdAt : Date.now(),
     }
   })
@@ -89,30 +95,73 @@ function nowHm(): string {
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
 }
 
-/** 只提醒「今天」的、还没提醒过的、时间已到的条目 */
+/**
+ * 判断一条日程此刻该不该弹提醒、是首次还是补提醒（SPEC-schedule-repeat-remind）。
+ *
+ * 纯函数：不读写文件、不弹通知，便于 `scripts/verify-schedule-remind.mjs` 从源码抽取执行。
+ * 条件：有时间、未完成、是今天、时间已到；再用 lastRemindedAt 与全局间隔判断首次/补。
+ * 旧数据没有 lastRemindedAt（只有 reminded=true）时，把「当天该条时间的到点时刻」
+ * 当作上次提醒时间，避免升级瞬间把所有旧日程一次性重弹一遍。
+ */
+export type RemindDecision = 'first' | 'repeat' | 'none'
+
+export function remindDecision(
+  it: ScheduleItem,
+  hm: string,
+  today: string,
+  nowMs: number,
+  everyMinutes: number
+): RemindDecision {
+  if (!it.time || it.done) return 'none'
+  if (it.day !== today) return 'none'
+  if (it.time > hm) return 'none'
+  if (typeof it.lastRemindedAt === 'number') {
+    if (everyMinutes > 0 && nowMs - it.lastRemindedAt >= everyMinutes * 60_000) return 'repeat'
+    return 'none'
+  }
+  if (it.reminded) {
+    const [h, m] = it.time.split(':').map(Number)
+    const due = new Date(nowMs)
+    due.setHours(h, m, 0, 0)
+    if (everyMinutes > 0 && nowMs - due.getTime() >= everyMinutes * 60_000) return 'repeat'
+    return 'none'
+  }
+  return 'first'
+}
+
+/** 到点提醒；未完成的按全局间隔补提醒（间隔 0 = 只提醒一次） */
 function remindDue(): void {
+  const now = new Date()
   const hm = nowHm()
   const today = dayKey()
+  const nowMs = now.getTime()
+  const every: ScheduleRemindEvery = getPrefs().scheduleRemindEvery ?? 10
   let changed = false
   for (const it of items) {
-    if (!it.time || it.reminded) continue
-    if (it.day !== today) continue
-    if (it.time <= hm) {
-      it.reminded = true
-      changed = true
-      try {
-        // 动态 import 避免测试环境无窗口时报错
-        const { Notification } = require('electron') as typeof import('electron')
-        if (Notification.isSupported()) {
-          new Notification({
-            title: `日程提醒：${it.text}`,
-            body: it.time === hm ? `现在是 ${it.time}，该做这件事了` : `日程 ${it.time} 已到`,
-            silent: false,
-          }).show()
-        }
-      } catch {
-        /* 通知失败不影响数据 */
+    const decision = remindDecision(it, hm, today, nowMs, every)
+    if (decision === 'none') continue
+    it.reminded = true
+    it.lastRemindedAt = nowMs
+    changed = true
+    // e2e 专用：不真的弹系统通知，只验证计时与落盘（生产不设）
+    if (process.env.ISLAND_NO_SCHEDULE_NOTIFY === '1') continue
+    try {
+      // 动态 import 避免测试环境无窗口时报错
+      const { Notification } = require('electron') as typeof import('electron')
+      if (Notification.isSupported()) {
+        new Notification({
+          title: `日程提醒：${it.text}`,
+          body:
+            decision === 'repeat'
+              ? `还没完成：日程 ${it.time} 已到`
+              : it.time === hm
+                ? `现在是 ${it.time}，该做这件事了`
+                : `日程 ${it.time} 已到`,
+          silent: false,
+        }).show()
       }
+    } catch {
+      /* 通知失败不影响数据 */
     }
   }
   if (changed) save()
@@ -120,8 +169,10 @@ function remindDue(): void {
 
 export function setupScheduleStore(): void {
   load()
-  // 每分钟检查一次提醒；对齐到整分（setInterval 从启动时刻起算，误差最多一个周期）
-  timer = setInterval(remindDue, 60_000)
+  // 每分钟检查一次提醒；对齐到整分（setInterval 从启动时刻起算，误差最多一个周期）。
+  // ISLAND_SCHEDULE_TICK_MS 只给 e2e 缩短周期用（生产不设），否则补提醒测试要等分钟级。
+  const tickMs = Number(process.env.ISLAND_SCHEDULE_TICK_MS) || 60_000
+  timer = setInterval(remindDue, tickMs)
 
   ipcMain.handle('schedule:list', () => items)
   ipcMain.handle('schedule:add', (_e, text: string, time: string | null, day?: string | null) => {
@@ -140,6 +191,7 @@ export function setupScheduleStore(): void {
       time: norm,
       done: false,
       reminded: false,
+      lastRemindedAt: null,
       createdAt: Date.now(),
     })
     save()
@@ -186,6 +238,7 @@ export function setupScheduleStore(): void {
       if (norm !== it.time) {
         it.time = norm
         it.reminded = false
+        it.lastRemindedAt = null // 改了提醒时间，重新从新时间开始计时（SPEC-schedule-repeat-remind）
       }
     }
     if (p.day !== undefined) {
@@ -193,6 +246,7 @@ export function setupScheduleStore(): void {
       if (d && d !== it.day) {
         it.day = d
         it.reminded = false
+        it.lastRemindedAt = null // 改到别的日期，重新计时（SPEC-schedule-repeat-remind）
       }
     }
     save()

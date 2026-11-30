@@ -564,6 +564,15 @@ export type ClockFormat = 'time' | 'date' | 'dateWeek'
 export const CLOCK_FORMATS: ClockFormat[] = ['time', 'date', 'dateWeek']
 
 /**
+ * 日程重复提醒间隔（分钟，SPEC-schedule-repeat-remind）：
+ * 0 = 只到点提醒一次；其余 = 未完成时每隔这么多分钟补提醒。默认 10。
+ */
+export type ScheduleRemindEvery = 0 | 5 | 10 | 15 | 30
+export const SCHEDULE_REMIND_EVERY: ScheduleRemindEvery[] = [0, 5, 10, 15, 30]
+/** 缺失 / 非法值回落值（主进程与设置页共用） */
+export const DEFAULT_SCHEDULE_REMIND_EVERY: ScheduleRemindEvery = 10
+
+/**
  * 岛的主题（SPEC-island-themes）。
  * glass-light=亮色乳白玻璃（默认，用户 2026-11-24 选定）／glass-dark=暗色玻璃
  * （2026-11-25 由「纯黑玻璃」重做为真透视半透明玻璃，SPEC-glass-dark-liquid）／

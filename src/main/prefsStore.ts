@@ -1,7 +1,7 @@
 import { app, BrowserWindow, ipcMain, screen } from 'electron'
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { AVOID_MODES, CLOCK_FORMATS, ISLAND_THEMES, PET_MODES, PET_OUT_MODES, PET_SKIN_IDS, SHORTCUT_PAGES } from '../shared/types'
+import { AVOID_MODES, CLOCK_FORMATS, ISLAND_THEMES, PET_MODES, PET_OUT_MODES, PET_SKIN_IDS, SCHEDULE_REMIND_EVERY, SHORTCUT_PAGES } from '../shared/types'
 import type {
   AvoidMode,
   ClearInk,
@@ -12,6 +12,7 @@ import type {
   PetOutMode,
   PetSkinId,
   PetWindowPos,
+  ScheduleRemindEvery,
   ShortcutMap,
   WidgetSizes
 } from '../shared/types'
@@ -78,6 +79,12 @@ interface PrefsShape {
    * 与引入该字段之前的行为一致。
    */
   clockFormat?: ClockFormat
+  /**
+   * 日程重复提醒间隔（SPEC-schedule-repeat-remind，分钟）：
+   * 0 = 只到点提醒一次，5/10/15/30 = 未完成时按间隔补提醒。
+   * 缺失 / 非法 = 默认 10。
+   */
+  scheduleRemindEvery?: ScheduleRemindEvery
   /**
    * 「词」按钮第二下是否召唤网易云桌面歌词（SPEC-desktop-lyric-setting）。
    * 缺失 = true（保持刚做完的三态行为）。
@@ -233,6 +240,13 @@ function normalizeNeteaseCdpMode(v: unknown): NeteaseCdpMode | undefined {
 function normalizeClockFormat(v: unknown): ClockFormat | undefined {
   return typeof v === 'string' && (CLOCK_FORMATS as readonly string[]).includes(v)
     ? (v as ClockFormat)
+    : undefined
+}
+
+/** 日程重复提醒间隔（SPEC-schedule-repeat-remind）：白名单，非法按缺失处理（= 默认 10 分钟） */
+function normalizeScheduleRemindEvery(v: unknown): ScheduleRemindEvery | undefined {
+  return typeof v === 'number' && (SCHEDULE_REMIND_EVERY as readonly number[]).includes(v)
+    ? (v as ScheduleRemindEvery)
     : undefined
 }
 
@@ -423,6 +437,8 @@ function load(): PrefsShape {
     if (nm) out.neteaseCdpMode = nm
     const cf = normalizeClockFormat(parsed.clockFormat)
     if (cf) out.clockFormat = cf
+    // 日程重复提醒（SPEC-schedule-repeat-remind）：白名单外的值按默认 10 分钟
+    out.scheduleRemindEvery = normalizeScheduleRemindEvery(parsed.scheduleRemindEvery) ?? 10
     const th = normalizeIslandTheme(parsed.islandTheme)
     if (th) out.islandTheme = th
     const ci = normalizeClearInk(parsed.islandClearInk)
@@ -553,7 +569,7 @@ function applyPatch(payload: unknown): PrefsShape | null {
   const data = load()
   // 快照一份用于事后比较（load() 每次返回新对象，直接引用会被后续赋值改掉）
   const before = JSON.stringify(data)
-  const { pagesCustom, shelfView, musicIntro, noteIntro, petSkin, petMode, petOutMode, petWindowPos, avoidMode, neteaseCdpMode, clockFormat, islandTheme, islandClearInk, shortcuts, widgetSizes, desktopLyricEnabled, collapsedLyric, musicSourcePin, musicKnownPlayers } =
+  const { pagesCustom, shelfView, musicIntro, noteIntro, petSkin, petMode, petOutMode, petWindowPos, avoidMode, neteaseCdpMode, clockFormat, scheduleRemindEvery, islandTheme, islandClearInk, shortcuts, widgetSizes, desktopLyricEnabled, collapsedLyric, musicSourcePin, musicKnownPlayers } =
     (payload ?? {}) as {
       pagesCustom?: unknown
       shelfView?: unknown
@@ -566,6 +582,7 @@ function applyPatch(payload: unknown): PrefsShape | null {
       avoidMode?: unknown
       neteaseCdpMode?: unknown
       clockFormat?: unknown
+      scheduleRemindEvery?: unknown
       islandTheme?: unknown
       islandClearInk?: unknown
       shortcuts?: unknown
@@ -610,6 +627,9 @@ function applyPatch(payload: unknown): PrefsShape | null {
   const cf = normalizeClockFormat(clockFormat)
   if (cf) data.clockFormat = cf
   else if (clockFormat !== undefined) delete data.clockFormat
+  const sre = normalizeScheduleRemindEvery(scheduleRemindEvery)
+  if (sre !== undefined) data.scheduleRemindEvery = sre
+  else if (scheduleRemindEvery !== undefined) delete data.scheduleRemindEvery
   const th = normalizeIslandTheme(islandTheme)
   if (th) data.islandTheme = th
   else if (islandTheme !== undefined) delete data.islandTheme

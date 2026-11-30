@@ -100,6 +100,8 @@ function normalizeSchedule(raw: RawSchedule): ScheduleItem | null {
     time,
     done: Boolean(raw.done),
     reminded: false,
+    // 上次提醒时间同样不带回来（SPEC-schedule-repeat-remind）：别的机器的计时无意义
+    lastRemindedAt: null,
     createdAt: typeof raw.createdAt === 'number' ? raw.createdAt : Date.now()
   }
 }

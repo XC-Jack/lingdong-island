@@ -697,6 +697,8 @@ export interface ScheduleItem {
   time: string | null
   done: boolean
   reminded: boolean
+  /** 上次提醒的毫秒时间戳；null = 还没提醒过（SPEC-schedule-repeat-remind） */
+  lastRemindedAt: number | null
   createdAt: number
 }
 
@@ -748,6 +750,8 @@ export interface PrefsShape {
   neteaseCdpMode?: NeteaseCdpMode
   /** 时钟显示档位（SPEC-clock-date-format）；缺失=time（仅时间） */
   clockFormat?: ClockFormat
+  /** 日程重复提醒间隔（SPEC-schedule-repeat-remind，分钟）；缺失=10，0=不重复 */
+  scheduleRemindEvery?: 0 | 5 | 10 | 15 | 30
   /** 岛的主题（SPEC-island-themes）；缺失=glass-light（亮色乳白玻璃） */
   islandTheme?: IslandTheme
   /** 透明玻璃的文字颜色（SPEC-glass-clear-ink-option）；缺失=dark，其它主题忽略 */
