@@ -539,6 +539,10 @@ const api = {
   shelfAdd(paths: string[]): Promise<ShelfItem[]> {
     return ipcRenderer.invoke('shelf:add', paths)
   },
+  /** 批量移除（SPEC-shelf-batch）：只移出置物架，不删除磁盘文件 */
+  shelfRemoveMany(ids: string[]): Promise<ShelfItem[]> {
+    return ipcRenderer.invoke('shelf:remove-many', ids)
+  },
   shelfRemove(id: string): Promise<ShelfItem[]> {
     return ipcRenderer.invoke('shelf:remove', id)
   },

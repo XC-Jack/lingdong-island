@@ -288,6 +288,19 @@ export function setupShelfStore(): void {
     return withMissing(data.items)
   })
 
+  // 批量移除（SPEC-shelf-batch）：只接受字符串 id、去重；空/非法输入原样返回，不写盘
+  ipcMain.handle('shelf:remove-many', (_e, ids: unknown): ShelfItem[] => {
+    if (!Array.isArray(ids)) return withMissing(load().items)
+    const set = new Set(ids.filter((x): x is string => typeof x === 'string' && x !== ''))
+    if (set.size === 0) return withMissing(load().items)
+    const data = load()
+    const next = data.items.filter((x) => !set.has(x.id))
+    if (next.length === data.items.length) return withMissing(data.items)
+    data.items = next
+    save(data)
+    return withMissing(data.items)
+  })
+
   ipcMain.handle('shelf:clear', (): ShelfItem[] => {
     save({ items: [] })
     return []

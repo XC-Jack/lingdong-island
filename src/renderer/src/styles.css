@@ -3182,6 +3182,43 @@ body {
   color: var(--ink-1);
 }
 
+/* 选择模式工具栏按钮（选择 / 移除所选 / 取消）：与「清空」同一档胶囊文字按钮 */
+.shelf-tool-btn {
+  flex: none;
+  border: none;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ink-1) 6%, transparent);
+  color: color-mix(in srgb, var(--ink-1) 70%, transparent);
+  font-size: 12px;
+  font-family: inherit;
+  line-height: 1;
+  height: 22px;
+  padding: 0 9px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.shelf-tool-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--ink-1) 12%, transparent);
+  color: var(--ink-1);
+}
+
+.shelf-tool-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+/* 「移除所选」确认态：与清空按钮同一档警示红 */
+.shelf-tool-btn.confirm {
+  background: color-mix(in srgb, var(--danger) 85%, transparent);
+  color: var(--on-danger);
+}
+
+.shelf-tool-btn.confirm:hover:not(:disabled) {
+  background: var(--danger);
+  color: var(--on-danger);
+}
+
 .shelf-drop {
   flex: 0 1 auto;
   max-width: 100%;
@@ -3409,6 +3446,74 @@ body {
 .shelf-row-folder svg {
   width: 12px;
   height: 12px;
+}
+
+/* ---------- 置物架：选择模式（SPEC-shelf-batch） ---------- */
+
+/* 列表行勾选框：与待办勾选同一套 18px 圆形语言 */
+.shelf-check {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 1.5px solid color-mix(in srgb, var(--ink-1) 35%, transparent);
+  background: transparent;
+  color: var(--accent);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+
+.shelf-check svg {
+  width: 10px;
+  height: 10px;
+  stroke-width: 3;
+}
+
+.shelf-check.on {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+/* 选中行/格：淡底高亮，一眼看出哪些会被移出 */
+.shelf-item.sel {
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface-1));
+}
+
+/* 大图标格子上的勾选框：贴着格子左上角，与「在文件夹中显示」同位置，不挤动图标 */
+.shelf-cell-check {
+  position: absolute;
+  top: -4px;
+  left: -2px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 1.5px solid color-mix(in srgb, var(--ink-1) 35%, transparent);
+  background: var(--bg-chip);
+  color: var(--accent);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  z-index: 2;
+}
+
+.shelf-cell-check svg {
+  width: 10px;
+  height: 10px;
+  stroke-width: 3;
+}
+
+.shelf-cell-check.on {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, var(--bg-chip));
+}
+
+.shelf-cell.sel .shelf-cell-body {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
 }
 
 /* 列表（紧凑行）：超出上下滚动 */

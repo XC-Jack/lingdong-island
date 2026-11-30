@@ -1294,6 +1294,10 @@ function ShelfPanel({
   }, [])
   // 清空按钮二次确认态：第一次点变「确认清空？」，再点才真正清
   const [confirmClear, setConfirmClear] = useState(false)
+  // 批量移除（SPEC-shelf-batch）：选择模式 + 已选 id + 「移除所选」二次确认
+  const [selectMode, setSelectMode] = useState(false)
+  const [selected, setSelected] = useState<Set<string>>(() => new Set())
+  const [confirmRemoveSelected, setConfirmRemoveSelected] = useState(false)
   // 图标视图横向滚动：是否还有更多内容（决定两侧箭头显隐）
   const [canScroll, setCanScroll] = useState(false)
   /**
@@ -1408,6 +1412,52 @@ function ShelfPanel({
     setNotice(null)
   }, [])
 
+  const exitSelectMode = useCallback(() => {
+    setSelectMode(false)
+    setSelected(new Set())
+    setConfirmRemoveSelected(false)
+  }, [])
+
+  const toggleSelect = useCallback((id: string) => {
+    setSelected((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+    setConfirmRemoveSelected(false)
+  }, [])
+
+  /** 批量移除：第一次点进入确认态，再点才真正移出（破坏性操作二次确认） */
+  const removeSelected = useCallback(async () => {
+    if (!confirmRemoveSelected) {
+      setConfirmRemoveSelected(true)
+      return
+    }
+    const ids = [...selected]
+    if (ids.length === 0) return
+    setItems(await window.island.shelfRemoveMany(ids))
+    setNotice(null)
+    exitSelectMode()
+  }, [confirmRemoveSelected, selected, exitSelectMode])
+
+  // 架子内容在别处变了（拖入新文件 / 清空 / 单条删除）时，把已勾选但已不存在的 id 剔掉，
+  // 避免「已选 N 个」里混着已经不在架上的条目
+  useEffect(() => {
+    setSelected((prev) => {
+      if (prev.size === 0) return prev
+      const alive = new Set(items.map((x) => x.id))
+      const next = new Set<string>()
+      for (const id of prev) if (alive.has(id)) next.add(id)
+      return next.size === prev.size ? prev : next
+    })
+  }, [items])
+
+  // 架子上一条都不剩时自动退出选择模式（否则工具栏会停在空的选择界面）
+  useEffect(() => {
+    if (selectMode && items.length === 0) exitSelectMode()
+  }, [selectMode, items.length, exitSelectMode])
+
   /**
    * 打开条目。文件已不在时不再显示英文系统报错，而是给一句中文说明 + 一键移除；
    * 真的打开失败（权限、关联程序缺失等）也翻成人话，英文原文放在括号里兜底。
@@ -1506,45 +1556,81 @@ function ShelfPanel({
   return (
     <div className="todo-panel">
       <div className="shelf-toolbar">
-        <span className="shelf-count">{items.length} 个文件</span>
+        <span className="shelf-count">
+          {selectMode ? `已选 ${selected.size} 个` : `${items.length} 个文件`}
+        </span>
         <span className="shelf-toolbar-spacer" />
-        {/* 视图切换：只有大图标/列表两种，点一下直接切到另一种（用户 2026-11-24 要求） */}
-        <button
-          type="button"
-          className="shelf-view-btn"
-          title={view === 'lg' ? '切换为列表' : '切换为大图标'}
-          aria-label={view === 'lg' ? '切换为列表视图' : '切换为大图标视图'}
-          onClick={() => {
-            const next: ShelfView = view === 'lg' ? 'list' : 'lg'
-            viewDirty.current = true
-            setView(next)
-            window.island.prefsSet({ shelfView: next }).catch(() => {
-              /* 写不进去就算了，不打扰用户 */
-            })
-          }}
-        >
-          {view === 'lg' ? <IcoGrid /> : <IcoList />}
-        </button>
-        <button
-          type="button"
-          className={`todo-del ${confirmClear ? 'confirm-clear' : ''}`}
-          title="清空置物架"
-          aria-label="清空置物架"
-          // 破坏性操作二次确认（baseline-ui: MUST confirm destructive actions）：第一次点进入确认态，失焦取消
-          aria-expanded={confirmClear}
-          onClick={() => {
-            if (confirmClear) {
-              void clear()
-              setConfirmClear(false)
-            } else {
-              setConfirmClear(true)
-            }
-          }}
-          onBlur={() => setConfirmClear(false)}
-          disabled={items.length === 0}
-        >
-          {confirmClear ? '确认清空？' : '清空'}
-        </button>
+        {selectMode ? (
+          <>
+            <button
+              type="button"
+              className={`shelf-tool-btn ${confirmRemoveSelected ? 'confirm' : ''}`}
+              data-shelf-remove-selected
+              aria-expanded={confirmRemoveSelected}
+              disabled={selected.size === 0}
+              onClick={() => void removeSelected()}
+              onBlur={() => setConfirmRemoveSelected(false)}
+            >
+              {confirmRemoveSelected ? '确认移除？' : '移除所选'}
+            </button>
+            <button type="button" className="shelf-tool-btn" data-shelf-select-cancel onClick={exitSelectMode}>
+              取消
+            </button>
+          </>
+        ) : (
+          <>
+            <button
+              type="button"
+              className="shelf-tool-btn"
+              data-shelf-select-start
+              disabled={items.length === 0}
+              onClick={() => {
+                setSelected(new Set())
+                setConfirmRemoveSelected(false)
+                setSelectMode(true)
+              }}
+            >
+              选择
+            </button>
+            {/* 视图切换：只有大图标/列表两种，点一下直接切到另一种（用户 2026-11-24 要求） */}
+            <button
+              type="button"
+              className="shelf-view-btn"
+              title={view === 'lg' ? '切换为列表' : '切换为大图标'}
+              aria-label={view === 'lg' ? '切换为列表视图' : '切换为大图标视图'}
+              onClick={() => {
+                const next: ShelfView = view === 'lg' ? 'list' : 'lg'
+                viewDirty.current = true
+                setView(next)
+                window.island.prefsSet({ shelfView: next }).catch(() => {
+                  /* 写不进去就算了，不打扰用户 */
+                })
+              }}
+            >
+              {view === 'lg' ? <IcoGrid /> : <IcoList />}
+            </button>
+            <button
+              type="button"
+              className={`todo-del ${confirmClear ? 'confirm-clear' : ''}`}
+              title="清空置物架"
+              aria-label="清空置物架"
+              // 破坏性操作二次确认（baseline-ui: MUST confirm destructive actions）：第一次点进入确认态，失焦取消
+              aria-expanded={confirmClear}
+              onClick={() => {
+                if (confirmClear) {
+                  void clear()
+                  setConfirmClear(false)
+                } else {
+                  setConfirmClear(true)
+                }
+              }}
+              onBlur={() => setConfirmClear(false)}
+              disabled={items.length === 0}
+            >
+              {confirmClear ? '确认清空？' : '清空'}
+            </button>
+          </>
+        )}
       </div>
       <div className={`shelf-drop ${view} ${dragOver ? 'over' : ''}`}>
         {items.length === 0 ? (
@@ -1554,25 +1640,47 @@ function ShelfPanel({
             {items.map((it) => (
               <li
                 key={it.id}
-                className={`shelf-item ${it.missing ? 'missing' : ''}`}
+                className={`shelf-item ${it.missing ? 'missing' : ''} ${selectMode ? 'selecting' : ''} ${
+                  selectMode && selected.has(it.id) ? 'sel' : ''
+                }`}
                 title={it.missing ? `文件已不在：${it.path}` : it.path}
-                draggable={!it.missing}
+                draggable={!it.missing && !selectMode}
                 onDragStart={(e) => {
+                  // 选择模式下禁用拖动，避免和点选冲突（SPEC-shelf-batch）
+                  if (selectMode) {
+                    e.preventDefault()
+                    return
+                  }
                   // 拖出到别的应用（2026-11-27）：必须掐掉 HTML5 拖拽，让主进程的
                   // startDrag 接管系统级拖拽，否则拖到剪映/资源管理器对端收不到文件
                   e.preventDefault()
                   startShelfDrag(it)
                 }}
               >
+                {selectMode && (
+                  <button
+                    type="button"
+                    className={`shelf-check ${selected.has(it.id) ? 'on' : ''}`}
+                    data-shelf-check={it.id}
+                    aria-pressed={selected.has(it.id)}
+                    aria-label={`选择 ${it.name}`}
+                    onClick={() => toggleSelect(it.id)}
+                  >
+                    {selected.has(it.id) ? <IcoCheck /> : ''}
+                  </button>
+                )}
                 <FileIcon name={it.name} path={it.path} />
                 <button
                   type="button"
                   className="shelf-name"
-                  title={it.missing ? '文件已不在（点击查看）' : '双击打开'}
+                  title={it.missing ? '文件已不在（点击查看）' : selectMode ? '点击选择' : '双击打开'}
                   onClick={() => {
-                    if (it.missing) void open(it)
+                    if (selectMode) toggleSelect(it.id)
+                    else if (it.missing) void open(it)
                   }}
-                  onDoubleClick={() => void open(it)}
+                  onDoubleClick={() => {
+                    if (!selectMode) void open(it)
+                  }}
                 >
                   {it.name}
                 </button>
@@ -1592,15 +1700,19 @@ function ShelfPanel({
                 >
                   <IcoFolder />
                 </button>
-                <button
-                  type="button"
-                  className="todo-del"
-                  title="从置物架移除"
-                  aria-label={`从置物架移除 ${it.name}`}
-                  onClick={() => void remove(it.id)}
-                >
-                  ×
-                </button>
+                {/* 选择模式下不显示单条 ×，避免与勾选误触（SPEC-shelf-batch） */}
+                {!selectMode && (
+                  <button
+                    type="button"
+                    className="todo-del"
+                    data-shelf-remove-one={it.id}
+                    title="从置物架移除"
+                    aria-label={`从置物架移除 ${it.name}`}
+                    onClick={() => void remove(it.id)}
+                  >
+                    ×
+                  </button>
+                )}
               </li>
             ))}
           </ul>
@@ -1617,10 +1729,17 @@ function ShelfPanel({
                 {items.map((it) => (
                   <li
                     key={it.id}
-                    className={`shelf-cell ${it.missing ? 'missing' : ''}`}
+                    className={`shelf-cell ${it.missing ? 'missing' : ''} ${selectMode ? 'selecting' : ''} ${
+                      selectMode && selected.has(it.id) ? 'sel' : ''
+                    }`}
                     title={it.missing ? `文件已不在：${it.path}` : it.path}
-                    draggable={!it.missing}
+                    draggable={!it.missing && !selectMode}
                     onDragStart={(e) => {
+                      // 选择模式下禁用拖动，避免和点选冲突（SPEC-shelf-batch）
+                      if (selectMode) {
+                        e.preventDefault()
+                        return
+                      }
                       // 掐掉 HTML5 拖拽，交给主进程 startDrag 发系统级拖拽：
                       // 同一次拖拽既能落到别的格子换位，也能拖到剪映/资源管理器被收下。
                       e.preventDefault()
@@ -1641,23 +1760,39 @@ function ShelfPanel({
                       void reorderTo(it)
                     }}
                   >
-                    <button
-                      type="button"
-                      className="shelf-cell-del"
-                      title="移除"
-                      aria-label={`移除 ${it.name}`}
-                      onClick={() => void remove(it.id)}
-                    >
-                      ×
-                    </button>
+                    {selectMode ? (
+                      <button
+                        type="button"
+                        className={`shelf-cell-check ${selected.has(it.id) ? 'on' : ''}`}
+                        data-shelf-check={it.id}
+                        aria-pressed={selected.has(it.id)}
+                        aria-label={`选择 ${it.name}`}
+                        onClick={() => toggleSelect(it.id)}
+                      >
+                        {selected.has(it.id) ? <IcoCheck /> : ''}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="shelf-cell-del"
+                        title="移除"
+                        aria-label={`移除 ${it.name}`}
+                        onClick={() => void remove(it.id)}
+                      >
+                        ×
+                      </button>
+                    )}
                     <button
                       type="button"
                       className="shelf-cell-body"
-                      title={it.missing ? '文件已不在（点击查看）' : '双击打开'}
+                      title={it.missing ? '文件已不在（点击查看）' : selectMode ? '点击选择' : '双击打开'}
                       onClick={() => {
-                        if (it.missing) void open(it)
+                        if (selectMode) toggleSelect(it.id)
+                        else if (it.missing) void open(it)
                       }}
-                      onDoubleClick={() => void open(it)}
+                      onDoubleClick={() => {
+                        if (!selectMode) void open(it)
+                      }}
                     >
                       <FileIcon name={it.name} path={it.path} />
                       <span className="shelf-cell-name">{it.name}</span>
