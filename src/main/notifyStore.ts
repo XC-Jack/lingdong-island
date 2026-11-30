@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { appIconCached, ensureAppIcon, initIconCache } from './notifyIconStore'
 import { getIslandWindow, sendToIsland } from './islandWindowRef'
+import { getPrefs } from './prefsStore'
 
 /**
  * Windows 通知历史读取（wpndatabase）。
@@ -23,7 +24,9 @@ const MAX_ITEMS = 50
 interface NotifyItem {
   id: number // Notification.Id（稳定标识）
   order: number // 全局递增序号（新通知 = 更大 Order）
-  app: string // 应用名（AUMID 短名或原始值）
+  app: string // 应用名（AUMID 短名或原始值；免打扰匹配用，不直接展示）
+  /** 展示用可读应用名（friendlyAppName；GUID / exe 会显示「未知应用」） */
+  appLabel: string
   /** 应用图标 PNG 绝对路径（渲染层用 file:// 显示）；解析失败为 null（退回文字徽标） */
   icon: string | null
   title: string
@@ -100,6 +103,73 @@ function appShortName(aumid: string): string {
   return last || aumid
 }
 
+/**
+ * 已知应用 ID → 给人看的名字（SPEC-preview-feedback-1）。
+ *
+ * 通知库里的 `PrimaryId` 可能是 AUMID、UWP 包族名、exe 完整路径，甚至一个随机 GUID；
+ * 直接显示就是用户看到的「乱码」。这里只列实测见过、且名字确定的；
+ * 没命中的走 `friendlyAppName()` 的清洗规则，不猜。
+ */
+const APP_NAME_MAP: Record<string, string> = {
+  securitycenter: 'Windows 安全中心',
+  'lingdong-island': '灵动岛',
+  magpie: 'Magpie',
+  explorer: '文件资源管理器',
+  screensketch: '截图工具',
+  'microsoft.screensketch': '截图工具',
+  'microsoft.windowsnotepad': '记事本',
+  'microsoft.windowscalculator': '计算器',
+  'microsoft.windowsterminal': '终端',
+  'microsoft.windowsstore': 'Microsoft Store',
+  'microsoft.zunemusic': '媒体播放器',
+  'microsoft.yourphone': '手机连接',
+  'microsoft.outlookforwindows': 'Outlook',
+  'microsoft.windowscommunicationsapps': '邮件',
+  'microsoft.windowsalarms': '闹钟和时钟',
+  'microsoft.windowscamera': '相机',
+  'microsoft.photos': '照片',
+  'microsoft.windows.immersivecontrolpanel': '设置',
+  'windows.immersivecontrolpanel': '设置',
+  'applicationframehost': 'Windows',
+  shellexperiencehost: 'Windows',
+  shellhost: 'Windows',
+  qq: 'QQ',
+  wechat: '微信',
+  weixin: '微信',
+  dingtalk: '钉钉',
+  feishu: '飞书',
+  lark: '飞书',
+  telegram: 'Telegram',
+  discord: 'Discord',
+  slack: 'Slack',
+  chrome: 'Chrome',
+  msedge: 'Edge',
+  firefox: 'Firefox'
+}
+
+/**
+ * 把通知来源 ID 变成可读名（不改变用于匹配的原始短名）。
+ *
+ * 处理顺序：exe 完整路径取文件名 → 去掉 UWP `_<publisher哈希>` → 查映射表；
+ * 仍认不出且形如 GUID / `exe` 的统一显示「未知应用」，避免把系统标识直接糊到界面上。
+ */
+export function friendlyAppName(rawId: string, shortName: string): string {
+  const raw = String(rawId ?? '').trim()
+  const short = String(shortName ?? '').trim()
+  const base = raw.split(/[\\/]/).pop() ?? ''
+  const fromPath = /\.exe$/i.test(base) ? base.replace(/\.exe$/i, '') : ''
+  const candidate = fromPath || short
+  const stem = candidate.replace(/_[0-9a-zA-Z]{8,20}$/, '')
+  const hit =
+    APP_NAME_MAP[raw.toLowerCase()] ??
+    APP_NAME_MAP[candidate.toLowerCase()] ??
+    APP_NAME_MAP[stem.toLowerCase()]
+  if (hit) return hit
+  if (/^\{[0-9a-fA-F-]{20,}\}$/.test(candidate) || /^[0-9a-fA-F]{20,}$/.test(candidate)) return '未知应用'
+  if (!candidate || candidate.toLowerCase() === 'exe') return '未知应用'
+  return stem || candidate
+}
+
 function readWpnDatabase(): NotifyItem[] | null {
   if (!existsSync(WPN_DB)) return []
   const stamp = `${process.pid}-${Date.now()}-${tmpSeq++}`
@@ -132,10 +202,12 @@ function readWpnDatabase(): NotifyItem[] | null {
         const xml = Buffer.from(r.Payload).toString('utf8')
         const { title, body } = parseToastXml(xml)
         const app_ = r.appId ? appShortName(r.appId) : '系统通知'
+        const appLabel = r.appId ? friendlyAppName(r.appId, app_) : '系统通知'
         return {
           id: Number(r.Id),
           order: Number(r.Order),
           app: app_,
+          appLabel,
           icon: appIconCached(app_),
           title: title || '(无标题)',
           body,
@@ -177,9 +249,15 @@ async function refresh(): Promise<NotifyItem[]> {
     const prevIds = new Set(prev.map((i) => i.id))
     const mark = readMark()
     const hidden = readHidden()
+    const enabled = notificationsEnabled()
     for (const it of [...cached].reverse()) {
       // 旧→新顺序遍历，最新一条最后发（多条并发到达时渲染层显示最后一条）
       if (prevIds.has(it.id) || bannerSent.has(it.id)) continue
+      // 通知总开关关闭时不弹横幅，但记账防「重新打开后旧通知补弹」（SPEC-preview-feedback-2）
+      if (!enabled) {
+        bannerSent.add(it.id)
+        continue
+      }
       if (it.order <= mark || it.order <= hidden) continue
       bannerSent.add(it.id)
       if (bannerSent.size > 500) bannerSent.clear() // 防长期驻留无限增长
@@ -216,7 +294,8 @@ function onIconResolved(): void {
       sendToIsland('island:notify-icons-updated', {
         items: visibleItems(),
         unread: unreadCount(),
-        lastOrder: readMark()
+        lastOrder: readMark(),
+        enabled: notificationsEnabled()
       })
     })
   }, 200)
@@ -269,10 +348,25 @@ function writeMark(lastOrder: number): void {
   writeMarkFile({ lastOrder })
 }
 
-/** 列表可见性：order<=hiddenUntil 的通知被「清空」隐藏 */
+/**
+ * 通知列表的可见性（SPEC-notify-filter，SPEC-preview-feedback-2 起只按清空水位过滤）。
+ *
+ * 纯函数：供 `scripts/verify-notify-filter.mjs` 从源码抽取执行。
+ * 「通知进岛」总开关不在这里判：它直接让 visibleItems() 返回空列表。
+ */
+export function filterNotifyItems(list: NotifyItem[], hiddenUntil: number): NotifyItem[] {
+  return list.filter((i) => i.order > hiddenUntil)
+}
+
+/** 通知总开关：prefs 缺失 = 进岛；显式 false = 全部不进岛 */
+function notificationsEnabled(): boolean {
+  return getPrefs().notifyInIsland !== false
+}
+
+/** 列表可见性：总开关 + 清空水位 */
 function visibleItems(): NotifyItem[] {
-  const hidden = readHidden()
-  return cached.filter((i) => i.order > hidden)
+  if (!notificationsEnabled()) return []
+  return filterNotifyItems(cached, readHidden())
 }
 
 export function unreadCount(): number {
@@ -369,17 +463,17 @@ export function setupNotifyStore(): void {
 
   // lastOrder = 已读水位：渲染层用它判断「这一条是不是未读」（order > lastOrder 即未读），
   // 用来给未读条目画蓝点（美化-04）。只读暴露，读到什么就是什么。
-  ipcMain.handle('notify:list', () => ({ items: visibleItems(), unread: unreadCount(), lastOrder: readMark() }))
+  ipcMain.handle('notify:list', () => ({ items: visibleItems(), unread: unreadCount(), lastOrder: readMark(), enabled: notificationsEnabled() }))
   ipcMain.handle('notify:mark-read', () => {
     markAllRead()
     return unreadCount()
   })
   ipcMain.handle('notify:refresh', () =>
-    refresh().then(() => ({ items: visibleItems(), unread: unreadCount(), lastOrder: readMark() }))
+    refresh().then(() => ({ items: visibleItems(), unread: unreadCount(), lastOrder: readMark(), enabled: notificationsEnabled() }))
   )
   ipcMain.handle('notify:clear-all', () => {
     clearAll()
-    return { items: visibleItems(), unread: unreadCount(), lastOrder: readMark() }
+    return { items: visibleItems(), unread: unreadCount(), lastOrder: readMark(), enabled: notificationsEnabled() }
   })
   ipcMain.handle('notify:open-source', (_e, appName: string, launch: string | null) => openSource(appName, launch))
 }

@@ -5,7 +5,8 @@ import { sendToIsland } from './islandWindowRef'
 import { mergeTodos } from './todoStore'
 import { mergeSchedule, type ScheduleItem } from './scheduleStore'
 import { mergeNotes, MAX_NOTE_LEN } from './noteStore'
-import type { Todo, Note } from '../shared/types'
+import type { Todo, Note, ScheduleRepeat } from '../shared/types'
+import { SCHEDULE_REPEATS } from '../shared/types'
 
 /**
  * 数据导入（SPEC-data-import、SPEC-data-backup-notes）：把备份 JSON 合并回本机。
@@ -47,6 +48,9 @@ interface RawSchedule {
   day?: unknown
   time?: unknown
   done?: unknown
+  repeat?: unknown
+  repeatUntil?: unknown
+  repeatDay?: unknown
   createdAt?: unknown
 }
 
@@ -93,6 +97,18 @@ function normalizeSchedule(raw: RawSchedule): ScheduleItem | null {
   const day = DAY_RE.test(dayRaw) ? dayRaw : todayKey()
   const timeRaw = typeof raw.time === 'string' ? raw.time.trim() : ''
   const time = TIME_RE.test(timeRaw) ? timeRaw.padStart(5, '0') : null
+  // 重复规则按白名单校验；非法值回落「不重复」，不认识的值不带进来（SPEC-repeat-schedule）
+  const repeat: ScheduleRepeat = SCHEDULE_REPEATS.includes(raw.repeat as ScheduleRepeat)
+    ? (raw.repeat as ScheduleRepeat)
+    : 'none'
+  const untilRaw = typeof raw.repeatUntil === 'string' ? raw.repeatUntil.trim() : ''
+  const repeatUntil = repeat !== 'none' && DAY_RE.test(untilRaw) ? untilRaw : null
+  const repeatDay =
+    repeat === 'monthly' && typeof raw.repeatDay === 'number' && raw.repeatDay >= 1 && raw.repeatDay <= 31
+      ? raw.repeatDay
+      : repeat === 'monthly'
+        ? Number(day.slice(8, 10))
+        : null
   return {
     id: typeof raw.id === 'string' && raw.id ? raw.id : newId(),
     text,
@@ -102,6 +118,9 @@ function normalizeSchedule(raw: RawSchedule): ScheduleItem | null {
     reminded: false,
     // 上次提醒时间同样不带回来（SPEC-schedule-repeat-remind）：别的机器的计时无意义
     lastRemindedAt: null,
+    repeat,
+    repeatUntil,
+    repeatDay,
     createdAt: typeof raw.createdAt === 'number' ? raw.createdAt : Date.now()
   }
 }

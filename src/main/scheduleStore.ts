@@ -3,15 +3,18 @@ import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { getPrefs } from './prefsStore'
-import type { ScheduleRemindEvery } from '../shared/types'
+import type { ScheduleRemindEvery, ScheduleRepeat } from '../shared/types'
+import { SCHEDULE_REPEATS } from '../shared/types'
 
 /**
- * 日程（M8 → US-014 跨天；SPEC-schedule-repeat-remind 重复提醒）。
+ * 日程（M8 → US-014 跨天；SPEC-schedule-repeat-remind 重复提醒；SPEC-repeat-schedule 重复日程）。
  *
- * - 每条：{ id, text, day: 'YYYY-MM-DD', time: 'HH:mm' | null, done, reminded, lastRemindedAt, createdAt }
+ * - 每条：{ id, text, day: 'YYYY-MM-DD', time: 'HH:mm' | null, done, reminded, lastRemindedAt,
+ *   repeat, repeatUntil, repeatDay, createdAt }
  * - day 是日程归属的日期；旧数据（没有 day 字段）在首次启动时迁移到「迁移当天」
  * - time 为空 = 当天无具体时间；有时到点前触发提醒（Electron Notification）
  * - 到点后若仍未勾掉，按设置里的全局间隔（scheduleRemindEvery）继续补提醒
+ * - 重复日程：日期过了就滚到下一个匹配日，完成/提醒状态重置（不生成历史条目）
  * - 持久化到 userData\schedule.json，与待办/置物架同模式
  * - 提醒只在日程自己那一天触发，lastRemindedAt 持久化防重复弹
  */
@@ -25,6 +28,12 @@ export interface ScheduleItem {
   reminded: boolean
   /** 上次提醒的毫秒时间戳；null = 还没提醒过。旧数据缺字段按 null（SPEC-schedule-repeat-remind） */
   lastRemindedAt: number | null
+  /** 重复规则；旧数据缺字段按 'none'（SPEC-repeat-schedule） */
+  repeat: ScheduleRepeat
+  /** 重复结束日期（含当天）；null = 不限 */
+  repeatUntil: string | null
+  /** 每月重复锚定的几号（1-31）；只有 monthly 有值，防止 1/31 → 2/28 之后变成 3/28 */
+  repeatDay: number | null
   createdAt: number
 }
 
@@ -56,6 +65,9 @@ function load(): void {
   items = list.map((it) => {
     const okDay = typeof it.day === 'string' && DAY_RE.test(it.day)
     if (!okDay) migrated += 1
+    const rep: ScheduleRepeat = SCHEDULE_REPEATS.includes(it.repeat as ScheduleRepeat)
+      ? (it.repeat as ScheduleRepeat)
+      : 'none'
     return {
       id: String(it.id ?? randomUUID()),
       text: String(it.text ?? ''),
@@ -64,6 +76,15 @@ function load(): void {
       done: Boolean(it.done),
       reminded: Boolean(it.reminded),
       lastRemindedAt: typeof it.lastRemindedAt === 'number' ? it.lastRemindedAt : null,
+      repeat: rep,
+      repeatUntil:
+        rep !== 'none' && typeof it.repeatUntil === 'string' && DAY_RE.test(it.repeatUntil)
+          ? it.repeatUntil
+          : null,
+      repeatDay:
+        rep === 'monthly' && typeof it.repeatDay === 'number' && it.repeatDay >= 1 && it.repeatDay <= 31
+          ? it.repeatDay
+          : null,
       createdAt: typeof it.createdAt === 'number' ? it.createdAt : Date.now(),
     }
   })
@@ -93,6 +114,64 @@ function save(): void {
 function nowHm(): string {
   const d = new Date()
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+}
+
+/**
+ * 按重复规则算下一个日期（SPEC-repeat-schedule）。
+ *
+ * 纯函数：不读写文件，供 `scripts/verify-repeat-schedule.mjs` 从源码抽取执行。
+ * - daily：+1 天；weekly：+7 天
+ * - monthly：下个月的同一天；目标月没有这一天时取该月最后一天。
+ *   `repeatDay` 是创建时锚定的几号（如 31），这样 1/31 → 2/28 之后还能回到 3/31。
+ */
+export function nextRepeatDay(
+  day: string,
+  repeat: ScheduleRepeat,
+  repeatDay: number | null
+): string {
+  const [y, m, d] = day.split('-').map(Number)
+  if (repeat === 'daily') return dayKey(new Date(y, m - 1, d + 1))
+  if (repeat === 'weekly') return dayKey(new Date(y, m - 1, d + 7))
+  // monthly：m 是 1-12；下一个月的 0-based 索引就是 m
+  const anchor = repeatDay ?? d
+  const ty = m === 12 ? y + 1 : y
+  const tm0 = m === 12 ? 0 : m
+  const last = new Date(ty, tm0 + 1, 0).getDate()
+  return dayKey(new Date(ty, tm0, Math.min(anchor, last)))
+}
+
+/**
+ * 把日期已经过去的重复日程滚到下一个匹配日（SPEC-repeat-schedule）。
+ *
+ * 只保留「当前这一次」：不生成历史条目，滚动时把 done / reminded / lastRemindedAt 清零，
+ * 新的一天从干净状态开始。超过结束日期就停止重复（repeat 置 none），条目留在最后一次的日期。
+ * 返回值表示有没有改动，调用方据此决定是否写盘。
+ */
+export function rollRepeats(today: string): boolean {
+  let changed = false
+  for (const it of items) {
+    if (it.repeat === 'none') continue
+    // 旧数据没有 repeatDay 时，用滚动前那一天的几号当锚点（之后保持不变）
+    const anchor = it.repeatDay ?? Number(it.day.slice(8, 10))
+    let guard = 0
+    while (it.day < today && guard++ < 5000) {
+      const nxt = nextRepeatDay(it.day, it.repeat, anchor)
+      if (it.repeatUntil && nxt > it.repeatUntil) {
+        it.repeat = 'none'
+        it.repeatUntil = null
+        it.repeatDay = null
+        changed = true
+        break
+      }
+      it.day = nxt
+      it.done = false
+      it.reminded = false
+      it.lastRemindedAt = null
+      it.repeatDay = it.repeat === 'monthly' ? anchor : null
+      changed = true
+    }
+  }
+  return changed
 }
 
 /**
@@ -136,7 +215,8 @@ function remindDue(): void {
   const today = dayKey()
   const nowMs = now.getTime()
   const every: ScheduleRemindEvery = getPrefs().scheduleRemindEvery ?? 10
-  let changed = false
+  // 先滚重复日程：跨天后它们要变成「今天」的条目才谈得上提醒（SPEC-repeat-schedule）
+  let changed = rollRepeats(today)
   for (const it of items) {
     const decision = remindDecision(it, hm, today, nowMs, every)
     if (decision === 'none') continue
@@ -167,6 +247,51 @@ function remindDue(): void {
   if (changed) save()
 }
 
+/**
+ * 新增一条日程（`schedule:add` 与「快速记一条」共用，SPEC-quick-capture）。
+ * 文本 trim 后为空返回 null、不写盘；其余字段的规范化规则见各参数注释。
+ */
+export function addScheduleItem(
+  text: string,
+  time: string | null,
+  day?: string | null,
+  repeat?: unknown,
+  repeatUntil?: unknown
+): ScheduleItem | null {
+  const t = String(text ?? '').trim()
+  if (!t) return null
+  // time 规范化：接受 'HH:mm'，其它/null 一律存 null
+  const norm = typeof time === 'string' && /^\d{1,2}:\d{2}$/.test(time.trim())
+    ? time.trim().padStart(5, '0')
+    : null
+  // day 规范化：接受 'YYYY-MM-DD'，其它/缺省一律落到今天
+  const d = typeof day === 'string' && DAY_RE.test(day.trim()) ? day.trim() : dayKey()
+  const rep: ScheduleRepeat = SCHEDULE_REPEATS.includes(repeat as ScheduleRepeat)
+    ? (repeat as ScheduleRepeat)
+    : 'none'
+  const rawUntil = typeof repeatUntil === 'string' && DAY_RE.test(repeatUntil.trim())
+    ? repeatUntil.trim()
+    : null
+  // 不重复 / 结束日期早于开始日：都按「不设结束」处理
+  const until = rep === 'none' || (rawUntil !== null && rawUntil < d) ? null : rawUntil
+  const it: ScheduleItem = {
+    id: randomUUID(),
+    text: t,
+    day: d,
+    time: norm,
+    done: false,
+    reminded: false,
+    lastRemindedAt: null,
+    repeat: rep,
+    repeatUntil: until,
+    repeatDay: rep === 'monthly' ? Number(d.slice(8, 10)) : null,
+    createdAt: Date.now()
+  }
+  items.push(it)
+  save()
+  return it
+}
+
 export function setupScheduleStore(): void {
   load()
   // 每分钟检查一次提醒；对齐到整分（setInterval 从启动时刻起算，误差最多一个周期）。
@@ -174,29 +299,25 @@ export function setupScheduleStore(): void {
   const tickMs = Number(process.env.ISLAND_SCHEDULE_TICK_MS) || 60_000
   timer = setInterval(remindDue, tickMs)
 
-  ipcMain.handle('schedule:list', () => items)
-  ipcMain.handle('schedule:add', (_e, text: string, time: string | null, day?: string | null) => {
-    const t = String(text ?? '').trim()
-    if (!t) return items
-    // time 规范化：接受 'HH:mm'，其它/null 一律存 null
-    const norm = typeof time === 'string' && /^\d{1,2}:\d{2}$/.test(time.trim())
-      ? time.trim().padStart(5, '0')
-      : null
-    // day 规范化：接受 'YYYY-MM-DD'，其它/缺省一律落到今天
-    const d = typeof day === 'string' && DAY_RE.test(day.trim()) ? day.trim() : dayKey()
-    items.push({
-      id: randomUUID(),
-      text: t,
-      day: d,
-      time: norm,
-      done: false,
-      reminded: false,
-      lastRemindedAt: null,
-      createdAt: Date.now(),
-    })
-    save()
+  ipcMain.handle('schedule:list', () => {
+    // 顺手滚一次重复日程：跨天后用户打开列表就能看到今天的这一条
+    if (rollRepeats(dayKey())) save()
     return items
   })
+  ipcMain.handle(
+    'schedule:add',
+    (
+      _e,
+      text: string,
+      time: string | null,
+      day?: string | null,
+      repeat?: unknown,
+      repeatUntil?: unknown
+    ) => {
+      addScheduleItem(text, time, day, repeat, repeatUntil)
+      return items
+    }
+  )
   ipcMain.handle('schedule:toggle', (_e, id: string) => {
     const it = items.find((i) => i.id === id)
     if (it) it.done = !it.done
@@ -210,10 +331,11 @@ export function setupScheduleStore(): void {
   })
   // 清除某一天已完成的日程（SPEC-clear-completed-todos）：只删该 day 且 done 的条目；
   // 别的日期、未完成的都不动。day 不合法时原样返回、不写盘。
+  // 重复日程即使今天完成了也不删（SPEC-repeat-schedule）：明天还要用。
   ipcMain.handle('schedule:clear-done-day', (_e, day: unknown) => {
     const d = typeof day === 'string' && DAY_RE.test(day.trim()) ? day.trim() : null
     if (!d) return items
-    const next = items.filter((i) => !(i.day === d && i.done))
+    const next = items.filter((i) => !(i.day === d && i.done && i.repeat === 'none'))
     if (next.length !== items.length) {
       items = next
       save()
@@ -226,7 +348,15 @@ export function setupScheduleStore(): void {
   ipcMain.handle('schedule:edit', (_e, id: string, payload: unknown) => {
     const it = items.find((i) => i.id === id)
     if (!it) return items
-    const p = (payload ?? {}) as { text?: unknown; time?: unknown; day?: unknown }
+    const p = (payload ?? {}) as {
+      text?: unknown
+      time?: unknown
+      day?: unknown
+      repeat?: unknown
+      repeatUntil?: unknown
+    }
+    // 重复规则变了也要把提醒标记作废：规则变了，下一次提醒从新规则重新算
+    let repeatChanged = false
     if (p.text !== undefined) {
       const t = String(p.text ?? '').trim()
       if (t) it.text = t // 空文本视为取消编辑，不误清内容
@@ -247,7 +377,41 @@ export function setupScheduleStore(): void {
         it.day = d
         it.reminded = false
         it.lastRemindedAt = null // 改到别的日期，重新计时（SPEC-schedule-repeat-remind）
+        // 每月重复跟着新的几号走
+        if (it.repeat === 'monthly') it.repeatDay = Number(d.slice(8, 10))
       }
+    }
+    if (p.repeat !== undefined) {
+      const rep: ScheduleRepeat = SCHEDULE_REPEATS.includes(p.repeat as ScheduleRepeat)
+        ? (p.repeat as ScheduleRepeat)
+        : 'none'
+      if (rep !== it.repeat) {
+        it.repeat = rep
+        repeatChanged = true
+      }
+      if (rep === 'none') {
+        it.repeatUntil = null
+        it.repeatDay = null
+      }
+    }
+    if (p.repeatUntil !== undefined) {
+      const u =
+        typeof p.repeatUntil === 'string' && DAY_RE.test(p.repeatUntil.trim())
+          ? p.repeatUntil.trim()
+          : null
+      if (u !== it.repeatUntil) {
+        it.repeatUntil = u
+        repeatChanged = true
+      }
+    }
+    if (repeatChanged) {
+      // 规则变了：锚定几号按当前日期重算；结束日期早于当天就不设
+      it.repeatDay = it.repeat === 'monthly' ? Number(it.day.slice(8, 10)) : null
+      if (it.repeat !== 'none' && it.repeatUntil !== null && it.repeatUntil < it.day) {
+        it.repeatUntil = null
+      }
+      it.reminded = false
+      it.lastRemindedAt = null
     }
     save()
     return items

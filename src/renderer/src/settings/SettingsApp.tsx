@@ -300,6 +300,9 @@ export default function SettingsApp(): ReactElement {
   // 收起态歌词条（SPEC-collapsed-lyric-bar）：默认开
   const [collapsedLyric, setCollapsedLyric] = useState(true)
   const collapsedLyricDirty = useRef(false)
+  // 通知总开关（SPEC-preview-feedback-2）：默认开；关掉后所有应用通知都不进岛
+  const [notifyInIsland, setNotifyInIsland] = useState(true)
+  const notifyInIslandDirty = useRef(false)
   // 各组件全局快捷键（SPEC-page-shortcuts）：整张表 + 正在录入的组件 + 结果提示
   const [shortcutMap, setShortcutMap] = useState<ShortcutMap>({})
   const [recordingKey, setRecordingKey] = useState<ShortcutKey | null>(null)
@@ -330,6 +333,7 @@ export default function SettingsApp(): ReactElement {
         }
         if (!desktopLyricDirty.current) setDesktopLyric(prefs.desktopLyricEnabled ?? true)
         if (!collapsedLyricDirty.current) setCollapsedLyric(prefs.collapsedLyric ?? true)
+        if (!notifyInIslandDirty.current) setNotifyInIsland(prefs.notifyInIsland !== false)
         if (!shortcutDirty.current) setShortcutMap(prefs.shortcuts ?? {})
         if (pagesCustomDirty.current) return
         const v = normalizePagesCustom(prefs.pagesCustom)
@@ -352,6 +356,7 @@ export default function SettingsApp(): ReactElement {
       }
       if (!desktopLyricDirty.current) setDesktopLyric(prefs.desktopLyricEnabled ?? true)
       if (!collapsedLyricDirty.current) setCollapsedLyric(prefs.collapsedLyric ?? true)
+      if (!notifyInIslandDirty.current) setNotifyInIsland(prefs.notifyInIsland !== false)
       if (!shortcutDirty.current) setShortcutMap(prefs.shortcuts ?? {})
     })
     return () => {
@@ -531,6 +536,19 @@ export default function SettingsApp(): ReactElement {
     window.island.prefsSet({ scheduleRemindEvery: m }).catch(() => {
       /* 写失败下次还是旧值，不打扰用户 */
     })
+  }
+
+  /** 通知总开关（SPEC-preview-feedback-2）：乐观切换 + 写主进程，岛经 prefs:changed 当场生效 */
+  const toggleNotifyInIsland = (): void => {
+    const next = !notifyInIsland
+    notifyInIslandDirty.current = true
+    setNotifyInIsland(next)
+    window.island.prefsSet({ notifyInIsland: next }).catch(() => {
+      /* 写失败下次还是旧值，不打扰用户 */
+    })
+    window.setTimeout(() => {
+      notifyInIslandDirty.current = false
+    }, 400)
   }
 
   /** 「词」第二下召唤桌面歌词：乐观切换 + 写主进程（岛经 prefs:changed 当场生效） */
@@ -781,12 +799,28 @@ export default function SettingsApp(): ReactElement {
             <section className="set-page">
               <h2 className="set-page-title">常规</h2>
               <div className="set-card">
+                {/* 通知总开关（SPEC-preview-feedback-2/3/5）：不按应用分类、不写解释，
+                    用户要求放在开机自启上面、名字就叫「通知」 */}
+                <Row label="通知">
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={notifyInIsland}
+                    aria-label="通知"
+                    data-notify-in-island
+                    className={`set-switch ${notifyInIsland ? 'on' : ''}`}
+                    onClick={toggleNotifyInIsland}
+                  >
+                    <span className="set-knob" />
+                  </button>
+                </Row>
                 <Row label="开机自启" hint="开机后自动运行灵动岛">
                   <button
                     type="button"
                     role="switch"
                     aria-checked={autoStart === true}
                     aria-label="开机自启"
+                    data-autostart
                     className={`set-switch ${autoStart === true ? 'on' : ''}`}
                     disabled={autoStart === null}
                     onClick={toggleAutoStart}
@@ -794,12 +828,11 @@ export default function SettingsApp(): ReactElement {
                     <span className="set-knob" />
                   </button>
                 </Row>
-                <Row label="版本">{info ? info.version : '—'}</Row>
-                {/* 更新行：左侧「标签 + 状态说明 + 加速器提示」，按钮组在右侧垂直居中
-                    （2026-11-19 用户三次调整后的位置） */}
+                {/* 版本与更新合并成一行（SPEC-preview-feedback-4，用户「版本和更新合在一起」）：
+                    左侧版本号 + 更新状态，按钮组在右侧垂直居中 */}
                 <div className="set-row set-row-update">
                   <div className="set-row-text">
-                    <div className="set-label">更新</div>
+                    <div className="set-label">版本 {info ? info.version : '—'}</div>
                     {updateHint ? <div className="set-hint">{updateHint}</div> : null}
                     {/* 用户 2026-11-19：连不上 GitHub / 加载失败基本都是没开加速器，
                         去掉仓库链接，改成一句说明；开了加速器再点「检查更新」即可 */}
@@ -950,8 +983,9 @@ export default function SettingsApp(): ReactElement {
                   </button>
                 ))}
               </div>
+              {/* 音乐与歌词合并为一张卡（SPEC-preview-feedback-3 用户反馈：分成三块太碎） */}
               <div className="set-card">
-                <div className="pet-set-head">网易云后台控制</div>
+                <div className="pet-set-head">音乐</div>
                 {CDP_MODES.map((m) => (
                   <button
                     key={m}
@@ -968,8 +1002,6 @@ export default function SettingsApp(): ReactElement {
                     <span className="pet-set-radio" aria-hidden="true" />
                   </button>
                 ))}
-              </div>
-              <div className="set-card">
                 <Row
                   label="点「词」第二下打开桌面歌词"
                   hint="关掉后，「词」只在岛内开合歌词面板，不会去开网易云的桌面歌词。"
@@ -985,8 +1017,6 @@ export default function SettingsApp(): ReactElement {
                     <span className="set-knob" />
                   </button>
                 </Row>
-              </div>
-              <div className="set-card">
                 <Row
                   label="收起胶囊显示歌词"
                   hint="播放音乐时，收起态胶囊显示当前一句歌词（封面 + 歌词 + 节奏图标）。开启后会常驻音乐检测，约占 100 MB 内存；关掉则恢复按需启动。"
@@ -1017,7 +1047,7 @@ export default function SettingsApp(): ReactElement {
                     <Row
                       key={def.key}
                       label={def.label}
-                      hint={`在任意界面按下，直接打开${def.label}`}
+                      hint={def.hint ?? `在任意界面按下，直接打开${def.label}`}
                     >
                       <div className="set-shortcut">
                         <span

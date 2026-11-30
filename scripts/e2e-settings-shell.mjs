@@ -188,7 +188,7 @@ try {
     const general = await settingsEval(`(() => {
       const txt = document.body.innerText
       return JSON.stringify({
-        hasAuto: !!document.querySelector('.set-switch'),
+        hasAuto: !!document.querySelector('[data-autostart]'),
         hasVerRow: txt.includes('版本'),
         ver: (txt.match(/\\d+\\.\\d+\\.\\d+/) ?? [null])[0],
         hasDataRow: txt.includes('数据文件夹') || txt.includes('数据目录'),
@@ -265,12 +265,12 @@ try {
     // 在设置窗口「常规」点开关
     await settingsEval(`(() => { const b = Array.from(document.querySelectorAll('.set-nav-item')).find(e => e.textContent.includes('常规')); if (b) b.click(); return 'ok' })()`)
     await sleep(600)
-    await settingsEval(`(() => { const s = document.querySelector('.set-switch'); if (!s) return 'no-switch'; s.click(); return 'ok' })()`)
+    await settingsEval(`(() => { const s = document.querySelector('[data-autostart]'); if (!s) return 'no-switch'; s.click(); return 'ok' })()`)
     await sleep(1200)
 
     const flipped = await islandEval(`window.island.autostartGet()`)
     ok('S9b 设置窗口改自启后主进程状态已翻转', flipped === !orig, `原 ${orig}，现 ${flipped}`)
-    const switchAfter = await settingsEval(`(() => { const s = document.querySelector('.set-switch'); return s ? (s.getAttribute('aria-checked') === 'true' ? 1 : 0) : -1 })()`)
+    const switchAfter = await settingsEval(`(() => { const s = document.querySelector('[data-autostart]'); return s ? (s.getAttribute('aria-checked') === 'true' ? 1 : 0) : -1 })()`)
     ok('S9c 设置窗口开关显示与主进程一致', switchAfter === (flipped ? 1 : 0), `主进程 ${flipped}，开关 ${switchAfter}`)
 
     // 反向：主进程状态被别处改掉，设置窗口要跟着变（autostart:changed 广播仍然生效）
@@ -278,7 +278,7 @@ try {
     await sleep(1200)
     const setByIpc = await islandEval(`window.island.autostartGet()`)
     ok('S9d 从 IPC 侧改自启后主进程已变', setByIpc === !flipped, `期望 ${!flipped}，实际 ${setByIpc}`)
-    const switchFollow = await settingsEval(`(() => { const s = document.querySelector('.set-switch'); return s ? (s.getAttribute('aria-checked') === 'true' ? 1 : 0) : -1 })()`)
+    const switchFollow = await settingsEval(`(() => { const s = document.querySelector('[data-autostart]'); return s ? (s.getAttribute('aria-checked') === 'true' ? 1 : 0) : -1 })()`)
     ok('S9e 设置窗口开关跟随主进程广播（autostart:changed 生效，未重启）', switchFollow === (setByIpc ? 1 : 0), `主进程 ${setByIpc}，开关 ${switchFollow}`)
 
     // 正常路径先恢复（finally 里还有一道兜底，见 restoreAutostart）

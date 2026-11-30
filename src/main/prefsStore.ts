@@ -129,6 +129,11 @@ interface PrefsShape {
    * 合进去会把尺寸静默清掉。只存 md/lg，选回小卡时删除对应键。
    */
   widgetSizes?: WidgetSizes
+  /**
+   * 通知是否进岛（SPEC-preview-feedback-2 起改为一个总开关）。
+   * 缺失/true = 进岛；false = 所有应用的通知都不进岛（列表/红点/横幅），系统通知中心不动。
+   */
+  notifyInIsland?: boolean
 }
 
 /** 页面索引的合法上限：0 待办 / 1 置物架 / 2 通知 / 3 日程 / 4 音乐 / 5 随手记 */
@@ -447,6 +452,7 @@ function load(): PrefsShape {
     if (shortcuts) out.shortcuts = shortcuts
     const ws = normalizeWidgetSizes(parsed.widgetSizes)
     if (ws) out.widgetSizes = ws
+    if (typeof parsed.notifyInIsland === 'boolean') out.notifyInIsland = parsed.notifyInIsland
     // 兼容本轮早先的单条字段（分支内试过）：有旧值且没有新表时迁移到 notes。
     // 不主动写盘；下一次任何偏好写入会按新结构落盘、旧字段随之消失。
     if (!shortcuts) {
@@ -569,7 +575,7 @@ function applyPatch(payload: unknown): PrefsShape | null {
   const data = load()
   // 快照一份用于事后比较（load() 每次返回新对象，直接引用会被后续赋值改掉）
   const before = JSON.stringify(data)
-  const { pagesCustom, shelfView, musicIntro, noteIntro, petSkin, petMode, petOutMode, petWindowPos, avoidMode, neteaseCdpMode, clockFormat, scheduleRemindEvery, islandTheme, islandClearInk, shortcuts, widgetSizes, desktopLyricEnabled, collapsedLyric, musicSourcePin, musicKnownPlayers } =
+  const { pagesCustom, shelfView, musicIntro, noteIntro, petSkin, petMode, petOutMode, petWindowPos, avoidMode, neteaseCdpMode, clockFormat, scheduleRemindEvery, islandTheme, islandClearInk, shortcuts, widgetSizes, notifyInIsland, desktopLyricEnabled, collapsedLyric, musicSourcePin, musicKnownPlayers } =
     (payload ?? {}) as {
       pagesCustom?: unknown
       shelfView?: unknown
@@ -587,6 +593,7 @@ function applyPatch(payload: unknown): PrefsShape | null {
       islandClearInk?: unknown
       shortcuts?: unknown
       widgetSizes?: unknown
+      notifyInIsland?: unknown
       desktopLyricEnabled?: unknown
       collapsedLyric?: unknown
       musicSourcePin?: unknown
@@ -642,6 +649,9 @@ function applyPatch(payload: unknown): PrefsShape | null {
     if (next) data.shortcuts = next
     else delete data.shortcuts
   }
+  // 通知总开关（SPEC-preview-feedback-2）：明确传布尔才改；缺省视为开
+  if (typeof notifyInIsland === 'boolean') data.notifyInIsland = notifyInIsland
+  else if (notifyInIsland !== undefined) delete data.notifyInIsland
   // 整表替换：传了 widgetSizes 就按它重写；空表 = 全部回到小卡
   if (widgetSizes !== undefined) {
     const next = normalizeWidgetSizes(widgetSizes)

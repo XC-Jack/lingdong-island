@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
-import type { AppInfo, AvoidMode, CleanupItemDef, CleanupItemScan, CleanupRunResult, CleanupScope, CleanupTargetId, ClearInk, ClockFormat, IslandTheme, LyricQuery, LyricResult, MusicCommand, MusicState, NeteaseCdpMode, PetMode, PetOutMode, PetSkinId, PetWindowPos, AdminCleanupId, AdminCleanupRunResult, AdminCleanupScanResult, ResidueBackup, ResidueCleanResult, ResidueScanResult, SettingsSection, ShortcutKey, ShortcutMap, ShelfItem, ShelfOpenResult, ShelfRevealResult, SoftwareResidueScanResult, ResidueCleanupRunResult, ResidueUndoResult, ResidueCleanupBackup, ResidueDiscardBackupResult, Note, Todo, UpdateState, WidgetSizes } from '../shared/types'
+import type { AppInfo, AvoidMode, CleanupItemDef, CleanupItemScan, CleanupRunResult, CleanupScope, CleanupTargetId, ClearInk, ClockFormat, IslandTheme, LyricQuery, LyricResult, MusicCommand, MusicState, NeteaseCdpMode, PetMode, PetOutMode, PetSkinId, PetWindowPos, AdminCleanupId, AdminCleanupRunResult, AdminCleanupScanResult, ResidueBackup, ResidueCleanResult, ResidueScanResult, ScheduleRepeat, SettingsSection, ShortcutKey, ShortcutMap, ShelfItem, ShelfOpenResult, ShelfRevealResult, SoftwareResidueScanResult, ResidueCleanupRunResult, ResidueUndoResult, ResidueCleanupBackup, ResidueDiscardBackupResult, Note, Todo, UpdateState, WidgetSizes } from '../shared/types'
 
 export type { Note, Todo, ShelfItem, ShelfOpenResult, ShelfRevealResult, SettingsSection, ShortcutKey, ShortcutMap, AppInfo, MusicState, MusicCommand, LyricQuery, LyricResult, UpdateState, CleanupItemDef, CleanupItemScan, CleanupRunResult, CleanupScope, CleanupTargetId, ResidueScanResult, ResidueCleanResult, ResidueBackup, SoftwareResidueScanResult, ResidueCleanupRunResult, ResidueUndoResult, ResidueCleanupBackup, ResidueDiscardBackupResult, AdminCleanupScanResult, AdminCleanupRunResult, AdminCleanupId }
 
@@ -24,7 +24,10 @@ export interface StatusSnapshot {
 export interface NotifyItem {
   id: number
   order: number
+  /** 原始应用短名：免打扰匹配与打开来源用，不直接展示 */
   app: string
+  /** 展示用可读应用名（「未知应用」兜底） */
+  appLabel: string
   /** 应用图标 PNG 绝对路径（file:// 显示）；解析失败为 null（UI 退回应用名文字徽标） */
   icon: string | null
   title: string
@@ -37,6 +40,8 @@ export interface NotifyItem {
 export interface NotifyListResult {
   items: NotifyItem[]
   unread: number
+  /** 通知总开关是否打开（false 时 items 恒为空、未读为 0、不弹横幅） */
+  enabled: boolean
   /**
    * 已读水位：`item.order > lastOrder` 即未读。
    * 渲染层用它给未读条目画蓝点（美化-04），只读，不改语义。
@@ -333,6 +338,27 @@ const api = {
       ipcRenderer.removeListener('data:imported', h)
     }
   },
+  /* ---------- 全局快速记一条（SPEC-quick-capture） ---------- */
+  /** 打开快速记一条小窗（主进程快捷键走同一条路径；e2e 也用它） */
+  quickCaptureOpen(): Promise<boolean> {
+    return ipcRenderer.invoke('quick:open')
+  },
+  /** 把内容存为今天的日程；空串返回 false、不保存 */
+  quickCaptureSave(text: string): Promise<boolean> {
+    return ipcRenderer.invoke('quick:save', text)
+  },
+  /** 收起小窗（Esc 用） */
+  quickCaptureHide(): void {
+    ipcRenderer.send('quick:hide')
+  },
+  /** 小窗每次被呼出时主进程发一次：清空输入并聚焦 */
+  onQuickCaptureReset(cb: () => void): () => void {
+    const h = (): void => cb()
+    ipcRenderer.on('quick:reset', h)
+    return () => {
+      ipcRenderer.removeListener('quick:reset', h)
+    }
+  },
   /** 界面偏好（US-032）：读 / 写。存 userData/prefs.json（localStorage 跨重启会丢，不用它） */
   prefsGet(): Promise<PrefsShape> {
     return ipcRenderer.invoke('prefs:get')
@@ -518,6 +544,10 @@ const api = {
   shelfAdd(paths: string[]): Promise<ShelfItem[]> {
     return ipcRenderer.invoke('shelf:add', paths)
   },
+  /** 批量移除（SPEC-shelf-batch）：只移出置物架，不删除磁盘文件 */
+  shelfRemoveMany(ids: string[]): Promise<ShelfItem[]> {
+    return ipcRenderer.invoke('shelf:remove-many', ids)
+  },
   shelfRemove(id: string): Promise<ShelfItem[]> {
     return ipcRenderer.invoke('shelf:remove', id)
   },
@@ -670,8 +700,14 @@ const api = {
   scheduleList(): Promise<ScheduleItem[]> {
     return ipcRenderer.invoke('schedule:list')
   },
-  scheduleAdd(text: string, time: string | null, day?: string | null): Promise<ScheduleItem[]> {
-    return ipcRenderer.invoke('schedule:add', text, time, day ?? null)
+  scheduleAdd(
+    text: string,
+    time: string | null,
+    day?: string | null,
+    repeat?: ScheduleRepeat,
+    repeatUntil?: string | null
+  ): Promise<ScheduleItem[]> {
+    return ipcRenderer.invoke('schedule:add', text, time, day ?? null, repeat ?? 'none', repeatUntil ?? null)
   },
   scheduleToggle(id: string): Promise<ScheduleItem[]> {
     return ipcRenderer.invoke('schedule:toggle', id)
@@ -683,8 +719,17 @@ const api = {
   scheduleClearDoneDay(day: string): Promise<ScheduleItem[]> {
     return ipcRenderer.invoke('schedule:clear-done-day', day)
   },
-  /** 编辑日程：payload 给哪个字段改哪个（text/time/day），主进程负责规范化与提醒标记重置 */
-  scheduleEdit(id: string, payload: { text?: string; time?: string | null; day?: string | null }): Promise<ScheduleItem[]> {
+  /** 编辑日程：payload 给哪个字段改哪个（text/time/day/repeat/repeatUntil），主进程负责规范化与提醒标记重置 */
+  scheduleEdit(
+    id: string,
+    payload: {
+      text?: string
+      time?: string | null
+      day?: string | null
+      repeat?: ScheduleRepeat
+      repeatUntil?: string | null
+    }
+  ): Promise<ScheduleItem[]> {
     return ipcRenderer.invoke('schedule:edit', id, payload)
   }
 }
@@ -699,6 +744,12 @@ export interface ScheduleItem {
   reminded: boolean
   /** 上次提醒的毫秒时间戳；null = 还没提醒过（SPEC-schedule-repeat-remind） */
   lastRemindedAt: number | null
+  /** 重复规则；旧数据按 'none'（SPEC-repeat-schedule） */
+  repeat: ScheduleRepeat
+  /** 重复结束日期（含当天）；null = 不限 */
+  repeatUntil: string | null
+  /** 每月重复锚定的几号（1-31）；只有 monthly 有值 */
+  repeatDay: number | null
   createdAt: number
 }
 
@@ -770,6 +821,8 @@ export interface PrefsShape {
    * 放在顶层而不是 pagesCustom：设置窗口写页面顺序时会整体替换 pagesCustom。
    */
   widgetSizes?: WidgetSizes
+  /** 通知是否进岛（SPEC-preview-feedback-2）；缺失/true = 进岛，false = 全部不进岛 */
+  notifyInIsland?: boolean
 }
 
 /** 设置组件全局快捷键的结果（SPEC-page-shortcuts） */

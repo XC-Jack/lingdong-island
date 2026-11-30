@@ -21,6 +21,7 @@ import { setupPrefsStore, getPrefs, patchPrefs, onPrefsWritten, normalizeAcceler
 import { setupMusicStore, stopMusicStore } from './musicStore'
 import { setupLyricStore } from './lyricStore'
 import { openSettings, setupSettingsWindow } from './settingsWindow'
+import { openQuickCapture, setupQuickCapture } from './quickCaptureWindow'
 import { setupCleanupStore } from './cleanupStore'
 import { setupResidueStore } from './residueStore'
 import { setupAdminCleanupStore } from './adminCleanupStore'
@@ -265,6 +266,8 @@ function shortcutFromMap(map: ShortcutMap, def: (typeof SHORTCUT_PAGES)[number])
 
 /** 页面是否在「页面管理」里启用；没有自定义记录（全新安装）= 全部启用 */
 function shortcutPageEnabled(page: number): boolean {
+  // -1 = 不对应岛内页面（快速记一条）：不受页面管理开关影响
+  if (page < 0) return true
   const pages = getPrefs().pagesCustom?.pages
   if (!Array.isArray(pages) || pages.length === 0) return true
   return pages.includes(page)
@@ -303,6 +306,11 @@ type ShortcutResult = {
  * 展开/切页/输入框聚焦由渲染层负责——它才掌握页面状态。
  */
 function openComponentPage(key: ShortcutKey): void {
+  // 「快速记一条」（SPEC-quick-capture）：弹独立小窗，不展开岛
+  if (key === 'quick') {
+    openQuickCapture()
+    return
+  }
   const def = shortcutDef(key)
   if (!def) return
   // 先恢复「手动隐藏」，再挂 hold：restoreIsland 手动路径会置 tempVisible（给托盘找回用），
@@ -796,6 +804,8 @@ app.whenReady().then(() => {
   // 歌词（SPEC-music-lyric）：只注册 IPC，真正联网只在渲染层来问时才发生
   setupLyricStore()
   setupSettingsWindow()
+  // 全局快速记一条（SPEC-quick-capture）：注册 IPC，窗口在第一次呼出时创建
+  setupQuickCapture()
   // 空间清理（SPEC-space-cleanup）：只注册扫描/清理 IPC，真正的文件操作要用户点才做
   setupCleanupStore()
   setupResidueStore()

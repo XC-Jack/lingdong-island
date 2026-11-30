@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ISLAND_THEMES } from '../../shared/types'
-import type { Note, Todo, ShelfItem, MusicState, MusicCommand, LyricResult, ClockFormat, UpdateState, IslandTheme, WidgetSize, WidgetSizes } from '../../shared/types'
+import type { Note, Todo, ShelfItem, MusicState, MusicCommand, LyricResult, ClockFormat, UpdateState, IslandTheme, WidgetSize, WidgetSizes, ScheduleRepeat } from '../../shared/types'
 import Pet from './pet/Pet'
 /* 第四套主题「透明玻璃」的 3D 贴纸（SPEC-glass-clear）。
    Fluent Emoji 3D 四张（MIT，见 assets/stickers/LICENSE.md）+ 自绘的矢量文件夹。 */
@@ -184,7 +184,10 @@ function applyIslandClearInk(v: unknown): void {
 interface NotifyItem {
   id: number
   order: number
+  /** 原始应用短名：免打扰匹配与打开来源用，不直接展示 */
   app: string
+  /** 展示用可读应用名（「未知应用」兜底） */
+  appLabel: string
   /** 应用图标 PNG 绝对路径（file:// 显示）；解析失败为 null（退回应用名文字徽标） */
   icon: string | null
   title: string
@@ -197,6 +200,8 @@ interface NotifyItem {
 interface NotifyListResult {
   items: NotifyItem[]
   unread: number
+  /** 通知总开关是否打开（false 时 items 恒为空、未读为 0） */
+  enabled: boolean
   /** 已读水位（美化-04）：`item.order > lastOrder` 即未读，用来画蓝点 */
   lastOrder: number
 }
@@ -211,7 +216,37 @@ interface ScheduleItem {
   reminded: boolean
   /** 上次提醒的毫秒时间戳；null = 还没提醒过（SPEC-schedule-repeat-remind） */
   lastRemindedAt: number | null
+  /** 重复规则；旧数据按 'none'（SPEC-repeat-schedule） */
+  repeat: ScheduleRepeat
+  /** 重复结束日期（含当天）；null = 不限 */
+  repeatUntil: string | null
+  /** 每月重复锚定的几号（1-31）；只有 monthly 有值 */
+  repeatDay: number | null
   createdAt: number
+}
+
+/** 重复规则的中文标签（待办页按钮、列表徽标共用，SPEC-repeat-schedule） */
+function repeatLabel(repeat: ScheduleRepeat, day: string): string {
+  if (repeat === 'daily') return '每天'
+  if (repeat === 'weekly') {
+    const [y, m, d] = day.split('-').map(Number)
+    return `每周${'日一二三四五六'[new Date(y, m - 1, d).getDay()]}`
+  }
+  if (repeat === 'monthly') return `每月${Number(day.slice(8, 10))}日`
+  return '不重复'
+}
+
+/** 空标记集合：结束日期日历不需要小蓝点 */
+const NO_MARKED_DAYS: Set<string> = new Set()
+
+/** 添加行「重复」浮层的四个档位；每周/每月按当前所选日期显示具体星期/几号 */
+function repeatOptions(day: string): { value: ScheduleRepeat; label: string }[] {
+  return [
+    { value: 'none', label: '不重复' },
+    { value: 'daily', label: '每天' },
+    { value: 'weekly', label: repeatLabel('weekly', day) },
+    { value: 'monthly', label: repeatLabel('monthly', day) }
+  ]
 }
 
 /** 网络快照（收起态 US-005，与主进程 statusStore 保持一致；独立声明避免跨 tsconfig project 引用） */
@@ -272,6 +307,55 @@ function useTimePopWheel(ref: React.RefObject<HTMLDivElement | null>, open: bool
       for (const c of cols) c.removeEventListener('wheel', onWheel)
     }
   }, [ref, open])
+}
+
+/**
+ * 列表滚轮一次一项（SPEC-preview-feedback-1）。
+ *
+ * 原生滚轮一格 delta≈100，列表一行只有 30~40px，一次会跳过 2~3 行，「过掉选不到」。
+ * 这里接管 wheel：每次按「第一个子项尺寸 + 间距」走固定一格，到顶/到底夹住；
+ * `wrap` 用于置物架横条——到两端绕回另一头（保留用户 2026-11-16 要求的循环）。
+ * `itemSelector` 用于滚动容器的子项不是直接格子时（横条的格子包在 .shelf-grid 里）。
+ */
+function useStepWheel(
+  ref: React.RefObject<HTMLElement | null>,
+  axis: 'x' | 'y',
+  revision: unknown,
+  opts: { wrap?: boolean; itemSelector?: string } = {}
+): void {
+  const { wrap = false, itemSelector } = opts
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const onWheel = (e: WheelEvent): void => {
+      const delta = axis === 'y' ? e.deltaY : Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX
+      if (!delta) return
+      const max = axis === 'y' ? el.scrollHeight - el.clientHeight : el.scrollWidth - el.clientWidth
+      if (max <= 1) return
+      e.preventDefault()
+      const item = (itemSelector ? el.querySelector(itemSelector) : el.firstElementChild) as HTMLElement | null
+      const box = item?.parentElement ?? el
+      const cs = getComputedStyle(box)
+      const gap = parseFloat((axis === 'y' ? cs.rowGap : cs.columnGap) || '0') || 0
+      // 用 offset* 而不是 getBoundingClientRect：岛整体 zoom 0.75，rect 是屏幕 px，
+      // 而 scrollTop/scrollLeft 与计算样式的 gap 都是布局 px，混用会少滚一截。
+      let step = Math.round(((axis === 'y' ? item?.offsetHeight : item?.offsetWidth) ?? 0) + gap)
+      if (!Number.isFinite(step) || step < 8) step = axis === 'y' ? 34 : 70
+      const dir = delta > 0 ? 1 : -1
+      const cur = axis === 'y' ? el.scrollTop : el.scrollLeft
+      let next = cur + dir * step
+      if (wrap) {
+        if (next > max) next = 0
+        else if (next < 0) next = max
+      } else {
+        next = Math.max(0, Math.min(max, next))
+      }
+      if (axis === 'y') el.scrollTop = next
+      else el.scrollLeft = next
+    }
+    el.addEventListener('wheel', onWheel, { passive: false })
+    return () => el.removeEventListener('wheel', onWheel)
+  }, [ref, axis, revision, wrap, itemSelector])
 }
 
 /** 置物架视图的四种形态 */
@@ -613,6 +697,12 @@ function TodoPanel({
   const [addDay, setAddDay] = useState<string>(() => localDayKey())
   const [dayPop, setDayPop] = useState(false)
   const dayPopRef = useRef<HTMLDivElement>(null)
+  // 添加时可选重复规则与结束日期（SPEC-repeat-schedule）；结束日期默认不限
+  const [repeat, setRepeat] = useState<ScheduleRepeat>('none')
+  const [repeatUntil, setRepeatUntil] = useState<string | null>(null)
+  const [repeatPop, setRepeatPop] = useState(false)
+  const [repeatUntilOpen, setRepeatUntilOpen] = useState(false)
+  const repeatPopRef = useRef<HTMLDivElement>(null)
   // 清除已完成：两段式确认（SPEC-clear-completed-todos）。第一次点只变文案，再点才清
   const [confirmClearDone, setConfirmClearDone] = useState(false)
 
@@ -662,6 +752,26 @@ function TodoPanel({
     }
   }, [dayPop])
 
+  // 重复浮层：点外面或按 Esc 收起
+  useEffect(() => {
+    if (!repeatPop) return
+    const onDown = (e: MouseEvent): void => {
+      if (!repeatPopRef.current?.contains(e.target as Node)) {
+        const btn = (e.target as Element).closest?.('.todo-repeat-btn')
+        if (!btn) setRepeatPop(false)
+      }
+    }
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') setRepeatPop(false)
+    }
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [repeatPop])
+
   // 只取今天（本地日期）的日程：明天的、昨天的一律不进来
   const today = localDayKey()
   const todayItems = items.filter((it) => it.day === today)
@@ -673,9 +783,12 @@ function TodoPanel({
     return a.createdAt - b.createdAt
   })
   const todoSorted = [...todos].sort((a, b) => Number(a.done) - Number(b.done))
+  // 滚轮一次一行（SPEC-preview-feedback-1），待办与今天的日程混排后行数变化时重挂
+  useStepWheel(todoListRef, 'y', `${schedSorted.length}-${todoSorted.length}`)
   // 「清除已完成」统计本页所有已完成项：独立待办 + 今天的日程（2026-11-30 用户定）
   const doneTodoCount = todos.filter((t) => t.done).length
-  const doneSchedCount = todayItems.filter((it) => it.done).length
+  // 重复日程不参与「清除已完成」（明天还要用），计数也排除（SPEC-repeat-schedule）
+  const doneSchedCount = todayItems.filter((it) => it.done && it.repeat === 'none').length
   const clearDoneCount = doneTodoCount + doneSchedCount
 
   // 完成度统计上抛给面板头（右上角「n/m 已完成」）：待办 + 今天的日程一起算
@@ -700,12 +813,14 @@ function TodoPanel({
     setTimePop(false)
     // 存为所选日期的日程（默认今天）：今天在待办页与日程页都能看到，
     // 选明天就只进日历，待办页列表仍只列今天（2026-11-24 用户要求）
-    setItems(await window.island.scheduleAdd(text, t || null, day))
+    setItems(
+      await window.island.scheduleAdd(text, t || null, day, repeat, repeat === 'none' ? null : repeatUntil)
+    )
     // 加完保持输入框焦点，方便连着录几条
     draftInputRef.current?.focus()
     // 新条目在列表尾部，列表超长时会滚出可视区——滚到底让用户看见它加上了（US-037）
     requestAnimationFrame(() => todoListRef.current?.scrollTo({ top: todoListRef.current.scrollHeight }))
-  }, [draft, time, addDay])
+  }, [draft, time, addDay, repeat, repeatUntil])
 
   const toggle = useCallback(
     async (t: Todo) => {
@@ -800,7 +915,11 @@ function TodoPanel({
             title={addDay === today ? '加到今天，点击换一天' : `将加到 ${addDayLabel}，点击换一天`}
             aria-label={`选择日期：${addDayLabel}`}
             aria-expanded={dayPop}
-            onClick={() => setDayPop((v) => !v)}
+            onClick={() => {
+              setDayPop((v) => !v)
+              setRepeatPop(false)
+              setRepeatUntilOpen(false)
+            }}
           >
             {addDayLabel}
           </button>
@@ -812,8 +931,109 @@ function TodoPanel({
                 onSelect={(d) => {
                   setAddDay(d)
                   setDayPop(false)
+                  // 换了开始日期后，结束日期不能早于它
+                  if (repeatUntil !== null && repeatUntil < d) setRepeatUntil(null)
                 }}
               />
+            </div>
+          )}
+        </div>
+        {/* 重复按钮：不重复 / 每天 / 每周 X / 每月 N 日，可选结束日期（SPEC-repeat-schedule） */}
+        <div className="todo-repeat-wrap">
+          <button
+            type="button"
+            className={`todo-day-btn todo-repeat-btn ${repeat !== 'none' ? 'picked' : ''} ${repeatPop ? 'open' : ''}`}
+            title={
+              repeat === 'none'
+                ? '设置重复'
+                : `重复：${repeatLabel(repeat, addDay)}${repeatUntil ? `，到 ${repeatUntil}` : ''}`
+            }
+            aria-label={repeat === 'none' ? '设置重复' : `重复：${repeatLabel(repeat, addDay)}`}
+            aria-expanded={repeatPop}
+            onClick={() => {
+              setRepeatPop((v) => !v)
+              setDayPop(false)
+              setRepeatUntilOpen(false)
+            }}
+          >
+            {repeat === 'none' ? '重复' : repeatLabel(repeat, addDay)}
+          </button>
+          {repeatPop && (
+            <div className="todo-repeat-pop" ref={repeatPopRef}>
+              {repeatUntilOpen ? (
+                <>
+                  <div className="repeat-pop-head">
+                    <span>结束日期</span>
+                    <button
+                      type="button"
+                      className="repeat-pop-clear"
+                      onClick={() => {
+                        setRepeatUntil(null)
+                        setRepeatUntilOpen(false)
+                      }}
+                    >
+                      不限
+                    </button>
+                    <button
+                      type="button"
+                      className="repeat-pop-clear"
+                      onClick={() => setRepeatUntilOpen(false)}
+                    >
+                      返回
+                    </button>
+                  </div>
+                  <MonthCalendar
+                    selected={repeatUntil ?? addDay}
+                    markedDays={NO_MARKED_DAYS}
+                    onSelect={(d) => {
+                      setRepeatUntil(d)
+                      setRepeatUntilOpen(false)
+                    }}
+                  />
+                </>
+              ) : (
+                <>
+                  <div className="repeat-pop-head">
+                    <span>重复</span>
+                  </div>
+                  <div className="repeat-pop-grid">
+                    {repeatOptions(addDay).map((o) => (
+                      <button
+                        key={o.value}
+                        type="button"
+                        data-repeat-opt={o.value}
+                        className={`repeat-opt ${repeat === o.value ? 'on' : ''}`}
+                        aria-pressed={repeat === o.value}
+                        onClick={() => {
+                          setRepeat(o.value)
+                          if (o.value === 'none') {
+                            setRepeatUntil(null)
+                            setRepeatUntilOpen(false)
+                          }
+                        }}
+                      >
+                        {o.label}
+                      </button>
+                    ))}
+                  </div>
+                  {repeat !== 'none' && (
+                    <button
+                      type="button"
+                      className="repeat-pop-until"
+                      data-repeat-until
+                      title="最后一次重复的日期（含当天）；不限则一直重复"
+                      onClick={() => setRepeatUntilOpen(true)}
+                    >
+                      <span>结束日期</span>
+                      <span className="repeat-until-value">
+                        {repeatUntil
+                          ? `${Number(repeatUntil.slice(5, 7))}月${Number(repeatUntil.slice(8, 10))}日`
+                          : '不限'}
+                      </span>
+                    </button>
+                  )}
+                </>
+              )}
             </div>
           )}
         </div>
@@ -907,6 +1127,7 @@ function TodoPanel({
             {it.time && (
               <span className={`sched-badge ${!it.done && it.time <= hm ? 'sched-past' : ''}`}>{it.time}</span>
             )}
+            {it.repeat !== 'none' && <span className="sched-repeat">{repeatLabel(it.repeat, it.day)}</span>}
             {editingSchedId === it.id ? (
               <input
                 className="todo-edit"
@@ -1130,6 +1351,10 @@ function ShelfPanel({
   }, [])
   // 清空按钮二次确认态：第一次点变「确认清空？」，再点才真正清
   const [confirmClear, setConfirmClear] = useState(false)
+  // 批量移除（SPEC-shelf-batch）：选择模式 + 已选 id + 「移除所选」二次确认
+  const [selectMode, setSelectMode] = useState(false)
+  const [selected, setSelected] = useState<Set<string>>(() => new Set())
+  const [confirmRemoveSelected, setConfirmRemoveSelected] = useState(false)
   // 图标视图横向滚动：是否还有更多内容（决定两侧箭头显隐）
   const [canScroll, setCanScroll] = useState(false)
   /**
@@ -1144,6 +1369,8 @@ function ShelfPanel({
   const dragResetTimer = useRef(0)
   /** 图标视图滚动容器 */
   const scrollRef = useRef<HTMLDivElement>(null)
+  /** 列表视图滚动容器（滚轮一次一行，SPEC-preview-feedback-1） */
+  const shelfListRef = useRef<HTMLUListElement | null>(null)
   const updateCanScroll = useCallback(() => {
     const el = scrollRef.current
     if (!el) {
@@ -1168,44 +1395,44 @@ function ShelfPanel({
     return () => ro.disconnect()
   }, [view, updateCanScroll])
 
-  // 滚轮滚动：竖向滚轮转成横向滚（用户 m01366「支持滚轮滚动」）。
-  // 必须用原生 addEventListener + passive:false，React 的 onWheel 是 passive 的，preventDefault 会被忽略。
-  // 依赖里必须带 items.length：首帧 items 还是空数组时 .shelf-strip 根本没渲染，ref 是 null，
-  // 只依赖 [view] 会让这个 effect 永远拿不到节点、滚轮监听压根没挂上（2026-11-16 实测踩到）。
-  useEffect(() => {
-    const el = scrollRef.current
-    if (!el) return
-    const onWheel = (e: WheelEvent): void => {
-      const max = el.scrollWidth - el.clientWidth
-      if (max <= 1) return
-      const delta = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX
-      if (delta === 0) return
-      e.preventDefault()
-      // 到两端继续滚就绕回另一头（用户 m01366「左右两边的滚动循环」）
-      let next = el.scrollLeft + delta
-      if (next > max) next = 0
-      else if (next < 0) next = max
-      el.scrollLeft = next
-    }
-    el.addEventListener('wheel', onWheel, { passive: false })
-    return () => el.removeEventListener('wheel', onWheel)
-  }, [view, items.length])
+  // 横条滚轮：竖向滚轮转成横向滚，一次一个图标（SPEC-preview-feedback-1）。
+  // 原生 delta≈100 会一次跳过好几个格子；这里按「格子宽 + 间距」走，
+  // 到两端绕回另一头（用户 2026-11-16「左右两边的滚动循环」）。
+  useStepWheel(scrollRef, 'x', `${view}-${items.length}`, { wrap: true, itemSelector: '.shelf-cell' })
+  // 列表视图：滚轮一次一行
+  useStepWheel(shelfListRef, 'y', `${view}-${items.length}`)
 
-  /** 两侧箭头：到头再点一次就绕到另一头（循环，用户 m01366 要求） */
+  /**
+   * 两侧箭头：一次一个图标；到头再点一次就绕到另一头（循环，用户 2026-11-16 要求）。
+   * 2026-11-30 用户反馈「一直点右切，会有一次点了没有切下一个」：原实现用平滑滚动，
+   * 且最后一格只差十几像素到顶（补右侧内边距），那一下看起来像没切。改为瞬时滚动；
+   * 若按一格走完离顶不足半格，就本下直接滚到顶，下一次点击再循环。
+   */
   const scrollBy = (dir: number): void => {
     const el = scrollRef.current
     if (!el) return
     const max = el.scrollWidth - el.clientWidth
     if (max <= 1) return
-    if (dir > 0 && el.scrollLeft >= max - 1) {
-      el.scrollTo({ left: 0, behavior: 'smooth' })
-      return
+    const cell = el.querySelector('.shelf-cell') as HTMLElement | null
+    const box = cell?.parentElement
+    const gap = box ? parseFloat(getComputedStyle(box).columnGap || '0') || 0 : 0
+    const step = Math.round((cell?.offsetWidth ?? 84) + gap)
+    const base = el.scrollLeft
+    let target: number
+    if (dir > 0) {
+      if (base >= max - 1) {
+        target = 0
+      } else {
+        target = Math.min(base + step, max)
+        if (target < max - 1 && max - target < step / 2) target = max
+      }
+    } else if (base <= 1) {
+      target = max
+    } else {
+      target = Math.max(base - step, 0)
+      if (target > 1 && target < step / 2) target = 0
     }
-    if (dir < 0 && el.scrollLeft <= 1) {
-      el.scrollTo({ left: max, behavior: 'smooth' })
-      return
-    }
-    el.scrollBy({ left: dir * 220, behavior: 'smooth' })
+    el.scrollTo({ left: target, behavior: 'auto' })
   }
 
   useEffect(() => {
@@ -1243,6 +1470,52 @@ function ShelfPanel({
     setItems(await window.island.shelfClear())
     setNotice(null)
   }, [])
+
+  const exitSelectMode = useCallback(() => {
+    setSelectMode(false)
+    setSelected(new Set())
+    setConfirmRemoveSelected(false)
+  }, [])
+
+  const toggleSelect = useCallback((id: string) => {
+    setSelected((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+    setConfirmRemoveSelected(false)
+  }, [])
+
+  /** 批量移除：第一次点进入确认态，再点才真正移出（破坏性操作二次确认） */
+  const removeSelected = useCallback(async () => {
+    if (!confirmRemoveSelected) {
+      setConfirmRemoveSelected(true)
+      return
+    }
+    const ids = [...selected]
+    if (ids.length === 0) return
+    setItems(await window.island.shelfRemoveMany(ids))
+    setNotice(null)
+    exitSelectMode()
+  }, [confirmRemoveSelected, selected, exitSelectMode])
+
+  // 架子内容在别处变了（拖入新文件 / 清空 / 单条删除）时，把已勾选但已不存在的 id 剔掉，
+  // 避免「已选 N 个」里混着已经不在架上的条目
+  useEffect(() => {
+    setSelected((prev) => {
+      if (prev.size === 0) return prev
+      const alive = new Set(items.map((x) => x.id))
+      const next = new Set<string>()
+      for (const id of prev) if (alive.has(id)) next.add(id)
+      return next.size === prev.size ? prev : next
+    })
+  }, [items])
+
+  // 架子上一条都不剩时自动退出选择模式（否则工具栏会停在空的选择界面）
+  useEffect(() => {
+    if (selectMode && items.length === 0) exitSelectMode()
+  }, [selectMode, items.length, exitSelectMode])
 
   /**
    * 打开条目。文件已不在时不再显示英文系统报错，而是给一句中文说明 + 一键移除；
@@ -1342,73 +1615,131 @@ function ShelfPanel({
   return (
     <div className="todo-panel">
       <div className="shelf-toolbar">
-        <span className="shelf-count">{items.length} 个文件</span>
+        <span className="shelf-count">
+          {selectMode ? `已选 ${selected.size} 个` : `${items.length} 个文件`}
+        </span>
         <span className="shelf-toolbar-spacer" />
-        {/* 视图切换：只有大图标/列表两种，点一下直接切到另一种（用户 2026-11-24 要求） */}
-        <button
-          type="button"
-          className="shelf-view-btn"
-          title={view === 'lg' ? '切换为列表' : '切换为大图标'}
-          aria-label={view === 'lg' ? '切换为列表视图' : '切换为大图标视图'}
-          onClick={() => {
-            const next: ShelfView = view === 'lg' ? 'list' : 'lg'
-            viewDirty.current = true
-            setView(next)
-            window.island.prefsSet({ shelfView: next }).catch(() => {
-              /* 写不进去就算了，不打扰用户 */
-            })
-          }}
-        >
-          {view === 'lg' ? <IcoGrid /> : <IcoList />}
-        </button>
-        <button
-          type="button"
-          className={`todo-del ${confirmClear ? 'confirm-clear' : ''}`}
-          title="清空置物架"
-          aria-label="清空置物架"
-          // 破坏性操作二次确认（baseline-ui: MUST confirm destructive actions）：第一次点进入确认态，失焦取消
-          aria-expanded={confirmClear}
-          onClick={() => {
-            if (confirmClear) {
-              void clear()
-              setConfirmClear(false)
-            } else {
-              setConfirmClear(true)
-            }
-          }}
-          onBlur={() => setConfirmClear(false)}
-          disabled={items.length === 0}
-        >
-          {confirmClear ? '确认清空？' : '清空'}
-        </button>
+        {selectMode ? (
+          <>
+            <button
+              type="button"
+              className={`shelf-tool-btn ${confirmRemoveSelected ? 'confirm' : ''}`}
+              data-shelf-remove-selected
+              aria-expanded={confirmRemoveSelected}
+              disabled={selected.size === 0}
+              onClick={() => void removeSelected()}
+              onBlur={() => setConfirmRemoveSelected(false)}
+            >
+              {confirmRemoveSelected ? '确认移除？' : '移除所选'}
+            </button>
+            <button type="button" className="shelf-tool-btn" data-shelf-select-cancel onClick={exitSelectMode}>
+              取消
+            </button>
+          </>
+        ) : (
+          <>
+            <button
+              type="button"
+              className="shelf-tool-btn"
+              data-shelf-select-start
+              disabled={items.length === 0}
+              onClick={() => {
+                setSelected(new Set())
+                setConfirmRemoveSelected(false)
+                setSelectMode(true)
+              }}
+            >
+              选择
+            </button>
+            {/* 视图切换：只有大图标/列表两种，点一下直接切到另一种（用户 2026-11-24 要求） */}
+            <button
+              type="button"
+              className="shelf-view-btn"
+              title={view === 'lg' ? '切换为列表' : '切换为大图标'}
+              aria-label={view === 'lg' ? '切换为列表视图' : '切换为大图标视图'}
+              onClick={() => {
+                const next: ShelfView = view === 'lg' ? 'list' : 'lg'
+                viewDirty.current = true
+                setView(next)
+                window.island.prefsSet({ shelfView: next }).catch(() => {
+                  /* 写不进去就算了，不打扰用户 */
+                })
+              }}
+            >
+              {view === 'lg' ? <IcoGrid /> : <IcoList />}
+            </button>
+            <button
+              type="button"
+              className={`todo-del ${confirmClear ? 'confirm-clear' : ''}`}
+              title="清空置物架"
+              aria-label="清空置物架"
+              // 破坏性操作二次确认（baseline-ui: MUST confirm destructive actions）：第一次点进入确认态，失焦取消
+              aria-expanded={confirmClear}
+              onClick={() => {
+                if (confirmClear) {
+                  void clear()
+                  setConfirmClear(false)
+                } else {
+                  setConfirmClear(true)
+                }
+              }}
+              onBlur={() => setConfirmClear(false)}
+              disabled={items.length === 0}
+            >
+              {confirmClear ? '确认清空？' : '清空'}
+            </button>
+          </>
+        )}
       </div>
       <div className={`shelf-drop ${view} ${dragOver ? 'over' : ''}`}>
         {items.length === 0 ? (
           <span className="shelf-drop-hint">把文件拖进来暂存（落在岛内任意位置）</span>
         ) : view === 'list' ? (
-          <ul className="shelf-list">
+          <ul className="shelf-list" ref={shelfListRef}>
             {items.map((it) => (
               <li
                 key={it.id}
-                className={`shelf-item ${it.missing ? 'missing' : ''}`}
+                className={`shelf-item ${it.missing ? 'missing' : ''} ${selectMode ? 'selecting' : ''} ${
+                  selectMode && selected.has(it.id) ? 'sel' : ''
+                }`}
                 title={it.missing ? `文件已不在：${it.path}` : it.path}
-                draggable={!it.missing}
+                draggable={!it.missing && !selectMode}
                 onDragStart={(e) => {
+                  // 选择模式下禁用拖动，避免和点选冲突（SPEC-shelf-batch）
+                  if (selectMode) {
+                    e.preventDefault()
+                    return
+                  }
                   // 拖出到别的应用（2026-11-27）：必须掐掉 HTML5 拖拽，让主进程的
                   // startDrag 接管系统级拖拽，否则拖到剪映/资源管理器对端收不到文件
                   e.preventDefault()
                   startShelfDrag(it)
                 }}
               >
+                {selectMode && (
+                  <button
+                    type="button"
+                    className={`shelf-check ${selected.has(it.id) ? 'on' : ''}`}
+                    data-shelf-check={it.id}
+                    aria-pressed={selected.has(it.id)}
+                    aria-label={`选择 ${it.name}`}
+                    onClick={() => toggleSelect(it.id)}
+                  >
+                    {selected.has(it.id) ? <IcoCheck /> : ''}
+                  </button>
+                )}
                 <FileIcon name={it.name} path={it.path} />
                 <button
                   type="button"
                   className="shelf-name"
-                  title={it.missing ? '文件已不在（点击查看）' : '双击打开'}
+                  title={it.missing ? '文件已不在（点击查看）' : selectMode ? '点击选择' : '双击打开'}
                   onClick={() => {
-                    if (it.missing) void open(it)
+                    if (selectMode) toggleSelect(it.id)
+                    else if (it.missing) void open(it)
                   }}
-                  onDoubleClick={() => void open(it)}
+                  onDoubleClick={() => {
+                    if (!selectMode) void open(it)
+                  }}
                 >
                   {it.name}
                 </button>
@@ -1428,15 +1759,19 @@ function ShelfPanel({
                 >
                   <IcoFolder />
                 </button>
-                <button
-                  type="button"
-                  className="todo-del"
-                  title="从置物架移除"
-                  aria-label={`从置物架移除 ${it.name}`}
-                  onClick={() => void remove(it.id)}
-                >
-                  ×
-                </button>
+                {/* 选择模式下不显示单条 ×，避免与勾选误触（SPEC-shelf-batch） */}
+                {!selectMode && (
+                  <button
+                    type="button"
+                    className="todo-del"
+                    data-shelf-remove-one={it.id}
+                    title="从置物架移除"
+                    aria-label={`从置物架移除 ${it.name}`}
+                    onClick={() => void remove(it.id)}
+                  >
+                    ×
+                  </button>
+                )}
               </li>
             ))}
           </ul>
@@ -1453,10 +1788,17 @@ function ShelfPanel({
                 {items.map((it) => (
                   <li
                     key={it.id}
-                    className={`shelf-cell ${it.missing ? 'missing' : ''}`}
+                    className={`shelf-cell ${it.missing ? 'missing' : ''} ${selectMode ? 'selecting' : ''} ${
+                      selectMode && selected.has(it.id) ? 'sel' : ''
+                    }`}
                     title={it.missing ? `文件已不在：${it.path}` : it.path}
-                    draggable={!it.missing}
+                    draggable={!it.missing && !selectMode}
                     onDragStart={(e) => {
+                      // 选择模式下禁用拖动，避免和点选冲突（SPEC-shelf-batch）
+                      if (selectMode) {
+                        e.preventDefault()
+                        return
+                      }
                       // 掐掉 HTML5 拖拽，交给主进程 startDrag 发系统级拖拽：
                       // 同一次拖拽既能落到别的格子换位，也能拖到剪映/资源管理器被收下。
                       e.preventDefault()
@@ -1477,23 +1819,39 @@ function ShelfPanel({
                       void reorderTo(it)
                     }}
                   >
-                    <button
-                      type="button"
-                      className="shelf-cell-del"
-                      title="移除"
-                      aria-label={`移除 ${it.name}`}
-                      onClick={() => void remove(it.id)}
-                    >
-                      ×
-                    </button>
+                    {selectMode ? (
+                      <button
+                        type="button"
+                        className={`shelf-cell-check ${selected.has(it.id) ? 'on' : ''}`}
+                        data-shelf-check={it.id}
+                        aria-pressed={selected.has(it.id)}
+                        aria-label={`选择 ${it.name}`}
+                        onClick={() => toggleSelect(it.id)}
+                      >
+                        {selected.has(it.id) ? <IcoCheck /> : ''}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="shelf-cell-del"
+                        title="移除"
+                        aria-label={`移除 ${it.name}`}
+                        onClick={() => void remove(it.id)}
+                      >
+                        ×
+                      </button>
+                    )}
                     <button
                       type="button"
                       className="shelf-cell-body"
-                      title={it.missing ? '文件已不在（点击查看）' : '双击打开'}
+                      title={it.missing ? '文件已不在（点击查看）' : selectMode ? '点击选择' : '双击打开'}
                       onClick={() => {
-                        if (it.missing) void open(it)
+                        if (selectMode) toggleSelect(it.id)
+                        else if (it.missing) void open(it)
                       }}
-                      onDoubleClick={() => void open(it)}
+                      onDoubleClick={() => {
+                        if (!selectMode) void open(it)
+                      }}
                     >
                       <FileIcon name={it.name} path={it.path} />
                       <span className="shelf-cell-name">{it.name}</span>
@@ -2072,8 +2430,11 @@ function NotifyPanel({
   const [loaded, setLoaded] = useState(false)
   // 已读水位（美化-04）：order > lastOrder 的条目算未读，画蓝点
   const [lastOrder, setLastOrder] = useState(0)
+  // 通知总开关（SPEC-preview-feedback-2）：关闭时列表恒空，空态换成「通知已关闭」
+  const [notifyEnabled, setNotifyEnabled] = useState(true)
   // 有新版本时在标题旁标黄（用户 2026-11-19）：挂载时取一次状态，之后跟随主进程广播
   const [updateVersion, setUpdateVersion] = useState('')
+  const notifyListRef = useRef<HTMLUListElement | null>(null)
   // 相对时间（"5 分钟前"）每 30s 重算一次，避免开着不动时间变陈旧
   const [, tickNow] = useState(0)
 
@@ -2094,6 +2455,7 @@ function NotifyPanel({
     void window.island.notifyRefresh().then((r: NotifyListResult) => {
       setItems(r.items)
       setLastOrder(r.lastOrder ?? 0)
+      setNotifyEnabled(r.enabled !== false)
       onUnread(r.unread)
       setLoaded(true)
     })
@@ -2105,6 +2467,7 @@ function NotifyPanel({
     return window.island.onNotifyIconsUpdated((r: NotifyListResult) => {
       setItems(r.items)
       setLastOrder(r.lastOrder ?? 0)
+      setNotifyEnabled(r.enabled !== false)
       onUnread(r.unread)
       setLoaded(true)
     })
@@ -2122,6 +2485,7 @@ function NotifyPanel({
       void window.island.notifyList().then((r: NotifyListResult) => {
         setItems(r.items)
         setLastOrder(r.lastOrder ?? 0)
+        setNotifyEnabled(r.enabled !== false)
         onUnread(r.unread)
       })
     })
@@ -2156,8 +2520,15 @@ function NotifyPanel({
       else byApp.set(it.app, [it])
     }
     // 组内保持新→旧；组间按最新通知时间倒序（插入序即最新序，Map 保序）
-    return [...byApp.values()].map((list) => ({ app: list[0].app, icon: list[0].icon, list }))
+    return [...byApp.values()].map((list) => ({
+      app: list[0].app,
+      appLabel: list[0].appLabel,
+      icon: list[0].icon,
+      list
+    }))
   }, [visibleItems])
+  // 滚轮一次一组通知（SPEC-preview-feedback-1）
+  useStepWheel(notifyListRef, 'y', groups.length)
 
   // 展开状态：只保留一级 key=app（删掉旧版 US-040 的二级会话展开态）
   const [openApps, setOpenApps] = useState<Set<string>>(new Set())
@@ -2257,8 +2628,10 @@ function NotifyPanel({
                   />
                   <path d="M10 19.5a2 2 0 0 0 4 0" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
                 </svg>
-                <span className="shelf-drop-hint">暂无通知</span>
-                <span className="notify-empty-sub">应用弹过通知后会出现在这里</span>
+                <span className="shelf-drop-hint">{notifyEnabled ? '暂无通知' : '通知已关闭'}</span>
+                <span className="notify-empty-sub">
+                  {notifyEnabled ? '应用弹过通知后会出现在这里' : '在设置 → 常规里重新打开'}
+                </span>
               </>
             ) : (
               /* 加载骨架条（baseline-ui：结构化骨架优于纯文案） */
@@ -2271,7 +2644,7 @@ function NotifyPanel({
           </div>
         </div>
       ) : (
-        <ul className="notify-list">
+        <ul className="notify-list" ref={notifyListRef}>
           {/* 单级堆叠（SPEC-notify-icon-and-single-group）：只按应用分一层；点开直接平铺该应用的全部通知，不再按标题细分会话 */}
           {groups.map((g) => {
             const latest = g.list[0]
@@ -2285,13 +2658,13 @@ function NotifyPanel({
                   aria-expanded={isOpen}
                   onClick={() => toggleApp(g.app)}
                 >
-                  {renderIcon(g.icon, g.app, g.list.length)}
+                  {renderIcon(g.icon, g.appLabel, g.list.length)}
                   <span className="notify-main">
                     {/* 应用名与标题同排（2026-11-16 用户 m00795「只显示 3 条」）：
                         原来应用名单独占一行，导致没图标的条目 3 行、有图标的 2 行，
                         行高不一致时按固定高度裁切会切掉第 3 条。同排后行高统一。 */}
                     <span className="notify-line">
-                      {!g.icon && <span className="notify-app">{g.app}</span>}
+                      {!g.icon && <span className="notify-app">{g.appLabel}</span>}
                       <span className="notify-title">
                         <span className="notify-title-text">{latest.title}</span>
                         {g.list.length > 1 && <span className="notify-more-hint">（等 {g.list.length} 条）</span>}
@@ -2311,10 +2684,10 @@ function NotifyPanel({
                           title="点击打开来源应用"
                           onClick={() => openOne(it)}
                         >
-                          {renderIcon(it.icon, it.app, 1)}
+                          {renderIcon(it.icon, it.appLabel, 1)}
                           <span className="notify-main">
                             <span className="notify-line">
-                              {!it.icon && <span className="notify-app">{it.app}</span>}
+                              {!it.icon && <span className="notify-app">{it.appLabel}</span>}
                               <span className="notify-title"><span className="notify-title-text">{it.title}</span></span>
                             </span>
                             {it.body && <span className="notify-text">{it.body}</span>}
@@ -2550,6 +2923,8 @@ function SchedulePanel({ refreshTick }: { refreshTick: number }): React.JSX.Elem
   // 待办不分日期，只在看「今天」时与日程混排，避免被误当成那一天的待办
   const showTodos = selDay === todayKey
   const todoSorted = showTodos ? [...todos].sort((a, b) => Number(a.done) - Number(b.done)) : []
+  // 滚轮一次一行（SPEC-preview-feedback-1）
+  useStepWheel(schedListRef, 'y', `${schedSorted.length}-${todoSorted.length}`)
   const hm = formatClock(new Date())
 
   return (
@@ -2683,6 +3058,7 @@ function SchedulePanel({ refreshTick }: { refreshTick: number }): React.JSX.Elem
                   </span>
                 )}
                 {!it.time && !it.done && it.day < todayKey && <span className="sched-badge sched-past">逾期</span>}
+                {it.repeat !== 'none' && <span className="sched-repeat">{repeatLabel(it.repeat, it.day)}</span>}
                 {editingSchedId === it.id ? (
                   <input
                     className="todo-edit"
@@ -7167,7 +7543,7 @@ export default function App(): React.JSX.Element {
           role="button"
           tabIndex={0}
           title="点击打开来源应用"
-          aria-label={`新消息：${banner.item.app} ${banner.item.title}，共 ${banner.count} 条，点击打开`}
+          aria-label={`新消息：${banner.item.appLabel} ${banner.item.title}，共 ${banner.count} 条，点击打开`}
           onClick={openFromBanner}
           onKeyDown={(e) => {
             if (e.key === 'Enter' || e.key === ' ') openFromBanner()
@@ -7180,11 +7556,11 @@ export default function App(): React.JSX.Element {
             <img className="banner-icon" src={iconUrl(banner.item.icon)} alt="" aria-hidden="true" />
           ) : (
             <span className="banner-icon banner-icon-fallback" aria-hidden="true">
-              {banner.item.app.slice(0, 1)}
+              {banner.item.appLabel.slice(0, 1)}
             </span>
           )}
           <span className="banner-text">
-            <span className="banner-app">{banner.item.app}</span>
+            <span className="banner-app">{banner.item.appLabel}</span>
             <span className="banner-title">{banner.item.title}</span>
           </span>
         </div>
