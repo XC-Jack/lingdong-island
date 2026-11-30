@@ -156,6 +156,18 @@ export function setupScheduleStore(): void {
     save()
     return items
   })
+  // 清除某一天已完成的日程（SPEC-clear-completed-todos）：只删该 day 且 done 的条目；
+  // 别的日期、未完成的都不动。day 不合法时原样返回、不写盘。
+  ipcMain.handle('schedule:clear-done-day', (_e, day: unknown) => {
+    const d = typeof day === 'string' && DAY_RE.test(day.trim()) ? day.trim() : null
+    if (!d) return items
+    const next = items.filter((i) => !(i.day === d && i.done))
+    if (next.length !== items.length) {
+      items = next
+      save()
+    }
+    return items
+  })
   // 编辑日程：payload 里给哪个字段改哪个；text/time/day 分别按 add 的规则规范化。
   // 改 time 或 day 时把 reminded 重置 —— 改了「什么时候提醒」，旧的已提醒标记必须作废，
   // 否则日程到了新时间不会弹提醒。只改文字不动提醒标记，避免重复弹。
