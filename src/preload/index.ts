@@ -307,7 +307,8 @@ const api = {
     ipcRenderer.send('app:quit')
   },
   /**
-   * 数据导出（US-029）：弹主进程原生「另存为」，把待办+日程写成 JSON。
+   * 数据导出（US-029、SPEC-data-backup-notes）：弹主进程原生「另存为」，
+   * 把待办+日程+便签写成 JSON（version 2）。
    * 入口在设置窗口「常规 → 导出数据」（2026-11-11 起；原右键/托盘菜单项已删）。
    * 返回结果供渲染层显示与 e2e 断言用。
    */
@@ -704,8 +705,8 @@ export interface ExportResult {
 export interface ImportResult {
   ok: boolean
   canceled?: boolean
-  added?: { todos: number; schedule: number }
-  skipped?: { todos: number; schedule: number }
+  added?: { todos: number; schedule: number; notes: number }
+  skipped?: { todos: number; schedule: number; notes: number }
   reason?: 'canceled' | 'invalid' | 'failed'
   detail?: string
 }

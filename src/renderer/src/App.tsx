@@ -1532,7 +1532,14 @@ function noteColorIndex(id: string): number {
  * - 键盘事件必须 stopPropagation：岛根节点把 Enter/空格当成展开/收起，不拦会在输入时把岛收走
  *   （US-036 的同类踩坑，待办输入框已处理）。
  */
-function NotePanel({ onCount }: { onCount: (n: number) => void }): React.JSX.Element {
+function NotePanel({
+  onCount,
+  refreshTick
+}: {
+  onCount: (n: number) => void
+  /** 外部要求重拉列表（SPEC-data-backup-notes：导入完成后刷新）。变化即重拉 */
+  refreshTick: number
+}): React.JSX.Element {
   const [notes, setNotes] = useState<Note[]>([])
   // 输入框同时是搜索框：draft 既有内容就实时过滤便签墙，回车保存后就清空、过滤随之消失
   const [draft, setDraft] = useState('')
@@ -1628,7 +1635,8 @@ function NotePanel({ onCount }: { onCount: (n: number) => void }): React.JSX.Ele
     return () => {
       alive = false
     }
-  }, [])
+    // refreshTick 变化时重拉（导入数据后）；挂载时也拉一次
+  }, [refreshTick])
 
   useEffect(() => {
     onCount(notes.length)
@@ -5257,7 +5265,8 @@ export default function App(): React.JSX.Element {
       .notesList()
       .then((l) => setNoteCount(l.length))
       .catch(() => {})
-  }, [expanded])
+    // dataTick：导入备份后（可能含便签）当场刷新网格条数
+  }, [expanded, dataTick])
 
   useEffect(() => clearCollapseTimer, [clearCollapseTimer])
 
@@ -7022,7 +7031,7 @@ export default function App(): React.JSX.Element {
                     desktopLyricEnabled={desktopLyricEnabled}
                   />
                 ) : (
-                  <NotePanel onCount={setNoteCount} />
+                  <NotePanel onCount={setNoteCount} refreshTick={dataTick} />
                 )}
               </div>
             </div>
