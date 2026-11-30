@@ -82,3 +82,17 @@
 **代码提交**：功能提交 = **`180c511`**（分支 `fix-preview-feedback`）；其后仅文档改动。
 
 **后续修订（2026-11-30，第三轮预览反馈）**：通知卡顶部说明与行副标题已按用户要求删除，只留「通知进岛」一行，见 `SPEC-preview-feedback-3`；本轮 N2/P4 里对说明文案的断言随之取消。
+
+## 八、验收记录（2026-11-30）
+
+**验收方**：独立验收会话（fresh context，未参与实现）。**对象提交**：`4669936`。**完整报告**：`.tmp/独立验收-0.6.11.md`。
+
+| 编号 | 结果 | 证据 |
+|---|---|---|
+| A1 | ✅ | typecheck/build EXIT=0 [实测] |
+| A2 | ✅ | P1：`hint:null`、`tag:BUTTON`、宽占比 0.967、`calBottom 228.23 < 233` [实测] |
+| A3 | ✅ | P5：`scrollbarWidth:none`、`gutterW:0` [实测] |
+| A4 | ✅ | N2/N3/N4（enabled:false/items:0/unread:0，重开恢复）；P4（开关 1、按应用行 0）[实测] |
+| A5 | ✅ | `verify-notify-filter` 5/5；9 个 e2e 全 PASS [实测] |
+
+**统计：5/5 ✅。结论：通过。** 未覆盖：真实通知到达时关开关不弹横幅、旧 `notifyMutedApps` 真实升级清理路径。

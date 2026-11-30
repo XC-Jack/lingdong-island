@@ -85,3 +85,22 @@
 - 安装版：未打包、未安装（仍 0.6.10）。
 - 多 DPI / 多显示器下重复浮层观感；每周/每月重复在日历上只标下一次匹配日（已写明不做整段展示）。
 - 重复日程的结束日期选择器：只验证了浮层与数据，没有逐个点日期确认取值观感。
+
+## 八、验收记录（2026-11-30）
+
+**验收方**：独立验收会话（fresh context，未参与实现）。**对象提交**：`4669936`。**完整报告**：`.tmp/独立验收-0.6.11.md`。
+
+| 编号 | 结果 | 证据 |
+|---|---|---|
+| A1 | ✅ | `npm run typecheck`、`npm run build` EXIT=0 [实测] |
+| A2 | ✅ | `e2e-repeat-schedule` R7；浮层 `data-repeat-opt` / `data-repeat-until` [实测] |
+| A3 | ✅ | R1；`rollRepeats()` 重置 done/reminded/lastRemindedAt [实测] |
+| A4 | ✅ | `verify-repeat-schedule` 10/10（含闰年、锚点 31 回 3/31）；R2 [实测] |
+| A5 | ✅ | R3；超过 `repeatUntil` 置 none [实测] |
+| A6 | ✅ | `e2e-schedule-remind` R1–R6 [实测] |
+| A7 | ✅ | R6 + `e2e-clear-done`；`schedule:clear-done-day` 过滤 `repeat==='none'` [实测] |
+| A8 | ✅ | R4；缺字段按 none/null [实测] |
+| A9 | ✅ | 代码核对 `importStore.ts:100-111` + `mergeSchedule`；`e2e-import` 47/0（未专门断言 repeat）[实测·代码] |
+| A10 | ✅ | 两脚本通过；`e2e-schedule`、`e2e-import` 回归通过 [实测] |
+
+**统计：10/10 ✅。结论：通过。** 未覆盖：真实跨零点（用种子日期验证）、安装版手点、多 DPI 浮层观感。
