@@ -22,6 +22,9 @@ Thumbs.db
 desktop.ini
 .DS_Store
 
+# Claude Code 本地设置（个人权限，不进仓库）
+.claude/settings.local.json
+
 # 凭据
 .env
 .env.*
