@@ -114,4 +114,16 @@ export function setupTodoStore(): void {
     }
     return load().todos
   })
+
+  // 清除已完成（SPEC-clear-completed-todos）：只删 todos.json 里 done 的条目，
+  // 日程在 scheduleStore，不在这里处理。没有已完成条目时不写盘。
+  ipcMain.handle('todos:clear-done', (): Todo[] => {
+    const data = load()
+    const next = data.todos.filter((t) => !t.done)
+    if (next.length !== data.todos.length) {
+      data.todos = next
+      save(data)
+    }
+    return data.todos
+  })
 }

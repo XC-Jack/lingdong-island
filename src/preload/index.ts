@@ -437,7 +437,7 @@ const api = {
       ipcRenderer.removeListener('music:state', h)
     }
   },
-  /** 待办清单：读 / 增 / 勾选切换 / 删 / 改名，全部返回最新全量列表 */
+  /** 待办清单：读 / 增 / 勾选切换 / 删 / 改名 / 清除已完成，全部返回最新全量列表 */
   todosList(): Promise<Todo[]> {
     return ipcRenderer.invoke('todos:list')
   },
@@ -452,6 +452,10 @@ const api = {
   },
   todosRename(id: string, text: string): Promise<Todo[]> {
     return ipcRenderer.invoke('todos:rename', { id, text })
+  },
+  /** 清除已完成待办（SPEC-clear-completed-todos）：只删 todos.json 里 done 的条目 */
+  todosClearDone(): Promise<Todo[]> {
+    return ipcRenderer.invoke('todos:clear-done')
   },
   /** 随手记（SPEC-quick-notes）：读 / 增 / 删，全部返回最新全量列表 */
   notesList(): Promise<Note[]> {
@@ -674,6 +678,10 @@ const api = {
   },
   scheduleRemove(id: string): Promise<ScheduleItem[]> {
     return ipcRenderer.invoke('schedule:remove', id)
+  },
+  /** 清除某一天已完成的日程（SPEC-clear-completed-todos）：待办页「清除已完成」用 */
+  scheduleClearDoneDay(day: string): Promise<ScheduleItem[]> {
+    return ipcRenderer.invoke('schedule:clear-done-day', day)
   },
   /** 编辑日程：payload 给哪个字段改哪个（text/time/day），主进程负责规范化与提醒标记重置 */
   scheduleEdit(id: string, payload: { text?: string; time?: string | null; day?: string | null }): Promise<ScheduleItem[]> {

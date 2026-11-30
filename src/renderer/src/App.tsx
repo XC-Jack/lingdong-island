@@ -583,6 +583,8 @@ function TodoPanel({
   const [addDay, setAddDay] = useState<string>(() => localDayKey())
   const [dayPop, setDayPop] = useState(false)
   const dayPopRef = useRef<HTMLDivElement>(null)
+  // 清除已完成：两段式确认（SPEC-clear-completed-todos）。第一次点只变文案，再点才清
+  const [confirmClearDone, setConfirmClearDone] = useState(false)
 
   useEffect(() => {
     let alive = true
@@ -639,6 +641,10 @@ function TodoPanel({
     return a.createdAt - b.createdAt
   })
   const todoSorted = [...todos].sort((a, b) => Number(a.done) - Number(b.done))
+  // 「清除已完成」统计本页所有已完成项：独立待办 + 今天的日程（2026-11-30 用户定）
+  const doneTodoCount = todos.filter((t) => t.done).length
+  const doneSchedCount = todayItems.filter((it) => it.done).length
+  const clearDoneCount = doneTodoCount + doneSchedCount
 
   // 完成度统计上抛给面板头（右上角「n/m 已完成」）：待办 + 今天的日程一起算
   const done = todos.filter((t) => t.done).length + todayItems.filter((it) => it.done).length
@@ -688,6 +694,18 @@ function TodoPanel({
 
   const remove = useCallback(async (id: string) => {
     setTodos(await window.island.todosRemove(id))
+  }, [])
+
+  // 确认态再点一次才真正清除：已完成待办 + 今天已完成的日程（SPEC-clear-completed-todos）
+  const clearDone = useCallback(async () => {
+    setConfirmClearDone(false)
+    const day = localDayKey()
+    const [nextTodos, nextItems] = await Promise.all([
+      window.island.todosClearDone(),
+      window.island.scheduleClearDoneDay(day)
+    ])
+    setTodos(nextTodos)
+    setItems(nextItems)
   }, [])
 
   const removeSched = useCallback(async (id: string) => {
@@ -946,6 +964,32 @@ function TodoPanel({
           </li>
         ))}
       </ul>
+      {/* 清除已完成（SPEC-clear-completed-todos）：破坏性操作两段式确认。
+          统计本页所有已完成项（待办 + 今天的日程）；没有已完成项时不出现。 */}
+      {clearDoneCount > 0 && (
+        <div className="todo-clear-row">
+          <button
+            type="button"
+            className={`todo-clear-done ${confirmClearDone ? 'confirm' : ''}`}
+            title={
+              confirmClearDone
+                ? '再点一次确认清除'
+                : `清除 ${clearDoneCount} 条已完成（待办 ${doneTodoCount}、日程 ${doneSchedCount}）`
+            }
+            aria-label={
+              confirmClearDone ? '确认清除已完成的条目' : `清除已完成条目，共 ${clearDoneCount} 条`
+            }
+            aria-expanded={confirmClearDone}
+            onBlur={() => setConfirmClearDone(false)}
+            onClick={() => {
+              if (confirmClearDone) void clearDone()
+              else setConfirmClearDone(true)
+            }}
+          >
+            {confirmClearDone ? '确认清除？' : `清除已完成 ${clearDoneCount} 条`}
+          </button>
+        </div>
+      )}
       {/* 美化-04：完成度进度条（细轨 + 圆头填充 + 百分比）。
           放在列表下方而不是头部——头部已经有圆环在显示同一个数，列表下方这一条
           是"扫一眼就知道还剩多少"的横向读数，和头部圆环互为补充。 */}

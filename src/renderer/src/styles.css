@@ -2180,6 +2180,50 @@ body {
   padding: 18px 0;
 }
 
+/* 清除已完成（SPEC-clear-completed-todos）：列表下方右对齐的低调文字按钮，
+   确认态改成警示红底，与置物架「确认清空？」同一套语义。 */
+.todo-clear-row {
+  flex: none;
+  display: flex;
+  justify-content: flex-end;
+  margin-top: -4px;
+}
+
+.todo-clear-done {
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid color-mix(in srgb, var(--ink-1) 20%, transparent);
+  border-radius: 7px;
+  /* 2026-11-30 预览反馈：45% ink 在玻璃背景上几乎看不见（用户找不到按钮），
+     提到 ink-3 档（62%/50%），保持低调但可辨认。 */
+  background: color-mix(in srgb, var(--ink-1) 4%, transparent);
+  color: var(--ink-3);
+  font-family: inherit;
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    color 140ms ease,
+    background 140ms ease,
+    border-color 140ms ease;
+}
+
+.todo-clear-done:hover {
+  color: var(--ink-2);
+  background: color-mix(in srgb, var(--ink-1) 7%, transparent);
+}
+
+.todo-clear-done.confirm {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--danger) 85%, transparent);
+  color: var(--on-danger);
+}
+
+.todo-clear-done.confirm:hover {
+  background: var(--danger);
+  color: var(--on-danger);
+}
+
 /* ---------- 随手记便签墙（SPEC-quick-notes-wall，2026-11-28） ----------
    旧版「两行输入 + 常驻搜索 + 每条三个小图标」被用户指「太挤、图标太小、老土」。
    现在：搜索收进页头，卡片本身是唯一入口，点卡片进整页编辑，置顶/删除放编辑页大按钮。 */
@@ -2891,6 +2935,10 @@ body {
 
 .todo-input {
   flex: 1;
+  /* 允许收缩：默认 min-width:auto 会按输入框固有宽度拒绝压缩，
+     岛在切页动画中间短暂变窄时会把右侧的时钟 / 加号顶出边界（2026-11-30 用户截图反馈），
+     与 .todo-edit 同一处理。 */
+  min-width: 0;
   height: 32px;
   padding: 0 12px;
   /* 填充式输入框：默认不用描边定边界，靠亮度差；聚焦时才亮出强调色边框 */
