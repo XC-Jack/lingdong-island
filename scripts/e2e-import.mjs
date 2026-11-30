@@ -267,8 +267,8 @@ async function main() {
         { id: 'n2', text: '   ', done: false, createdAt: 1 } // 空 text → 丢弃
       ],
       schedule: [
-        // day 非法 → 今天；time 非法 → null；reminded 强制 false
-        { id: 'm1', text: '规范化日程', day: '2026/11/27', time: '9点', done: false, reminded: true, createdAt: 1 }
+        // day 非法 → 今天；time 非法 → null；reminded / lastRemindedAt 强制重置
+        { id: 'm1', text: '规范化日程', day: '2026/11/27', time: '9点', done: false, reminded: true, lastRemindedAt: 999999999999, createdAt: 1 }
       ],
       notes: [
         { id: 'o1', text: '  规范化便签  ', pinned: 1, createdAt: 'bad' }, // trim、pinned 转布尔、createdAt 取当前
@@ -291,6 +291,7 @@ async function main() {
     ok('I4 日程 day 非法落今天', !!ns && ns.day === today, `${ns?.day} vs ${today}`)
     ok('I4 日程 time 非法落 null', !!ns && ns.time === null, JSON.stringify(ns?.time))
     ok('I4 日程 reminded 强制 false', !!ns && ns.reminded === false, JSON.stringify(ns?.reminded))
+    ok('I4 日程 lastRemindedAt 强制 null', !!ns && ns.lastRemindedAt === null, JSON.stringify(ns?.lastRemindedAt))
     const nn = readNotes().find((n) => n.text === '规范化便签')
     ok('I4 便签 text 已 trim 且 pinned 转布尔', !!nn && nn.pinned === true, JSON.stringify(nn))
     ok(

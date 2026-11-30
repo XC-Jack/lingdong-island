@@ -4,12 +4,19 @@ import type {
   AvoidMode,
   ClockFormat,
   NeteaseCdpMode,
+  ScheduleRemindEvery,
   SettingsSection,
   ShortcutKey,
   ShortcutMap,
   UpdateState
 } from '../../../shared/types'
-import { AVOID_MODES, CLOCK_FORMATS, SHORTCUT_PAGES } from '../../../shared/types'
+import {
+  AVOID_MODES,
+  CLOCK_FORMATS,
+  DEFAULT_SCHEDULE_REMIND_EVERY,
+  SCHEDULE_REMIND_EVERY,
+  SHORTCUT_PAGES
+} from '../../../shared/types'
 import PageManagerSection, {
   defaultPagesCustom,
   normalizePagesCustom,
@@ -244,6 +251,18 @@ const CLOCK_META: Record<ClockFormat, { label: string; desc: string }> = {
   }
 }
 
+/**
+ * 日程重复提醒（SPEC-schedule-repeat-remind，2026-11-30 用户要求）：
+ * 一条全局规则，所有日程共用；到点后未完成就按间隔继续提醒。
+ */
+const REMIND_META: Record<ScheduleRemindEvery, { label: string; desc: string }> = {
+  0: { label: '不重复', desc: '到点只提醒一次，之后不再补。' },
+  5: { label: '每 5 分钟', desc: '到点后没勾掉，每 5 分钟再提醒一次。' },
+  10: { label: '每 10 分钟', desc: '到点后没勾掉，每 10 分钟再提醒一次。' },
+  15: { label: '每 15 分钟', desc: '到点后没勾掉，每 15 分钟再提醒一次。' },
+  30: { label: '每 30 分钟', desc: '到点后没勾掉，每 30 分钟再提醒一次。' }
+}
+
 export default function SettingsApp(): ReactElement {
   // 首帧就落在菜单要求的分区（模块级订阅可能在 render 之前已经收到一条）
   const [section, setSection] = useState<SettingsSection>(pendingSection ?? 'general')
@@ -272,6 +291,9 @@ export default function SettingsApp(): ReactElement {
   // 时钟显示档位（SPEC-clock-date-format）：默认与主进程一致 = time
   const [clockFormat, setClockFormat] = useState<ClockFormat>('time')
   const clockFormatDirty = useRef(false)
+  // 日程重复提醒间隔（SPEC-schedule-repeat-remind）：默认与主进程一致 = 每 10 分钟
+  const [remindEvery, setRemindEvery] = useState<ScheduleRemindEvery>(DEFAULT_SCHEDULE_REMIND_EVERY)
+  const remindEveryDirty = useRef(false)
   // 「词」第二下召唤桌面歌词（SPEC-desktop-lyric-setting）：默认开
   const [desktopLyric, setDesktopLyric] = useState(true)
   const desktopLyricDirty = useRef(false)
@@ -303,6 +325,9 @@ export default function SettingsApp(): ReactElement {
         if (!avoidDirty.current && prefs.avoidMode) setAvoidMode(prefs.avoidMode)
         if (!cdpModeDirty.current) setCdpMode(prefs.neteaseCdpMode ?? 'auto')
         if (!clockFormatDirty.current) setClockFormat(prefs.clockFormat ?? 'time')
+        if (!remindEveryDirty.current) {
+          setRemindEvery(prefs.scheduleRemindEvery ?? DEFAULT_SCHEDULE_REMIND_EVERY)
+        }
         if (!desktopLyricDirty.current) setDesktopLyric(prefs.desktopLyricEnabled ?? true)
         if (!collapsedLyricDirty.current) setCollapsedLyric(prefs.collapsedLyric ?? true)
         if (!shortcutDirty.current) setShortcutMap(prefs.shortcuts ?? {})
@@ -322,6 +347,9 @@ export default function SettingsApp(): ReactElement {
       if (!avoidDirty.current && prefs.avoidMode) setAvoidMode(prefs.avoidMode)
       if (!cdpModeDirty.current) setCdpMode(prefs.neteaseCdpMode ?? 'auto')
       if (!clockFormatDirty.current) setClockFormat(prefs.clockFormat ?? 'time')
+      if (!remindEveryDirty.current) {
+        setRemindEvery(prefs.scheduleRemindEvery ?? DEFAULT_SCHEDULE_REMIND_EVERY)
+      }
       if (!desktopLyricDirty.current) setDesktopLyric(prefs.desktopLyricEnabled ?? true)
       if (!collapsedLyricDirty.current) setCollapsedLyric(prefs.collapsedLyric ?? true)
       if (!shortcutDirty.current) setShortcutMap(prefs.shortcuts ?? {})
@@ -492,6 +520,15 @@ export default function SettingsApp(): ReactElement {
     clockFormatDirty.current = true
     setClockFormat(f)
     window.island.prefsSet({ clockFormat: f }).catch(() => {
+      /* 写失败下次还是旧值，不打扰用户 */
+    })
+  }
+
+  /** 日程重复提醒间隔（SPEC-schedule-repeat-remind）：立即写主进程，提醒循环下一拍就按新间隔 */
+  const pickRemindEvery = (m: ScheduleRemindEvery): void => {
+    remindEveryDirty.current = true
+    setRemindEvery(m)
+    window.island.prefsSet({ scheduleRemindEvery: m }).catch(() => {
       /* 写失败下次还是旧值，不打扰用户 */
     })
   }
@@ -889,6 +926,25 @@ export default function SettingsApp(): ReactElement {
                     <span className="pet-set-mode-text">
                       <span className="pet-set-mode-name">{CLOCK_META[f].label}</span>
                       <span className="pet-set-mode-desc">{CLOCK_META[f].desc}</span>
+                    </span>
+                    <span className="pet-set-radio" aria-hidden="true" />
+                  </button>
+                ))}
+              </div>
+              <div className="set-card">
+                <div className="pet-set-head">日程提醒</div>
+                {SCHEDULE_REMIND_EVERY.map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    className={`pet-set-mode ${remindEvery === m ? 'on' : ''}`}
+                    data-remind-every={m}
+                    aria-pressed={remindEvery === m}
+                    onClick={() => pickRemindEvery(m)}
+                  >
+                    <span className="pet-set-mode-text">
+                      <span className="pet-set-mode-name">{REMIND_META[m].label}</span>
+                      <span className="pet-set-mode-desc">{REMIND_META[m].desc}</span>
                     </span>
                     <span className="pet-set-radio" aria-hidden="true" />
                   </button>
