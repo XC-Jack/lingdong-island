@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { appIconCached, ensureAppIcon, initIconCache } from './notifyIconStore'
 import { getIslandWindow, sendToIsland } from './islandWindowRef'
+import { getPrefs } from './prefsStore'
 
 /**
  * Windows 通知历史读取（wpndatabase）。
@@ -177,9 +178,15 @@ async function refresh(): Promise<NotifyItem[]> {
     const prevIds = new Set(prev.map((i) => i.id))
     const mark = readMark()
     const hidden = readHidden()
+    const muted = new Set(getPrefs().notifyMutedApps ?? [])
     for (const it of [...cached].reverse()) {
       // 旧→新顺序遍历，最新一条最后发（多条并发到达时渲染层显示最后一条）
       if (prevIds.has(it.id) || bannerSent.has(it.id)) continue
+      // 免打扰应用（SPEC-notify-filter）：不弹横幅，但记账防「取消过滤后旧通知补弹」
+      if (muted.has(it.app)) {
+        bannerSent.add(it.id)
+        continue
+      }
       if (it.order <= mark || it.order <= hidden) continue
       bannerSent.add(it.id)
       if (bannerSent.size > 500) bannerSent.clear() // 防长期驻留无限增长
@@ -269,10 +276,25 @@ function writeMark(lastOrder: number): void {
   writeMarkFile({ lastOrder })
 }
 
-/** 列表可见性：order<=hiddenUntil 的通知被「清空」隐藏 */
+/**
+ * 通知列表的可见性（SPEC-notify-filter）。
+ *
+ * 纯函数：供 `scripts/verify-notify-filter.mjs` 从源码抽取执行。
+ * - `hiddenUntil`：被「清空」的通知不再显示；
+ * - `mutedApps`：免打扰应用不进岛（按 `app` 精确匹配，区分大小写）。
+ */
+export function filterNotifyItems(
+  list: NotifyItem[],
+  hiddenUntil: number,
+  mutedApps: string[]
+): NotifyItem[] {
+  const muted = new Set(mutedApps)
+  return list.filter((i) => i.order > hiddenUntil && !muted.has(i.app))
+}
+
+/** 列表可见性：清空水位 + 免打扰应用过滤 */
 function visibleItems(): NotifyItem[] {
-  const hidden = readHidden()
-  return cached.filter((i) => i.order > hidden)
+  return filterNotifyItems(cached, readHidden(), getPrefs().notifyMutedApps ?? [])
 }
 
 export function unreadCount(): number {
@@ -382,6 +404,13 @@ export function setupNotifyStore(): void {
     return { items: visibleItems(), unread: unreadCount(), lastOrder: readMark() }
   })
   ipcMain.handle('notify:open-source', (_e, appName: string, launch: string | null) => openSource(appName, launch))
+  // 设置页「通知免打扰」可选的应用：当前读到的 + 已配置的（已配置但暂时没消息也保留）
+  ipcMain.handle('notify:apps', (): string[] => {
+    const apps = new Set<string>()
+    for (const it of cached) if (it.app) apps.add(it.app)
+    for (const a of getPrefs().notifyMutedApps ?? []) apps.add(a)
+    return [...apps].sort((a, b) => a.localeCompare(b, 'zh-Hans-CN'))
+  })
 }
 
 export function stopNotifyStore(): void {

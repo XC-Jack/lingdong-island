@@ -622,6 +622,10 @@ const api = {
   notifyClearAll(): Promise<NotifyListResult> {
     return ipcRenderer.invoke('notify:clear-all')
   },
+  /** 通知免打扰（SPEC-notify-filter）：可过滤的应用名（当前读到的 + 已配置的，去重排序） */
+  notifyApps(): Promise<string[]> {
+    return ipcRenderer.invoke('notify:apps')
+  },
   /** 尝试打开通知来源：优先 launch 深链直达界面，映射不到兜底打开 Windows 通知设置 */
   notifyOpenSource(appName: string, launch: string | null): Promise<boolean> {
     return ipcRenderer.invoke('notify:open-source', appName, launch)
@@ -812,6 +816,8 @@ export interface PrefsShape {
    * 放在顶层而不是 pagesCustom：设置窗口写页面顺序时会整体替换 pagesCustom。
    */
   widgetSizes?: WidgetSizes
+  /** 通知免打扰应用短名（SPEC-notify-filter）；缺失/空 = 不过滤 */
+  notifyMutedApps?: string[]
 }
 
 /** 设置组件全局快捷键的结果（SPEC-page-shortcuts） */

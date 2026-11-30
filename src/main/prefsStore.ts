@@ -129,6 +129,11 @@ interface PrefsShape {
    * 合进去会把尺寸静默清掉。只存 md/lg，选回小卡时删除对应键。
    */
   widgetSizes?: WidgetSizes
+  /**
+   * 通知免打扰的应用短名（SPEC-notify-filter）：这里的应用不进岛（列表/红点/横幅）。
+   * 空数组/缺失 = 不过滤。按 notifyStore 里的 `app` 字符串精确匹配。
+   */
+  notifyMutedApps?: string[]
 }
 
 /** 页面索引的合法上限：0 待办 / 1 置物架 / 2 通知 / 3 日程 / 4 音乐 / 5 随手记 */
@@ -161,6 +166,20 @@ function normalizeOrder(v: unknown): CollapsedKey[] {
     }
   }
   for (const k of DEFAULT_ORDER) if (!seen.has(k)) out.push(k)
+  return out
+}
+
+/** 规整通知免打扰应用名（SPEC-notify-filter）：去空、去重、限长 60、最多 100 个 */
+function normalizeMutedApps(v: unknown): string[] | undefined {
+  if (!Array.isArray(v)) return undefined
+  const out: string[] = []
+  for (const item of v) {
+    if (typeof item !== 'string') continue
+    const s = item.trim()
+    if (!s || s.length > 60 || out.includes(s)) continue
+    out.push(s)
+    if (out.length >= 100) break
+  }
   return out
 }
 
@@ -447,6 +466,8 @@ function load(): PrefsShape {
     if (shortcuts) out.shortcuts = shortcuts
     const ws = normalizeWidgetSizes(parsed.widgetSizes)
     if (ws) out.widgetSizes = ws
+    const muted = normalizeMutedApps(parsed.notifyMutedApps)
+    if (muted && muted.length > 0) out.notifyMutedApps = muted
     // 兼容本轮早先的单条字段（分支内试过）：有旧值且没有新表时迁移到 notes。
     // 不主动写盘；下一次任何偏好写入会按新结构落盘、旧字段随之消失。
     if (!shortcuts) {
@@ -569,7 +590,7 @@ function applyPatch(payload: unknown): PrefsShape | null {
   const data = load()
   // 快照一份用于事后比较（load() 每次返回新对象，直接引用会被后续赋值改掉）
   const before = JSON.stringify(data)
-  const { pagesCustom, shelfView, musicIntro, noteIntro, petSkin, petMode, petOutMode, petWindowPos, avoidMode, neteaseCdpMode, clockFormat, scheduleRemindEvery, islandTheme, islandClearInk, shortcuts, widgetSizes, desktopLyricEnabled, collapsedLyric, musicSourcePin, musicKnownPlayers } =
+  const { pagesCustom, shelfView, musicIntro, noteIntro, petSkin, petMode, petOutMode, petWindowPos, avoidMode, neteaseCdpMode, clockFormat, scheduleRemindEvery, islandTheme, islandClearInk, shortcuts, widgetSizes, notifyMutedApps, desktopLyricEnabled, collapsedLyric, musicSourcePin, musicKnownPlayers } =
     (payload ?? {}) as {
       pagesCustom?: unknown
       shelfView?: unknown
@@ -587,6 +608,7 @@ function applyPatch(payload: unknown): PrefsShape | null {
       islandClearInk?: unknown
       shortcuts?: unknown
       widgetSizes?: unknown
+      notifyMutedApps?: unknown
       desktopLyricEnabled?: unknown
       collapsedLyric?: unknown
       musicSourcePin?: unknown
@@ -641,6 +663,12 @@ function applyPatch(payload: unknown): PrefsShape | null {
     const next = normalizeShortcuts(shortcuts)
     if (next) data.shortcuts = next
     else delete data.shortcuts
+  }
+  // 整表替换：传了 notifyMutedApps 就按它重写；空数组 = 取消全部过滤
+  if (notifyMutedApps !== undefined) {
+    const next = normalizeMutedApps(notifyMutedApps)
+    if (next && next.length > 0) data.notifyMutedApps = next
+    else delete data.notifyMutedApps
   }
   // 整表替换：传了 widgetSizes 就按它重写；空表 = 全部回到小卡
   if (widgetSizes !== undefined) {

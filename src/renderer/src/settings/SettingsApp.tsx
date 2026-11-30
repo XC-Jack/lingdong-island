@@ -300,6 +300,10 @@ export default function SettingsApp(): ReactElement {
   // 收起态歌词条（SPEC-collapsed-lyric-bar）：默认开
   const [collapsedLyric, setCollapsedLyric] = useState(true)
   const collapsedLyricDirty = useRef(false)
+  // 通知免打扰（SPEC-notify-filter）：被过滤的应用 + 可选应用清单
+  const [mutedApps, setMutedApps] = useState<string[]>([])
+  const [notifyApps, setNotifyApps] = useState<string[]>([])
+  const mutedAppsDirty = useRef(false)
   // 各组件全局快捷键（SPEC-page-shortcuts）：整张表 + 正在录入的组件 + 结果提示
   const [shortcutMap, setShortcutMap] = useState<ShortcutMap>({})
   const [recordingKey, setRecordingKey] = useState<ShortcutKey | null>(null)
@@ -330,6 +334,7 @@ export default function SettingsApp(): ReactElement {
         }
         if (!desktopLyricDirty.current) setDesktopLyric(prefs.desktopLyricEnabled ?? true)
         if (!collapsedLyricDirty.current) setCollapsedLyric(prefs.collapsedLyric ?? true)
+        if (!mutedAppsDirty.current) setMutedApps(prefs.notifyMutedApps ?? [])
         if (!shortcutDirty.current) setShortcutMap(prefs.shortcuts ?? {})
         if (pagesCustomDirty.current) return
         const v = normalizePagesCustom(prefs.pagesCustom)
@@ -337,6 +342,15 @@ export default function SettingsApp(): ReactElement {
       })
       .catch(() => {
         /* 读不到就用默认全开 */
+      })
+    // 通知免打扰可选应用（SPEC-notify-filter）：读不到通知库时主进程仍返回已配置项
+    void window.island
+      .notifyApps()
+      .then((apps) => {
+        if (alive) setNotifyApps(apps)
+      })
+      .catch(() => {
+        /* 读不到就显示空态 */
       })
     // 岛里改了页面裁剪，设置窗口要当场跟上。这里不加 dirty 判断：
     // prefs:set 的广播带回来的是主进程规整后的同一份数据（等价于本地状态），
@@ -352,6 +366,14 @@ export default function SettingsApp(): ReactElement {
       }
       if (!desktopLyricDirty.current) setDesktopLyric(prefs.desktopLyricEnabled ?? true)
       if (!collapsedLyricDirty.current) setCollapsedLyric(prefs.collapsedLyric ?? true)
+      if (!mutedAppsDirty.current) setMutedApps(prefs.notifyMutedApps ?? [])
+      // 应用清单跟着通知库/配置走：只刷新列表，不碰开关状态
+      void window.island
+        .notifyApps()
+        .then(setNotifyApps)
+        .catch(() => {
+          /* 读不到就保持原列表 */
+        })
       if (!shortcutDirty.current) setShortcutMap(prefs.shortcuts ?? {})
     })
     return () => {
@@ -531,6 +553,26 @@ export default function SettingsApp(): ReactElement {
     window.island.prefsSet({ scheduleRemindEvery: m }).catch(() => {
       /* 写失败下次还是旧值，不打扰用户 */
     })
+  }
+
+  /**
+   * 通知免打扰开关（SPEC-notify-filter）：乐观切换 + 整表写主进程。
+   * 写入后主进程会规整（去重/限长）并广播回来，短暂忽略回填避免闪回。
+   */
+  const toggleMutedApp = (app: string): void => {
+    const next = mutedApps.includes(app) ? mutedApps.filter((a) => a !== app) : [...mutedApps, app]
+    mutedAppsDirty.current = true
+    setMutedApps(next)
+    window.island
+      .prefsSet({ notifyMutedApps: next })
+      .then(() => window.island.notifyApps())
+      .then(setNotifyApps)
+      .catch(() => {
+        /* 写失败下次还是旧值，不打扰用户 */
+      })
+    window.setTimeout(() => {
+      mutedAppsDirty.current = false
+    }, 400)
   }
 
   /** 「词」第二下召唤桌面歌词：乐观切换 + 写主进程（岛经 prefs:changed 当场生效） */
@@ -892,6 +934,35 @@ export default function SettingsApp(): ReactElement {
                   </button>
                 </Row>
                 {backupNote ? <div className="set-note set-note-inline">{backupNote}</div> : null}
+              </div>
+              {/* 通知免打扰（SPEC-notify-filter）：按应用勾选，勾上 = 不进岛 */}
+              <div className="set-card">
+                <div className="pet-set-head">通知免打扰</div>
+                {notifyApps.length === 0 ? (
+                  <p className="set-note set-note-inline">
+                    还没有读到任何通知应用。收到通知后会出现在这里。
+                  </p>
+                ) : (
+                  notifyApps.map((app) => (
+                    <Row
+                      key={app}
+                      label={app}
+                      hint={mutedApps.includes(app) ? '已开启免打扰：不进岛' : '通知正常显示'}
+                    >
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={mutedApps.includes(app)}
+                        aria-label={`${app} 通知免打扰`}
+                        data-muted-app={app}
+                        className={`set-switch ${mutedApps.includes(app) ? 'on' : ''}`}
+                        onClick={() => toggleMutedApp(app)}
+                      >
+                        <span className="set-knob" />
+                      </button>
+                    </Row>
+                  ))
+                )}
               </div>
               <div className="set-card">
                 <div className="pet-set-head">全屏时怎么办</div>
