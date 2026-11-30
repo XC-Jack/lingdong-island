@@ -1402,7 +1402,12 @@ function ShelfPanel({
   // 列表视图：滚轮一次一行
   useStepWheel(shelfListRef, 'y', `${view}-${items.length}`)
 
-  /** 两侧箭头：一次一个图标；到头再点一次就绕到另一头（循环，用户 2026-11-16 要求） */
+  /**
+   * 两侧箭头：一次一个图标；到头再点一次就绕到另一头（循环，用户 2026-11-16 要求）。
+   * 2026-11-30 用户反馈「一直点右切，会有一次点了没有切下一个」：原实现用平滑滚动，
+   * 且最后一格只差十几像素到顶（补右侧内边距），那一下看起来像没切。改为瞬时滚动；
+   * 若按一格走完离顶不足半格，就本下直接滚到顶，下一次点击再循环。
+   */
   const scrollBy = (dir: number): void => {
     const el = scrollRef.current
     if (!el) return
@@ -1412,15 +1417,22 @@ function ShelfPanel({
     const box = cell?.parentElement
     const gap = box ? parseFloat(getComputedStyle(box).columnGap || '0') || 0 : 0
     const step = Math.round((cell?.offsetWidth ?? 84) + gap)
-    if (dir > 0 && el.scrollLeft >= max - 1) {
-      el.scrollTo({ left: 0, behavior: 'smooth' })
-      return
+    const base = el.scrollLeft
+    let target: number
+    if (dir > 0) {
+      if (base >= max - 1) {
+        target = 0
+      } else {
+        target = Math.min(base + step, max)
+        if (target < max - 1 && max - target < step / 2) target = max
+      }
+    } else if (base <= 1) {
+      target = max
+    } else {
+      target = Math.max(base - step, 0)
+      if (target > 1 && target < step / 2) target = 0
     }
-    if (dir < 0 && el.scrollLeft <= 1) {
-      el.scrollTo({ left: max, behavior: 'smooth' })
-      return
-    }
-    el.scrollBy({ left: dir * step, behavior: 'smooth' })
+    el.scrollTo({ left: target, behavior: 'auto' })
   }
 
   useEffect(() => {

@@ -911,16 +911,9 @@ export default function SettingsApp(): ReactElement {
                 </Row>
                 {backupNote ? <div className="set-note set-note-inline">{backupNote}</div> : null}
               </div>
-              {/* 通知总开关（SPEC-preview-feedback-2）：不再按应用分类，只留一个开关 */}
+              {/* 通知总开关（SPEC-preview-feedback-2/3）：不再按应用分类，也不写解释，只留一行开关 */}
               <div className="set-card">
-                <div className="pet-set-head">通知</div>
-                <p className="set-note set-note-inline">
-                  关闭后所有应用的通知都不进岛；系统通知中心不受影响。
-                </p>
-                <Row
-                  label="通知进岛"
-                  hint={notifyInIsland ? '开：通知会进岛' : '关：通知不进岛'}
-                >
+                <Row label="通知进岛">
                   <button
                     type="button"
                     role="switch"
@@ -991,8 +984,9 @@ export default function SettingsApp(): ReactElement {
                   </button>
                 ))}
               </div>
+              {/* 音乐与歌词合并为一张卡（SPEC-preview-feedback-3 用户反馈：分成三块太碎） */}
               <div className="set-card">
-                <div className="pet-set-head">网易云后台控制</div>
+                <div className="pet-set-head">音乐</div>
                 {CDP_MODES.map((m) => (
                   <button
                     key={m}
@@ -1009,8 +1003,6 @@ export default function SettingsApp(): ReactElement {
                     <span className="pet-set-radio" aria-hidden="true" />
                   </button>
                 ))}
-              </div>
-              <div className="set-card">
                 <Row
                   label="点「词」第二下打开桌面歌词"
                   hint="关掉后，「词」只在岛内开合歌词面板，不会去开网易云的桌面歌词。"
@@ -1026,8 +1018,6 @@ export default function SettingsApp(): ReactElement {
                     <span className="set-knob" />
                   </button>
                 </Row>
-              </div>
-              <div className="set-card">
                 <Row
                   label="收起胶囊显示歌词"
                   hint="播放音乐时，收起态胶囊显示当前一句歌词（封面 + 歌词 + 节奏图标）。开启后会常驻音乐检测，约占 100 MB 内存；关掉则恢复按需启动。"

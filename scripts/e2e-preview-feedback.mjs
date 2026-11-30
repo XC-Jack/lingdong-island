@@ -3,9 +3,10 @@
 // 覆盖（用户 2026-11-30 预览反馈第一轮 + 第二轮）：
 //   P1 重复浮层：不再有说明小字；整行「结束日期」都可点，月历完整落在窗口内
 //   P2 待办列表滚轮一次一行（不再按原生 delta≈100 跳过好几行）
-//   P3 置物架大图标横条滚轮 / 两侧箭头一次一个图标
-//   P4 设置里只剩一个「通知进岛」总开关，不再按应用分行
+//   P3 置物架大图标横条滚轮 / 两侧箭头一次一个图标；连续点右箭头不出现「点了没反应」
+//   P4 设置里只剩一个「通知进岛」开关，无解释段落/副标题
 //   P5 置物架容器不再画原生竖向滚动条（scrollbar-width:none，无滚动条占宽）
+//   P6 网易云档位与两个歌词开关合并成同一张「音乐」卡
 //
 // 用法：node scripts/e2e-preview-feedback.mjs（自动启动 electron，CDP 端口 9371）
 // 数据全部落在 isolate-userdata 隔离目录；prefs/todos/schedule/shelf 跑完原样还原。
@@ -316,6 +317,24 @@ const main = async () => {
       `箭头一次也应只滚一格：left=${p3b.left} cellW=${p3.cellW}`
     )
 
+    // 连续点右箭头：每次都必须前进，最后一下到顶后循环回 0，不能有「点了没反应」
+    await cdp(ws, `document.querySelector('.shelf-strip').scrollLeft=0; 1`)
+    const p3c = []
+    for (let i = 0; i < 4; i++) {
+      await cdp(ws, `document.querySelector('.shelf-scroll-arrow.right').click(); 1`)
+      await sleep(60)
+      p3c.push(await cdp(ws, `document.querySelector('.shelf-strip').scrollLeft`))
+    }
+    console.log('[P3c] 连续点右箭头:', JSON.stringify(p3c))
+    const p3stepW = (p3.cellW ?? 84) + 8
+    assert(Math.abs(p3c[0] - p3stepW) <= 3, `第 1 下应滚一格：${p3c[0]}`)
+    assert(Math.abs(p3c[1] - p3stepW * 2) <= 3, `第 2 下应滚两格：${p3c[1]}`)
+    assert(Math.abs(p3c[2] - p3.scrollable) <= 3, `第 3 下应直接到顶：${p3c[2]} max=${p3.scrollable}`)
+    assert(p3c[3] <= 1, `第 4 下应循环回开头：${p3c[3]}`)
+    for (let i = 1; i < p3c.length; i++) {
+      assert(Math.abs(p3c[i] - p3c[i - 1]) > 1, `每次点击都应前进（第 ${i + 1} 下没动）`)
+    }
+
     // ---------- P4：通知只有一个总开关，不再按应用分行 ----------
     await cdp(ws, `window.island.openSettings('general'); 1`)
     const settingsWs = await connect('settings.html')
@@ -330,9 +349,9 @@ const main = async () => {
         return {
           switchCount: document.querySelectorAll('[data-notify-in-island]').length,
           perAppRows: document.querySelectorAll('[data-muted-app]').length,
-          title: card?.querySelector('.pet-set-head')?.textContent ?? null,
           label: card?.querySelector('.set-label')?.textContent ?? null,
           note: card?.querySelector('.set-note')?.textContent ?? null,
+          hint: card?.querySelector('.set-hint')?.textContent ?? null,
           checked: card?.querySelector('[data-notify-in-island]')?.getAttribute('aria-checked') ?? null
         };
       })()`
@@ -340,9 +359,9 @@ const main = async () => {
     console.log('[P4] 通知设置:', JSON.stringify(p4))
     assert(p4.switchCount === 1, '应只有一个通知总开关，实际 ' + p4.switchCount)
     assert(p4.perAppRows === 0, '不应再按应用分行，实际 ' + p4.perAppRows + ' 行')
-    assert(String(p4.title).includes('通知'), '卡片标题应为「通知」，实际 ' + p4.title)
     assert(String(p4.label).includes('通知进岛'), '开关标签应为「通知进岛」，实际 ' + p4.label)
-    assert(String(p4.note).includes('系统通知中心不受影响'), '说明应讲清只影响进岛，实际 ' + p4.note)
+    assert(p4.note === null, '通知卡片不应再有解释段落，实际 ' + JSON.stringify(p4.note))
+    assert(p4.hint === null, '通知行不应再有副标题，实际 ' + JSON.stringify(p4.hint))
     assert(p4.checked === 'true', '总开关默认应为开，实际 ' + p4.checked)
 
     // 关掉后通知列表为空；再打开恢复
@@ -354,6 +373,30 @@ const main = async () => {
     await sleep(300)
     const p4on = await cdp(ws, `window.island.notifyList()`)
     assert(p4on.enabled === true, '重新打开后通知应恢复进岛')
+
+    // ---------- P6：音乐相关设置合并成一张卡 ----------
+    const p6 = await cdp(
+      settingsWs,
+      `(()=>{
+        const btn=document.querySelector('[data-cdp-mode]');
+        const card=btn?.closest('.set-card');
+        const controls=[...document.querySelectorAll('[data-cdp-mode]')];
+        const cards=new Set(controls.map(b=>b.closest('.set-card')));
+        return {
+          head: card?.querySelector('.pet-set-head')?.textContent ?? null,
+          cards: cards.size,
+          modes: controls.length,
+          rows: [...(card?.querySelectorAll('.set-row')??[])].map(r=>r.querySelector('.set-label')?.textContent ?? '')
+        };
+      })()`
+    )
+    console.log('[P6] 音乐设置卡:', JSON.stringify(p6))
+    assert(p6.cards === 1, '网易云档位与两个歌词开关应在同一张卡，实际 ' + p6.cards + ' 张')
+    assert(String(p6.head).includes('音乐'), '合并后的卡片标题应为「音乐」，实际 ' + p6.head)
+    assert(p6.modes === 3, '网易云后台控制应仍有三个档位，实际 ' + p6.modes)
+    assert(p6.rows.length === 2, '同一张卡里应有两个歌词开关，实际 ' + p6.rows.length)
+    assert(p6.rows.some((t) => t.includes('桌面歌词')), '应含「点词第二下打开桌面歌词」')
+    assert(p6.rows.some((t) => t.includes('收起胶囊')), '应含「收起胶囊显示歌词」')
 
     // ---------- P5：置物架不画原生竖向滚动条 ----------
     await openPage(ws, 1)
