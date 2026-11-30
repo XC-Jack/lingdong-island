@@ -244,6 +244,34 @@ function localDayKey(d: Date = new Date()): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
 
+/**
+ * 时间选择面板的滚轮：一次滚动一格（SPEC-time-picker-wheel）。
+ *
+ * 原生列表里一格 23px + 1px 间距；Windows 滚轮一格 delta≈100，直接滚会一次跳过
+ * 4 个数字（用户 2026-11-30 反馈：从 09 直接跳到 11，选不到 10）。这里接管滚轮、
+ * 每次固定滚 24px，保证每一行都停得下来。React 的 onWheel 是 passive 的、
+ * preventDefault 无效，必须原生监听（与置物架横向滚轮同一处理）。
+ */
+function useTimePopWheel(ref: React.RefObject<HTMLDivElement | null>, open: boolean): void {
+  useEffect(() => {
+    if (!open) return
+    const root = ref.current
+    if (!root) return
+    const cols = Array.from(root.querySelectorAll<HTMLElement>('.time-pop-col'))
+    const onWheel = (e: WheelEvent): void => {
+      const col = (e.target as Element | null)?.closest?.('.time-pop-col') as HTMLElement | null
+      if (!col) return
+      e.preventDefault()
+      const step = 24 // .time-pop-cell 高 23 + 列间距 1
+      col.scrollTop += e.deltaY > 0 ? step : -step
+    }
+    for (const c of cols) c.addEventListener('wheel', onWheel, { passive: false })
+    return () => {
+      for (const c of cols) c.removeEventListener('wheel', onWheel)
+    }
+  }, [ref, open])
+}
+
 /** 置物架视图的四种形态 */
 type ShelfView = 'lg' | 'list'
 
@@ -609,6 +637,8 @@ function TodoPanel({
     document.addEventListener('mousedown', onDown)
     return () => document.removeEventListener('mousedown', onDown)
   }, [timePop])
+  // 滚轮一次一格，保证每个小时/分钟都停得下来（SPEC-time-picker-wheel）
+  useTimePopWheel(timePopRef, timePop)
 
   // 选日期浮层：点外面或按 Esc 收起
   useEffect(() => {
@@ -2438,6 +2468,8 @@ function SchedulePanel({ refreshTick }: { refreshTick: number }): React.JSX.Elem
     document.addEventListener('mousedown', onDown)
     return () => document.removeEventListener('mousedown', onDown)
   }, [timePop])
+  // 滚轮一次一格，保证每个小时/分钟都停得下来（SPEC-time-picker-wheel）
+  useTimePopWheel(timePopRef, timePop)
 
   // 当日安排浮层开着时：点浮层外收起；按 Esc 收起（用冒泡阶段，编辑框自己的 Esc 会先 stopPropagation）
   useEffect(() => {
