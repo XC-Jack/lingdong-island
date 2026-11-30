@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
-import type { AppInfo, AvoidMode, CleanupItemDef, CleanupItemScan, CleanupRunResult, CleanupScope, CleanupTargetId, ClearInk, ClockFormat, IslandTheme, LyricQuery, LyricResult, MusicCommand, MusicState, NeteaseCdpMode, PetMode, PetOutMode, PetSkinId, PetWindowPos, AdminCleanupId, AdminCleanupRunResult, AdminCleanupScanResult, ResidueBackup, ResidueCleanResult, ResidueScanResult, SettingsSection, ShortcutKey, ShortcutMap, ShelfItem, ShelfOpenResult, ShelfRevealResult, SoftwareResidueScanResult, ResidueCleanupRunResult, ResidueUndoResult, ResidueCleanupBackup, ResidueDiscardBackupResult, Note, Todo, UpdateState, WidgetSizes } from '../shared/types'
+import type { AppInfo, AvoidMode, CleanupItemDef, CleanupItemScan, CleanupRunResult, CleanupScope, CleanupTargetId, ClearInk, ClockFormat, IslandTheme, LyricQuery, LyricResult, MusicCommand, MusicState, NeteaseCdpMode, PetMode, PetOutMode, PetSkinId, PetWindowPos, AdminCleanupId, AdminCleanupRunResult, AdminCleanupScanResult, ResidueBackup, ResidueCleanResult, ResidueScanResult, ScheduleRepeat, SettingsSection, ShortcutKey, ShortcutMap, ShelfItem, ShelfOpenResult, ShelfRevealResult, SoftwareResidueScanResult, ResidueCleanupRunResult, ResidueUndoResult, ResidueCleanupBackup, ResidueDiscardBackupResult, Note, Todo, UpdateState, WidgetSizes } from '../shared/types'
 
 export type { Note, Todo, ShelfItem, ShelfOpenResult, ShelfRevealResult, SettingsSection, ShortcutKey, ShortcutMap, AppInfo, MusicState, MusicCommand, LyricQuery, LyricResult, UpdateState, CleanupItemDef, CleanupItemScan, CleanupRunResult, CleanupScope, CleanupTargetId, ResidueScanResult, ResidueCleanResult, ResidueBackup, SoftwareResidueScanResult, ResidueCleanupRunResult, ResidueUndoResult, ResidueCleanupBackup, ResidueDiscardBackupResult, AdminCleanupScanResult, AdminCleanupRunResult, AdminCleanupId }
 
@@ -670,8 +670,14 @@ const api = {
   scheduleList(): Promise<ScheduleItem[]> {
     return ipcRenderer.invoke('schedule:list')
   },
-  scheduleAdd(text: string, time: string | null, day?: string | null): Promise<ScheduleItem[]> {
-    return ipcRenderer.invoke('schedule:add', text, time, day ?? null)
+  scheduleAdd(
+    text: string,
+    time: string | null,
+    day?: string | null,
+    repeat?: ScheduleRepeat,
+    repeatUntil?: string | null
+  ): Promise<ScheduleItem[]> {
+    return ipcRenderer.invoke('schedule:add', text, time, day ?? null, repeat ?? 'none', repeatUntil ?? null)
   },
   scheduleToggle(id: string): Promise<ScheduleItem[]> {
     return ipcRenderer.invoke('schedule:toggle', id)
@@ -683,8 +689,17 @@ const api = {
   scheduleClearDoneDay(day: string): Promise<ScheduleItem[]> {
     return ipcRenderer.invoke('schedule:clear-done-day', day)
   },
-  /** 编辑日程：payload 给哪个字段改哪个（text/time/day），主进程负责规范化与提醒标记重置 */
-  scheduleEdit(id: string, payload: { text?: string; time?: string | null; day?: string | null }): Promise<ScheduleItem[]> {
+  /** 编辑日程：payload 给哪个字段改哪个（text/time/day/repeat/repeatUntil），主进程负责规范化与提醒标记重置 */
+  scheduleEdit(
+    id: string,
+    payload: {
+      text?: string
+      time?: string | null
+      day?: string | null
+      repeat?: ScheduleRepeat
+      repeatUntil?: string | null
+    }
+  ): Promise<ScheduleItem[]> {
     return ipcRenderer.invoke('schedule:edit', id, payload)
   }
 }
@@ -699,6 +714,12 @@ export interface ScheduleItem {
   reminded: boolean
   /** 上次提醒的毫秒时间戳；null = 还没提醒过（SPEC-schedule-repeat-remind） */
   lastRemindedAt: number | null
+  /** 重复规则；旧数据按 'none'（SPEC-repeat-schedule） */
+  repeat: ScheduleRepeat
+  /** 重复结束日期（含当天）；null = 不限 */
+  repeatUntil: string | null
+  /** 每月重复锚定的几号（1-31）；只有 monthly 有值 */
+  repeatDay: number | null
   createdAt: number
 }
 

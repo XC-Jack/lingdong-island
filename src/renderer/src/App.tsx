@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ISLAND_THEMES } from '../../shared/types'
-import type { Note, Todo, ShelfItem, MusicState, MusicCommand, LyricResult, ClockFormat, UpdateState, IslandTheme, WidgetSize, WidgetSizes } from '../../shared/types'
+import type { Note, Todo, ShelfItem, MusicState, MusicCommand, LyricResult, ClockFormat, UpdateState, IslandTheme, WidgetSize, WidgetSizes, ScheduleRepeat } from '../../shared/types'
 import Pet from './pet/Pet'
 /* 第四套主题「透明玻璃」的 3D 贴纸（SPEC-glass-clear）。
    Fluent Emoji 3D 四张（MIT，见 assets/stickers/LICENSE.md）+ 自绘的矢量文件夹。 */
@@ -211,7 +211,37 @@ interface ScheduleItem {
   reminded: boolean
   /** 上次提醒的毫秒时间戳；null = 还没提醒过（SPEC-schedule-repeat-remind） */
   lastRemindedAt: number | null
+  /** 重复规则；旧数据按 'none'（SPEC-repeat-schedule） */
+  repeat: ScheduleRepeat
+  /** 重复结束日期（含当天）；null = 不限 */
+  repeatUntil: string | null
+  /** 每月重复锚定的几号（1-31）；只有 monthly 有值 */
+  repeatDay: number | null
   createdAt: number
+}
+
+/** 重复规则的中文标签（待办页按钮、列表徽标共用，SPEC-repeat-schedule） */
+function repeatLabel(repeat: ScheduleRepeat, day: string): string {
+  if (repeat === 'daily') return '每天'
+  if (repeat === 'weekly') {
+    const [y, m, d] = day.split('-').map(Number)
+    return `每周${'日一二三四五六'[new Date(y, m - 1, d).getDay()]}`
+  }
+  if (repeat === 'monthly') return `每月${Number(day.slice(8, 10))}日`
+  return '不重复'
+}
+
+/** 空标记集合：结束日期日历不需要小蓝点 */
+const NO_MARKED_DAYS: Set<string> = new Set()
+
+/** 添加行「重复」浮层的四个档位；每周/每月按当前所选日期显示具体星期/几号 */
+function repeatOptions(day: string): { value: ScheduleRepeat; label: string }[] {
+  return [
+    { value: 'none', label: '不重复' },
+    { value: 'daily', label: '每天' },
+    { value: 'weekly', label: repeatLabel('weekly', day) },
+    { value: 'monthly', label: repeatLabel('monthly', day) }
+  ]
 }
 
 /** 网络快照（收起态 US-005，与主进程 statusStore 保持一致；独立声明避免跨 tsconfig project 引用） */
@@ -613,6 +643,12 @@ function TodoPanel({
   const [addDay, setAddDay] = useState<string>(() => localDayKey())
   const [dayPop, setDayPop] = useState(false)
   const dayPopRef = useRef<HTMLDivElement>(null)
+  // 添加时可选重复规则与结束日期（SPEC-repeat-schedule）；结束日期默认不限
+  const [repeat, setRepeat] = useState<ScheduleRepeat>('none')
+  const [repeatUntil, setRepeatUntil] = useState<string | null>(null)
+  const [repeatPop, setRepeatPop] = useState(false)
+  const [repeatUntilOpen, setRepeatUntilOpen] = useState(false)
+  const repeatPopRef = useRef<HTMLDivElement>(null)
   // 清除已完成：两段式确认（SPEC-clear-completed-todos）。第一次点只变文案，再点才清
   const [confirmClearDone, setConfirmClearDone] = useState(false)
 
@@ -662,6 +698,26 @@ function TodoPanel({
     }
   }, [dayPop])
 
+  // 重复浮层：点外面或按 Esc 收起
+  useEffect(() => {
+    if (!repeatPop) return
+    const onDown = (e: MouseEvent): void => {
+      if (!repeatPopRef.current?.contains(e.target as Node)) {
+        const btn = (e.target as Element).closest?.('.todo-repeat-btn')
+        if (!btn) setRepeatPop(false)
+      }
+    }
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') setRepeatPop(false)
+    }
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [repeatPop])
+
   // 只取今天（本地日期）的日程：明天的、昨天的一律不进来
   const today = localDayKey()
   const todayItems = items.filter((it) => it.day === today)
@@ -675,7 +731,8 @@ function TodoPanel({
   const todoSorted = [...todos].sort((a, b) => Number(a.done) - Number(b.done))
   // 「清除已完成」统计本页所有已完成项：独立待办 + 今天的日程（2026-11-30 用户定）
   const doneTodoCount = todos.filter((t) => t.done).length
-  const doneSchedCount = todayItems.filter((it) => it.done).length
+  // 重复日程不参与「清除已完成」（明天还要用），计数也排除（SPEC-repeat-schedule）
+  const doneSchedCount = todayItems.filter((it) => it.done && it.repeat === 'none').length
   const clearDoneCount = doneTodoCount + doneSchedCount
 
   // 完成度统计上抛给面板头（右上角「n/m 已完成」）：待办 + 今天的日程一起算
@@ -700,12 +757,14 @@ function TodoPanel({
     setTimePop(false)
     // 存为所选日期的日程（默认今天）：今天在待办页与日程页都能看到，
     // 选明天就只进日历，待办页列表仍只列今天（2026-11-24 用户要求）
-    setItems(await window.island.scheduleAdd(text, t || null, day))
+    setItems(
+      await window.island.scheduleAdd(text, t || null, day, repeat, repeat === 'none' ? null : repeatUntil)
+    )
     // 加完保持输入框焦点，方便连着录几条
     draftInputRef.current?.focus()
     // 新条目在列表尾部，列表超长时会滚出可视区——滚到底让用户看见它加上了（US-037）
     requestAnimationFrame(() => todoListRef.current?.scrollTo({ top: todoListRef.current.scrollHeight }))
-  }, [draft, time, addDay])
+  }, [draft, time, addDay, repeat, repeatUntil])
 
   const toggle = useCallback(
     async (t: Todo) => {
@@ -800,7 +859,11 @@ function TodoPanel({
             title={addDay === today ? '加到今天，点击换一天' : `将加到 ${addDayLabel}，点击换一天`}
             aria-label={`选择日期：${addDayLabel}`}
             aria-expanded={dayPop}
-            onClick={() => setDayPop((v) => !v)}
+            onClick={() => {
+              setDayPop((v) => !v)
+              setRepeatPop(false)
+              setRepeatUntilOpen(false)
+            }}
           >
             {addDayLabel}
           </button>
@@ -812,8 +875,108 @@ function TodoPanel({
                 onSelect={(d) => {
                   setAddDay(d)
                   setDayPop(false)
+                  // 换了开始日期后，结束日期不能早于它
+                  if (repeatUntil !== null && repeatUntil < d) setRepeatUntil(null)
                 }}
               />
+            </div>
+          )}
+        </div>
+        {/* 重复按钮：不重复 / 每天 / 每周 X / 每月 N 日，可选结束日期（SPEC-repeat-schedule） */}
+        <div className="todo-repeat-wrap">
+          <button
+            type="button"
+            className={`todo-day-btn todo-repeat-btn ${repeat !== 'none' ? 'picked' : ''} ${repeatPop ? 'open' : ''}`}
+            title={
+              repeat === 'none'
+                ? '设置重复'
+                : `重复：${repeatLabel(repeat, addDay)}${repeatUntil ? `，到 ${repeatUntil}` : ''}`
+            }
+            aria-label={repeat === 'none' ? '设置重复' : `重复：${repeatLabel(repeat, addDay)}`}
+            aria-expanded={repeatPop}
+            onClick={() => {
+              setRepeatPop((v) => !v)
+              setDayPop(false)
+              setRepeatUntilOpen(false)
+            }}
+          >
+            {repeat === 'none' ? '重复' : repeatLabel(repeat, addDay)}
+          </button>
+          {repeatPop && (
+            <div className="todo-repeat-pop" ref={repeatPopRef}>
+              {repeatUntilOpen ? (
+                <>
+                  <div className="repeat-pop-head">
+                    <span>结束日期</span>
+                    <button
+                      type="button"
+                      className="repeat-pop-clear"
+                      onClick={() => {
+                        setRepeatUntil(null)
+                        setRepeatUntilOpen(false)
+                      }}
+                    >
+                      不限
+                    </button>
+                    <button
+                      type="button"
+                      className="repeat-pop-clear"
+                      onClick={() => setRepeatUntilOpen(false)}
+                    >
+                      返回
+                    </button>
+                  </div>
+                  <MonthCalendar
+                    selected={repeatUntil ?? addDay}
+                    markedDays={NO_MARKED_DAYS}
+                    onSelect={(d) => {
+                      setRepeatUntil(d)
+                      setRepeatUntilOpen(false)
+                    }}
+                  />
+                </>
+              ) : (
+                <>
+                  <div className="repeat-pop-head">
+                    <span>重复</span>
+                  </div>
+                  <div className="repeat-pop-grid">
+                    {repeatOptions(addDay).map((o) => (
+                      <button
+                        key={o.value}
+                        type="button"
+                        data-repeat-opt={o.value}
+                        className={`repeat-opt ${repeat === o.value ? 'on' : ''}`}
+                        aria-pressed={repeat === o.value}
+                        onClick={() => {
+                          setRepeat(o.value)
+                          if (o.value === 'none') {
+                            setRepeatUntil(null)
+                            setRepeatUntilOpen(false)
+                          }
+                        }}
+                      >
+                        {o.label}
+                      </button>
+                    ))}
+                  </div>
+                  {repeat !== 'none' && (
+                    <div className="repeat-pop-until">
+                      <span>结束</span>
+                      <button
+                        type="button"
+                        className="repeat-until-btn"
+                        data-repeat-until
+                        onClick={() => setRepeatUntilOpen(true)}
+                      >
+                        {repeatUntil
+                          ? `${Number(repeatUntil.slice(5, 7))}月${Number(repeatUntil.slice(8, 10))}日`
+                          : '不限'}
+                      </button>
+                    </div>
+                  )}
+                </>
+              )}
             </div>
           )}
         </div>
@@ -907,6 +1070,7 @@ function TodoPanel({
             {it.time && (
               <span className={`sched-badge ${!it.done && it.time <= hm ? 'sched-past' : ''}`}>{it.time}</span>
             )}
+            {it.repeat !== 'none' && <span className="sched-repeat">{repeatLabel(it.repeat, it.day)}</span>}
             {editingSchedId === it.id ? (
               <input
                 className="todo-edit"
@@ -2683,6 +2847,7 @@ function SchedulePanel({ refreshTick }: { refreshTick: number }): React.JSX.Elem
                   </span>
                 )}
                 {!it.time && !it.done && it.day < todayKey && <span className="sched-badge sched-past">逾期</span>}
+                {it.repeat !== 'none' && <span className="sched-repeat">{repeatLabel(it.repeat, it.day)}</span>}
                 {editingSchedId === it.id ? (
                   <input
                     className="todo-edit"

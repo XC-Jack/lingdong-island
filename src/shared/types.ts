@@ -564,6 +564,15 @@ export type ClockFormat = 'time' | 'date' | 'dateWeek'
 export const CLOCK_FORMATS: ClockFormat[] = ['time', 'date', 'dateWeek']
 
 /**
+ * 日程重复规则（SPEC-repeat-schedule，2026-11-30）。
+ * daily=每天；weekly=每周同一天；monthly=每月同一号（目标月没有这一天时取月末）。
+ * none=不重复。旧数据缺失按 none。
+ * ⚠️ 已落盘的值不能改名。
+ */
+export type ScheduleRepeat = 'none' | 'daily' | 'weekly' | 'monthly'
+export const SCHEDULE_REPEATS: ScheduleRepeat[] = ['none', 'daily', 'weekly', 'monthly']
+
+/**
  * 日程重复提醒间隔（分钟，SPEC-schedule-repeat-remind）：
  * 0 = 只到点提醒一次；其余 = 未完成时每隔这么多分钟补提醒。默认 10。
  */
