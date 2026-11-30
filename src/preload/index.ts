@@ -40,6 +40,8 @@ export interface NotifyItem {
 export interface NotifyListResult {
   items: NotifyItem[]
   unread: number
+  /** 通知总开关是否打开（false 时 items 恒为空、未读为 0、不弹横幅） */
+  enabled: boolean
   /**
    * 已读水位：`item.order > lastOrder` 即未读。
    * 渲染层用它给未读条目画蓝点（美化-04），只读，不改语义。
@@ -629,10 +631,6 @@ const api = {
   notifyClearAll(): Promise<NotifyListResult> {
     return ipcRenderer.invoke('notify:clear-all')
   },
-  /** 通知免打扰（SPEC-notify-filter）：可过滤的应用名（当前读到的 + 已配置的，去重排序） */
-  notifyApps(): Promise<{ id: string; label: string }[]> {
-    return ipcRenderer.invoke('notify:apps')
-  },
   /** 尝试打开通知来源：优先 launch 深链直达界面，映射不到兜底打开 Windows 通知设置 */
   notifyOpenSource(appName: string, launch: string | null): Promise<boolean> {
     return ipcRenderer.invoke('notify:open-source', appName, launch)
@@ -823,8 +821,8 @@ export interface PrefsShape {
    * 放在顶层而不是 pagesCustom：设置窗口写页面顺序时会整体替换 pagesCustom。
    */
   widgetSizes?: WidgetSizes
-  /** 通知免打扰应用短名（SPEC-notify-filter）；缺失/空 = 不过滤 */
-  notifyMutedApps?: string[]
+  /** 通知是否进岛（SPEC-preview-feedback-2）；缺失/true = 进岛，false = 全部不进岛 */
+  notifyInIsland?: boolean
 }
 
 /** 设置组件全局快捷键的结果（SPEC-page-shortcuts） */

@@ -2992,32 +2992,31 @@ body {
   color: var(--accent-soft);
 }
 
+/* 整行可点：标签 + 当前值；之前只有右值一小块能点，用户以为点不开 */
 .repeat-pop-until {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding-top: 7px;
-  font-size: 11.5px;
-  color: var(--ink-3);
-}
-
-.repeat-until-btn {
-  margin-left: auto;
+  width: 100%;
+  margin-top: 7px;
   padding: 2px 4px;
   border: 0;
+  border-radius: 8px;
   background: none;
-  color: var(--accent-soft);
   font-family: inherit;
   font-size: 11.5px;
+  color: var(--ink-3);
   cursor: pointer;
+  text-align: left;
 }
 
-/* 重复语义说明：到日子出现在今天列表，只有设了时间才会到点提醒 */
-.repeat-pop-hint {
-  padding-top: 5px;
-  font-size: 10.5px;
-  line-height: 1.35;
-  color: var(--ink-3);
+.repeat-pop-until:hover {
+  background: color-mix(in srgb, var(--ink-1) 6%, transparent);
+}
+
+.repeat-until-value {
+  margin-left: auto;
+  color: var(--accent-soft);
 }
 
 .todo-repeat-pop .cal {
@@ -3237,6 +3236,9 @@ body {
 .shelf-drop {
   flex: 0 1 auto;
   max-width: 100%;
+  /* 大图标视图内容比容器高 1px 时 Windows 会画原生滚动条（用户 2026-11-30 截图反馈）；
+     列表视图的滚动由 .shelf-list 自己负责，这里不需要可见滚动条 */
+  scrollbar-width: none;
   /* 无边框：整个面板就是存放区，拖进岛内任意位置都能放下；高度随内容，超出面板上限内滚动 */
   display: flex;
   align-items: flex-start;
@@ -3260,6 +3262,10 @@ body {
    93 = 大图标网格的布局高度（实测屏高 70 ÷ 0.75）；行数少时留白，多了在框内滚动。 */
 .shelf-drop.list .shelf-list {
   height: 93px;
+}
+
+.shelf-drop::-webkit-scrollbar {
+  display: none;
 }
 
 .shelf-drop.over {

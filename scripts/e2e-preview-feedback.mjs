@@ -1,10 +1,11 @@
-// e2e-preview-feedback.mjs：SPEC-preview-feedback-1 验证
+// e2e-preview-feedback.mjs：SPEC-preview-feedback-1 / -2 验证
 //
-// 覆盖（用户 2026-11-30 预览反馈第一轮）：
-//   P1 重复浮层「结束日期」月历完整落在窗口内（下沿 <= innerHeight），并有语义说明
+// 覆盖（用户 2026-11-30 预览反馈第一轮 + 第二轮）：
+//   P1 重复浮层：不再有说明小字；整行「结束日期」都可点，月历完整落在窗口内
 //   P2 待办列表滚轮一次一行（不再按原生 delta≈100 跳过好几行）
 //   P3 置物架大图标横条滚轮 / 两侧箭头一次一个图标
-//   P4 通知免打扰列表显示可读应用名与有信息量的副标题
+//   P4 设置里只剩一个「通知进岛」总开关，不再按应用分行
+//   P5 置物架容器不再画原生竖向滚动条（scrollbar-width:none，无滚动条占宽）
 //
 // 用法：node scripts/e2e-preview-feedback.mjs（自动启动 electron，CDP 端口 9371）
 // 数据全部落在 isolate-userdata 隔离目录；prefs/todos/schedule/shelf 跑完原样还原。
@@ -187,18 +188,28 @@ const main = async () => {
     await settle(ws, `1`, 250)
     const p1text = await cdp(
       ws,
-      `(()=>({
-        untilLabel: [...document.querySelectorAll('.repeat-pop-until span')].map(e=>e.textContent).join(''),
-        hint: document.querySelector('.repeat-pop-hint')?.textContent ?? null,
-        title: document.querySelector('[data-repeat-until]')?.getAttribute('title') ?? null
-      }))()`
+      `(()=>{
+        const row=document.querySelector('[data-repeat-until]');
+        const box=row?.getBoundingClientRect();
+        const parent=row?.parentElement?.getBoundingClientRect();
+        return {
+          untilLabel: [...document.querySelectorAll('.repeat-pop-until span')].map(e=>e.textContent).join(''),
+          hint: document.querySelector('.repeat-pop-hint')?.textContent ?? null,
+          tag: row?.tagName ?? null,
+          widthRatio: box && parent ? box.width / parent.width : null,
+          title: row?.getAttribute('title') ?? null
+        };
+      })()`
     )
     console.log('[P1] 文案:', JSON.stringify(p1text))
     assert(String(p1text.untilLabel).includes('结束日期'), '行标签应为「结束日期」')
-    assert(String(p1text.hint).includes('设了时间才会到点提醒'), '应有重复语义说明')
+    assert(p1text.hint === null, '重复浮层不应再有说明小字，实际 ' + JSON.stringify(p1text.hint))
+    assert(p1text.tag === 'BUTTON', '「结束日期」整行应是按钮，实际 ' + p1text.tag)
+    assert(p1text.widthRatio > 0.95, '按钮应铺满整行，实际宽度占比 ' + p1text.widthRatio)
     assert(String(p1text.title).includes('不限则一直重复'), '结束日期按钮应有说明 tooltip')
 
-    await cdp(ws, `document.querySelector('[data-repeat-until]').click(); 1`)
+    // 点行内文字（不是按钮边缘）也应打开日历——验证整行可点
+    await cdp(ws, `document.querySelector('.repeat-pop-until span').click(); 1`)
     const p1 = await settle(
       ws,
       `(()=>{
@@ -305,46 +316,63 @@ const main = async () => {
       `箭头一次也应只滚一格：left=${p3b.left} cellW=${p3.cellW}`
     )
 
-    // ---------- P4：通知免打扰列表的应用名与副标题 ----------
-    const fakeGuid = '{D4E5734A-0E01-447D-B3BD-484C423DF464}'
-    await cdp(
-      ws,
-      `window.island.prefsSet({ notifyMutedApps: ['SecurityCenter','ScreenSketch_8wekyb3d8bbwe',${JSON.stringify(fakeGuid)}] })`
-    )
+    // ---------- P4：通知只有一个总开关，不再按应用分行 ----------
     await cdp(ws, `window.island.openSettings('general'); 1`)
     const settingsWs = await connect('settings.html')
     await waitFor(
-      async () =>
-        (await cdp(settingsWs, `document.querySelectorAll('[data-muted-app]').length >= 3`)) === true,
-      '设置页出现免打扰开关'
+      async () => (await cdp(settingsWs, `!!document.querySelector('[data-notify-in-island]')`)) === true,
+      '设置页出现通知总开关'
     )
     const p4 = await cdp(
       settingsWs,
       `(()=>{
-        const rows=[...document.querySelectorAll('[data-muted-app]')].map(sw=>{
-          const row=sw.closest('.set-row');
-          return {
-            id: sw.getAttribute('data-muted-app'),
-            label: row?.querySelector('.set-label')?.textContent ?? null,
-            hint: row?.querySelector('.set-hint')?.textContent ?? null
-          };
-        });
-        const card=[...document.querySelectorAll('.set-card')].find(c=>c.querySelector('.pet-set-head')?.textContent?.includes('通知免打扰'));
-        return { rows, intro: card?.querySelector('.set-note')?.textContent ?? null };
+        const card=[...document.querySelectorAll('.set-card')].find(c=>c.querySelector('[data-notify-in-island]'));
+        return {
+          switchCount: document.querySelectorAll('[data-notify-in-island]').length,
+          perAppRows: document.querySelectorAll('[data-muted-app]').length,
+          title: card?.querySelector('.pet-set-head')?.textContent ?? null,
+          label: card?.querySelector('.set-label')?.textContent ?? null,
+          note: card?.querySelector('.set-note')?.textContent ?? null,
+          checked: card?.querySelector('[data-notify-in-island]')?.getAttribute('aria-checked') ?? null
+        };
       })()`
     )
-    console.log('[P4] 免打扰列表:', JSON.stringify(p4))
-    const labelOf = (id) => p4.rows.find((r) => r.id === id)?.label
-    assert(labelOf('SecurityCenter') === 'Windows 安全中心', 'SecurityCenter 应显示 Windows 安全中心')
-    assert(labelOf('ScreenSketch_8wekyb3d8bbwe') === '截图工具', 'UWP 包名应显示截图工具')
-    assert(labelOf(fakeGuid) === '未知应用', 'GUID 应显示未知应用')
-    assert(
-      String(p4.intro).includes('系统通知中心不受影响'),
-      '卡片说明应讲清免打扰只影响进岛，实际 ' + p4.intro
+    console.log('[P4] 通知设置:', JSON.stringify(p4))
+    assert(p4.switchCount === 1, '应只有一个通知总开关，实际 ' + p4.switchCount)
+    assert(p4.perAppRows === 0, '不应再按应用分行，实际 ' + p4.perAppRows + ' 行')
+    assert(String(p4.title).includes('通知'), '卡片标题应为「通知」，实际 ' + p4.title)
+    assert(String(p4.label).includes('通知进岛'), '开关标签应为「通知进岛」，实际 ' + p4.label)
+    assert(String(p4.note).includes('系统通知中心不受影响'), '说明应讲清只影响进岛，实际 ' + p4.note)
+    assert(p4.checked === 'true', '总开关默认应为开，实际 ' + p4.checked)
+
+    // 关掉后通知列表为空；再打开恢复
+    await cdp(settingsWs, `document.querySelector('[data-notify-in-island]').click(); 1`)
+    await sleep(400)
+    const p4off = await cdp(ws, `window.island.notifyList()`)
+    assert(p4off.enabled === false && (p4off.items ?? []).length === 0, '关掉后通知列表应为空')
+    await cdp(ws, `window.island.prefsSet({ notifyInIsland: true }); 1`)
+    await sleep(300)
+    const p4on = await cdp(ws, `window.island.notifyList()`)
+    assert(p4on.enabled === true, '重新打开后通知应恢复进岛')
+
+    // ---------- P5：置物架不画原生竖向滚动条 ----------
+    await openPage(ws, 1)
+    const p5 = await settle(
+      ws,
+      `(()=>{
+        const el=document.querySelector('.shelf-drop');
+        const cs=getComputedStyle(el);
+        return {
+          scrollbarWidth: cs.scrollbarWidth,
+          gutterW: el.offsetWidth - el.clientWidth,
+          scrollable: el.scrollHeight - el.clientHeight
+        };
+      })()`,
+      400
     )
-    const hintOf = (id) => p4.rows.find((r) => r.id === id)?.hint
-    assert(String(hintOf('SecurityCenter')).includes('已免打扰'), '已勾选应用副标题应说明已免打扰')
-    assert(!String(hintOf('SecurityCenter')).includes('通知正常显示'), '副标题不应再是无信息量的「通知正常显示」')
+    console.log('[P5] 置物架滚动条:', JSON.stringify(p5))
+    assert(p5.scrollbarWidth === 'none', '置物架容器不应显示滚动条，实际 scrollbar-width=' + p5.scrollbarWidth)
+    assert(p5.gutterW < 1, '滚动条不应占宽，实际 ' + p5.gutterW + 'px')
 
     console.log('E2E PREVIEW-FEEDBACK PASS')
   } finally {

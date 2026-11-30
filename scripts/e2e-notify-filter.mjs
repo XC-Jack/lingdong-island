@@ -1,13 +1,13 @@
-// e2e-notify-filter.mjs：SPEC-notify-filter 验证
+// e2e-notify-filter.mjs：通知总开关（原 SPEC-notify-filter，2026-11-30 按预览反馈改成全局开关）
 //
 // 覆盖：
-//   N1 notify:apps 含已配置项（即使当前没读到它的通知），去重排序
-//   N2 设置 → 常规出现「通知免打扰」卡片，已配置应用开关为开
-//   N3 点开关写 prefs.json；再点取消
-//   N4 被过滤应用不出现在 notify:list；未过滤应用保留
+//   N1 默认开着：notify:list.enabled=true
+//   N2 设置 → 常规 →「通知」卡片有「通知进岛」开关，说明讲清只影响进岛
+//   N3 关掉后 notify:list / notify:refresh 都 enabled=false、items 为空、unread=0
+//   N4 再打开恢复；偏好落盘 prefs.json.notifyInIsland
 //
 // 用法：node scripts/e2e-notify-filter.mjs（自动启动 electron，CDP 端口 9321）
-// 会临时改写隔离库里的 prefs.json，结束时恢复。
+// 会临时改写隔离库里的 prefs.json / todos.json / schedule.json，结束时恢复。
 import { spawn } from './isolate-userdata.mjs'
 import { writeFileSync, readFileSync, existsSync, unlinkSync } from 'node:fs'
 import { join } from 'node:path'
@@ -95,7 +95,7 @@ const main = async () => {
     existsSync(f) ? readFileSync(f, 'utf8') : null
   ])
   for (const f of [PREFS_JSON, SCHEDULE_JSON, TODOS_JSON]) if (existsSync(f)) unlinkSync(f)
-  writeFileSync(PREFS_JSON, JSON.stringify({ notifyMutedApps: ['QQ'] }, null, 2), 'utf8')
+  writeFileSync(PREFS_JSON, '{}\n', 'utf8')
   writeFileSync(TODOS_JSON, JSON.stringify({ todos: [] }, null, 2), 'utf8')
   writeFileSync(SCHEDULE_JSON, JSON.stringify({ items: [] }, null, 2), 'utf8')
 
@@ -124,95 +124,69 @@ const main = async () => {
     const islandWs = await connect()
     await sleep(1200)
 
-    // —— N1 notify:apps：{id,label}，已配置项保留、按可读名排序 ——
-    const apps = await cdp(islandWs, `window.island.notifyApps()`)
-    assert(Array.isArray(apps), 'N1 notify:apps 应返回数组')
-    assert(
-      apps.every((a) => a && typeof a.id === 'string' && typeof a.label === 'string'),
-      'N1 每项应为 {id,label}，实际 ' + JSON.stringify(apps)
-    )
-    const qq = apps.find((a) => a.id === 'QQ')
-    assert(qq, 'N1 已配置的 QQ 应出现在可选列表，实际 ' + JSON.stringify(apps))
-    assert(qq.label === 'QQ', 'N1 QQ 的可读名应为 QQ，实际 ' + qq.label)
-    const sorted = [...apps].sort(
-      (a, b) => a.label.localeCompare(b.label, 'zh-Hans-CN') || a.id.localeCompare(b.id, 'zh-Hans-CN')
-    )
-    assert(JSON.stringify(apps) === JSON.stringify(sorted), 'N1 应用列表应按可读名排序')
-
-    // N1b 可读名映射：已知系统应用 / UWP 包名 / 认不出的 GUID（SPEC-preview-feedback-1）
-    const fakeGuid = '{D4E5734A-0E01-447D-B3BD-484C423DF464}'
-    await cdp(
-      islandWs,
-      `window.island.prefsSet({ notifyMutedApps: ['QQ','SecurityCenter','ScreenSketch_8wekyb3d8bbwe',${JSON.stringify(fakeGuid)}] })`
-    )
-    await sleep(300)
-    const apps2 = await cdp(islandWs, `window.island.notifyApps()`)
-    const labelOf = (id) => apps2.find((a) => a.id === id)?.label
-    assert(labelOf('SecurityCenter') === 'Windows 安全中心', 'N1b SecurityCenter 应映射为 Windows 安全中心，实际 ' + labelOf('SecurityCenter'))
-    assert(labelOf('ScreenSketch_8wekyb3d8bbwe') === '截图工具', 'N1b UWP 包名应映射为截图工具，实际 ' + labelOf('ScreenSketch_8wekyb3d8bbwe'))
-    assert(labelOf(fakeGuid) === '未知应用', 'N1b GUID 应显示未知应用，实际 ' + labelOf(fakeGuid))
-    console.log('[1] N1/N1b 通过：可选应用带可读名、排序与兜底正确')
+    // —— N1 默认开着 ——
+    const before = await cdp(islandWs, `window.island.notifyList()`)
+    assert(before && before.enabled === true, 'N1 默认应 enabled=true，实际 ' + JSON.stringify(before?.enabled))
+    console.log('[1] N1 通过：默认通知进岛')
 
     // —— N2 设置卡片 ——
     await cdp(islandWs, `window.island.openSettings('general'); 1`)
     const settingsWs = await connect('settings.html')
     await waitFor(
-      async () =>
-        (await cdp(settingsWs, `!!document.querySelector('[data-muted-app="QQ"]')`)) === true,
-      'N2 设置页出现 QQ 开关'
+      async () => (await cdp(settingsWs, `!!document.querySelector('[data-notify-in-island]')`)) === true,
+      'N2 设置页出现通知开关'
     )
-    const checked = await cdp(
+    const card = await cdp(
       settingsWs,
-      `document.querySelector('[data-muted-app="QQ"]').getAttribute('aria-checked')`
+      `(()=>{
+        const card=[...document.querySelectorAll('.set-card')].find(c=>c.querySelector('[data-notify-in-island]'));
+        return {
+          title: card?.querySelector('.pet-set-head')?.textContent ?? null,
+          note: card?.querySelector('.set-note')?.textContent ?? null,
+          label: card?.querySelector('.set-label')?.textContent ?? null,
+          hint: card?.querySelector('.set-hint')?.textContent ?? null,
+          checked: card?.querySelector('[data-notify-in-island]')?.getAttribute('aria-checked') ?? null
+        };
+      })()`
     )
-    assert(checked === 'true', 'N2 已配置的 QQ 开关应为开，实际 ' + checked)
-    console.log('[2] N2 通过：免打扰卡片显示已配置应用且开关为开')
+    console.log('[2] N2 设置卡片:', JSON.stringify(card))
+    assert(String(card.title).includes('通知'), '卡片标题应为「通知」')
+    assert(String(card.note).includes('系统通知中心不受影响'), '说明应讲清系统通知中心不受影响')
+    assert(String(card.label).includes('通知进岛'), '应只有一个「通知进岛」开关')
+    assert(card.checked === 'true', 'N2 默认开关应为开，实际 ' + card.checked)
 
-    // —— N3 点开关写偏好 / 取消 ——
-    await cdp(settingsWs, `document.querySelector('[data-muted-app="QQ"]').click(); 1`)
+    // —— N3 关掉：列表空、未读 0、刷新也空 ——
+    await cdp(settingsWs, `document.querySelector('[data-notify-in-island]').click(); 1`)
     await sleep(500)
     let prefs = readPrefs()
-    assert(
-      !(prefs.notifyMutedApps ?? []).includes('QQ'),
-      'N3 取消勾选后 QQ 应移出，实际 ' + JSON.stringify(prefs.notifyMutedApps)
-    )
-    // 取消后不再配置：若当前没有 QQ 的通知，这一行会从列表里消失（避免塞一个已不存在的应用）
-    await sleep(300)
-    const stillShown = await cdp(settingsWs, `!!document.querySelector('[data-muted-app="QQ"]')`)
-    if (!stillShown) {
-      await cdp(islandWs, `window.island.prefsSet({ notifyMutedApps: ['QQ'] })`)
-      await waitFor(
-        async () =>
-          (await cdp(settingsWs, `!!document.querySelector('[data-muted-app="QQ"]')`)) === true,
-        'N3 重新配置后 QQ 回到列表'
-      )
-    }
-    const backOn = await cdp(
+    assert(prefs.notifyInIsland === false, 'N3 应写入 notifyInIsland=false，实际 ' + JSON.stringify(prefs.notifyInIsland))
+    const off = await cdp(islandWs, `window.island.notifyList()`)
+    console.log('[3] N3 关闭后:', JSON.stringify({ enabled: off.enabled, items: off.items?.length, unread: off.unread }))
+    assert(off.enabled === false, 'N3 关闭后 enabled 应为 false')
+    assert((off.items ?? []).length === 0, 'N3 关闭后列表应为空')
+    assert(off.unread === 0, 'N3 关闭后未读应为 0')
+    const offRefresh = await cdp(islandWs, `window.island.notifyRefresh()`)
+    assert(offRefresh.enabled === false && (offRefresh.items ?? []).length === 0, 'N3 notifyRefresh 也应返回空')
+    const hintOff = await cdp(
       settingsWs,
-      `document.querySelector('[data-muted-app="QQ"]').getAttribute('aria-checked')`
+      `document.querySelector('[data-notify-in-island]').closest('.set-row').querySelector('.set-hint')?.textContent ?? null`
     )
-    assert(backOn === 'true', 'N3 重新配置后开关应为开，实际 ' + backOn)
-    console.log('[3] N3 通过：开关写偏好，重新配置后回显为开')
+    assert(String(hintOff).includes('关：通知不进岛'), '关闭后副标题应为「关：通知不进岛」，实际 ' + hintOff)
 
-    // —— N4 列表过滤 ——
-    // 取一个当前真实存在的应用（若有），勾上后列表里不应再出现它
-    const listBefore = await cdp(islandWs, `window.island.notifyList()`)
-    const sample = (listBefore.items ?? []).find((i) => i.app !== 'QQ')
-    if (sample) {
-      const app = sample.app
-      await cdp(islandWs, `window.island.prefsSet({ notifyMutedApps: ['QQ', ${JSON.stringify(app)}] })`)
-      await sleep(300)
-      const listAfter = await cdp(islandWs, `window.island.notifyList()`)
-      const leaked = (listAfter.items ?? []).filter((i) => i.app === app)
-      assert(leaked.length === 0, `N4 勾选 ${app} 后列表仍出现该应用 ${leaked.length} 条`)
-      // 其它应用不受影响（同一条过滤前列表里除该应用外的条数应保留至少这么多）
-      const othersBefore = (listBefore.items ?? []).filter((i) => i.app !== app && i.app !== 'QQ').length
-      const othersAfter = (listAfter.items ?? []).filter((i) => i.app !== app && i.app !== 'QQ').length
-      assert(othersAfter === othersBefore, `N4 其它应用条数应不变：${othersBefore} → ${othersAfter}`)
-      console.log(`[4] N4 通过：勾选 ${app} 后列表过滤且其它应用不受影响`)
-    } else {
-      console.log('[4] N4 跳过：当前通知库没有可用的真实应用样本')
-    }
+    // —— N4 再打开恢复 ——
+    await cdp(islandWs, `window.island.prefsSet({ notifyInIsland: true })`)
+    await sleep(300)
+    const on = await cdp(islandWs, `window.island.notifyList()`)
+    assert(on.enabled === true, 'N4 重新打开后 enabled 应为 true')
+    prefs = readPrefs()
+    assert(prefs.notifyInIsland === true, 'N4 偏好应记 true')
+    await waitFor(
+      async () =>
+        (await cdp(settingsWs, `document.querySelector('[data-notify-in-island]')?.getAttribute('aria-checked')`)) ===
+        'true',
+      'N4 设置开关回到开'
+    )
+    console.log('[4] N4 通过：重新打开后恢复进岛，开关回显为开')
 
     console.log('E2E NOTIFY-FILTER PASS')
   } finally {

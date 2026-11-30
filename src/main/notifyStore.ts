@@ -249,12 +249,12 @@ async function refresh(): Promise<NotifyItem[]> {
     const prevIds = new Set(prev.map((i) => i.id))
     const mark = readMark()
     const hidden = readHidden()
-    const muted = new Set(getPrefs().notifyMutedApps ?? [])
+    const enabled = notificationsEnabled()
     for (const it of [...cached].reverse()) {
       // 旧→新顺序遍历，最新一条最后发（多条并发到达时渲染层显示最后一条）
       if (prevIds.has(it.id) || bannerSent.has(it.id)) continue
-      // 免打扰应用（SPEC-notify-filter）：不弹横幅，但记账防「取消过滤后旧通知补弹」
-      if (muted.has(it.app)) {
+      // 通知总开关关闭时不弹横幅，但记账防「重新打开后旧通知补弹」（SPEC-preview-feedback-2）
+      if (!enabled) {
         bannerSent.add(it.id)
         continue
       }
@@ -294,7 +294,8 @@ function onIconResolved(): void {
       sendToIsland('island:notify-icons-updated', {
         items: visibleItems(),
         unread: unreadCount(),
-        lastOrder: readMark()
+        lastOrder: readMark(),
+        enabled: notificationsEnabled()
       })
     })
   }, 200)
@@ -348,24 +349,24 @@ function writeMark(lastOrder: number): void {
 }
 
 /**
- * 通知列表的可见性（SPEC-notify-filter）。
+ * 通知列表的可见性（SPEC-notify-filter，SPEC-preview-feedback-2 起只按清空水位过滤）。
  *
  * 纯函数：供 `scripts/verify-notify-filter.mjs` 从源码抽取执行。
- * - `hiddenUntil`：被「清空」的通知不再显示；
- * - `mutedApps`：免打扰应用不进岛（按 `app` 精确匹配，区分大小写）。
+ * 「通知进岛」总开关不在这里判：它直接让 visibleItems() 返回空列表。
  */
-export function filterNotifyItems(
-  list: NotifyItem[],
-  hiddenUntil: number,
-  mutedApps: string[]
-): NotifyItem[] {
-  const muted = new Set(mutedApps)
-  return list.filter((i) => i.order > hiddenUntil && !muted.has(i.app))
+export function filterNotifyItems(list: NotifyItem[], hiddenUntil: number): NotifyItem[] {
+  return list.filter((i) => i.order > hiddenUntil)
 }
 
-/** 列表可见性：清空水位 + 免打扰应用过滤 */
+/** 通知总开关：prefs 缺失 = 进岛；显式 false = 全部不进岛 */
+function notificationsEnabled(): boolean {
+  return getPrefs().notifyInIsland !== false
+}
+
+/** 列表可见性：总开关 + 清空水位 */
 function visibleItems(): NotifyItem[] {
-  return filterNotifyItems(cached, readHidden(), getPrefs().notifyMutedApps ?? [])
+  if (!notificationsEnabled()) return []
+  return filterNotifyItems(cached, readHidden())
 }
 
 export function unreadCount(): number {
@@ -462,37 +463,19 @@ export function setupNotifyStore(): void {
 
   // lastOrder = 已读水位：渲染层用它判断「这一条是不是未读」（order > lastOrder 即未读），
   // 用来给未读条目画蓝点（美化-04）。只读暴露，读到什么就是什么。
-  ipcMain.handle('notify:list', () => ({ items: visibleItems(), unread: unreadCount(), lastOrder: readMark() }))
+  ipcMain.handle('notify:list', () => ({ items: visibleItems(), unread: unreadCount(), lastOrder: readMark(), enabled: notificationsEnabled() }))
   ipcMain.handle('notify:mark-read', () => {
     markAllRead()
     return unreadCount()
   })
   ipcMain.handle('notify:refresh', () =>
-    refresh().then(() => ({ items: visibleItems(), unread: unreadCount(), lastOrder: readMark() }))
+    refresh().then(() => ({ items: visibleItems(), unread: unreadCount(), lastOrder: readMark(), enabled: notificationsEnabled() }))
   )
   ipcMain.handle('notify:clear-all', () => {
     clearAll()
-    return { items: visibleItems(), unread: unreadCount(), lastOrder: readMark() }
+    return { items: visibleItems(), unread: unreadCount(), lastOrder: readMark(), enabled: notificationsEnabled() }
   })
   ipcMain.handle('notify:open-source', (_e, appName: string, launch: string | null) => openSource(appName, launch))
-  // 设置页「通知免打扰」可选的应用：当前读到的 + 已配置的（已配置但暂时没消息也保留）。
-  // id 是原始短名（写入偏好、精确匹配用），label 是给人看的名字（SPEC-preview-feedback-1）。
-  ipcMain.handle('notify:apps', (): { id: string; label: string }[] => {
-    const map = new Map<string, string>()
-    for (const it of cached) {
-      if (it.app) map.set(it.app, it.appLabel || friendlyAppName(it.app, it.app))
-    }
-    for (const a of getPrefs().notifyMutedApps ?? []) {
-      if (!map.has(a)) map.set(a, friendlyAppName(a, appShortName(a)))
-    }
-    return [...map.entries()]
-      .map(([id, label]) => ({ id, label }))
-      .sort(
-        (a, b) =>
-          a.label.localeCompare(b.label, 'zh-Hans-CN') ||
-          a.id.localeCompare(b.id, 'zh-Hans-CN')
-      )
-  })
 }
 
 export function stopNotifyStore(): void {

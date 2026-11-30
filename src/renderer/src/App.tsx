@@ -200,6 +200,8 @@ interface NotifyItem {
 interface NotifyListResult {
   items: NotifyItem[]
   unread: number
+  /** 通知总开关是否打开（false 时 items 恒为空、未读为 0） */
+  enabled: boolean
   /** 已读水位（美化-04）：`item.order > lastOrder` 即未读，用来画蓝点 */
   lastOrder: number
 }
@@ -1015,23 +1017,20 @@ function TodoPanel({
                     ))}
                   </div>
                   {repeat !== 'none' && (
-                    <>
-                      <div className="repeat-pop-until">
-                        <span>结束日期</span>
-                        <button
-                          type="button"
-                          className="repeat-until-btn"
-                          data-repeat-until
-                          title="最后一次重复的日期（含当天）；不限则一直重复"
-                          onClick={() => setRepeatUntilOpen(true)}
-                        >
-                          {repeatUntil
-                            ? `${Number(repeatUntil.slice(5, 7))}月${Number(repeatUntil.slice(8, 10))}日`
-                            : '不限'}
-                        </button>
-                      </div>
-                      <div className="repeat-pop-hint">到那天出现在今天列表；设了时间才会到点提醒</div>
-                    </>
+                    <button
+                      type="button"
+                      className="repeat-pop-until"
+                      data-repeat-until
+                      title="最后一次重复的日期（含当天）；不限则一直重复"
+                      onClick={() => setRepeatUntilOpen(true)}
+                    >
+                      <span>结束日期</span>
+                      <span className="repeat-until-value">
+                        {repeatUntil
+                          ? `${Number(repeatUntil.slice(5, 7))}月${Number(repeatUntil.slice(8, 10))}日`
+                          : '不限'}
+                      </span>
+                    </button>
                   )}
                 </>
               )}
@@ -2419,6 +2418,8 @@ function NotifyPanel({
   const [loaded, setLoaded] = useState(false)
   // 已读水位（美化-04）：order > lastOrder 的条目算未读，画蓝点
   const [lastOrder, setLastOrder] = useState(0)
+  // 通知总开关（SPEC-preview-feedback-2）：关闭时列表恒空，空态换成「通知已关闭」
+  const [notifyEnabled, setNotifyEnabled] = useState(true)
   // 有新版本时在标题旁标黄（用户 2026-11-19）：挂载时取一次状态，之后跟随主进程广播
   const [updateVersion, setUpdateVersion] = useState('')
   const notifyListRef = useRef<HTMLUListElement | null>(null)
@@ -2442,6 +2443,7 @@ function NotifyPanel({
     void window.island.notifyRefresh().then((r: NotifyListResult) => {
       setItems(r.items)
       setLastOrder(r.lastOrder ?? 0)
+      setNotifyEnabled(r.enabled !== false)
       onUnread(r.unread)
       setLoaded(true)
     })
@@ -2453,6 +2455,7 @@ function NotifyPanel({
     return window.island.onNotifyIconsUpdated((r: NotifyListResult) => {
       setItems(r.items)
       setLastOrder(r.lastOrder ?? 0)
+      setNotifyEnabled(r.enabled !== false)
       onUnread(r.unread)
       setLoaded(true)
     })
@@ -2470,6 +2473,7 @@ function NotifyPanel({
       void window.island.notifyList().then((r: NotifyListResult) => {
         setItems(r.items)
         setLastOrder(r.lastOrder ?? 0)
+        setNotifyEnabled(r.enabled !== false)
         onUnread(r.unread)
       })
     })
@@ -2612,8 +2616,10 @@ function NotifyPanel({
                   />
                   <path d="M10 19.5a2 2 0 0 0 4 0" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
                 </svg>
-                <span className="shelf-drop-hint">暂无通知</span>
-                <span className="notify-empty-sub">应用弹过通知后会出现在这里</span>
+                <span className="shelf-drop-hint">{notifyEnabled ? '暂无通知' : '通知已关闭'}</span>
+                <span className="notify-empty-sub">
+                  {notifyEnabled ? '应用弹过通知后会出现在这里' : '在设置 → 常规里重新打开'}
+                </span>
               </>
             ) : (
               /* 加载骨架条（baseline-ui：结构化骨架优于纯文案） */
