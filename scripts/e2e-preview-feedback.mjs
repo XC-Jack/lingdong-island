@@ -362,7 +362,11 @@ const main = async () => {
     console.log('[P4] 通知设置:', JSON.stringify(p4))
     assert(p4.switchCount === 1, '应只有一个通知总开关，实际 ' + p4.switchCount)
     assert(p4.perAppRows === 0, '不应再按应用分行，实际 ' + p4.perAppRows + ' 行')
-    assert(String(p4.label).includes('通知进岛'), '开关标签应为「通知进岛」，实际 ' + p4.label)
+    assert(p4.label === '通知', '开关标签应就叫「通知」，实际 ' + p4.label)
+    assert(
+      p4.labels[0] === '通知' && String(p4.labels[1]).includes('开机自启'),
+      '通知应在开机自启上面，实际顺序：' + JSON.stringify(p4.labels)
+    )
     assert(p4.note === null, '通知卡片不应再有解释段落，实际 ' + JSON.stringify(p4.note))
     assert(p4.hint === null, '通知行不应再有副标题，实际 ' + JSON.stringify(p4.hint))
     assert(

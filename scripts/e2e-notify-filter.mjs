@@ -2,7 +2,7 @@
 //
 // 覆盖：
 //   N1 默认开着：notify:list.enabled=true
-//   N2 设置 → 常规 →「通知」只有一行「通知进岛」开关，没有解释段落/副标题
+//   N2 设置 → 常规 → 第一行是「通知」开关（在开机自启上面），没有解释段落/副标题
 //   N3 关掉后 notify:list / notify:refresh 都 enabled=false、items 为空、unread=0
 //   N4 再打开恢复；偏好落盘 prefs.json.notifyInIsland
 //
@@ -151,7 +151,11 @@ const main = async () => {
       })()`
     )
     console.log('[2] N2 设置卡片:', JSON.stringify(card))
-    assert(String(card.label).includes('通知进岛'), '应只有一个「通知进岛」开关')
+    assert(card.label === '通知', '开关名字应就叫「通知」，实际 ' + JSON.stringify(card.label))
+    assert(
+      card.labels[0] === '通知' && String(card.labels[1]).includes('开机自启'),
+      '通知应在开机自启上面，实际顺序：' + JSON.stringify(card.labels)
+    )
     assert(card.note === null, '通知行不应再有解释段落，实际 ' + JSON.stringify(card.note))
     assert(card.hint === null, '通知行不应再有副标题，实际 ' + JSON.stringify(card.hint))
     assert(

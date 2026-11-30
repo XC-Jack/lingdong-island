@@ -799,12 +799,28 @@ export default function SettingsApp(): ReactElement {
             <section className="set-page">
               <h2 className="set-page-title">常规</h2>
               <div className="set-card">
+                {/* 通知总开关（SPEC-preview-feedback-2/3/5）：不按应用分类、不写解释，
+                    用户要求放在开机自启上面、名字就叫「通知」 */}
+                <Row label="通知">
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={notifyInIsland}
+                    aria-label="通知"
+                    data-notify-in-island
+                    className={`set-switch ${notifyInIsland ? 'on' : ''}`}
+                    onClick={toggleNotifyInIsland}
+                  >
+                    <span className="set-knob" />
+                  </button>
+                </Row>
                 <Row label="开机自启" hint="开机后自动运行灵动岛">
                   <button
                     type="button"
                     role="switch"
                     aria-checked={autoStart === true}
                     aria-label="开机自启"
+                    data-autostart
                     className={`set-switch ${autoStart === true ? 'on' : ''}`}
                     disabled={autoStart === null}
                     onClick={toggleAutoStart}
@@ -909,21 +925,6 @@ export default function SettingsApp(): ReactElement {
                   </button>
                 </Row>
                 {backupNote ? <div className="set-note set-note-inline">{backupNote}</div> : null}
-                {/* 通知总开关（SPEC-preview-feedback-2/3/4）：不按应用分类、不写解释；
-                    用户要求这一块整理到一起，收进同一张常规卡 */}
-                <Row label="通知进岛">
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={notifyInIsland}
-                    aria-label="通知进岛"
-                    data-notify-in-island
-                    className={`set-switch ${notifyInIsland ? 'on' : ''}`}
-                    onClick={toggleNotifyInIsland}
-                  >
-                    <span className="set-knob" />
-                  </button>
-                </Row>
               </div>
               <div className="set-card">
                 <div className="pet-set-head">全屏时怎么办</div>
