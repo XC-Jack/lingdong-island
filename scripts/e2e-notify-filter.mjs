@@ -140,19 +140,24 @@ const main = async () => {
       settingsWs,
       `(()=>{
         const card=[...document.querySelectorAll('.set-card')].find(c=>c.querySelector('[data-notify-in-island]'));
+        const row=card?.querySelector('[data-notify-in-island]')?.closest('.set-row');
         return {
-          title: card?.querySelector('.pet-set-head')?.textContent ?? null,
-          note: card?.querySelector('.set-note')?.textContent ?? null,
-          label: card?.querySelector('.set-label')?.textContent ?? null,
-          hint: card?.querySelector('.set-hint')?.textContent ?? null,
+          note: row?.querySelector('.set-note')?.textContent ?? null,
+          label: row?.querySelector('.set-label')?.textContent ?? null,
+          hint: row?.querySelector('.set-hint')?.textContent ?? null,
+          labels: [...(card?.querySelectorAll('.set-label')??[])].map(e=>e.textContent),
           checked: card?.querySelector('[data-notify-in-island]')?.getAttribute('aria-checked') ?? null
         };
       })()`
     )
     console.log('[2] N2 设置卡片:', JSON.stringify(card))
     assert(String(card.label).includes('通知进岛'), '应只有一个「通知进岛」开关')
-    assert(card.note === null, '通知卡片不应再有解释段落，实际 ' + JSON.stringify(card.note))
+    assert(card.note === null, '通知行不应再有解释段落，实际 ' + JSON.stringify(card.note))
     assert(card.hint === null, '通知行不应再有副标题，实际 ' + JSON.stringify(card.hint))
+    assert(
+      card.labels.some((t) => String(t).includes('数据备份')),
+      '通知开关应与开机自启/数据备份等收在同一张卡，实际行：' + JSON.stringify(card.labels)
+    )
     assert(card.checked === 'true', 'N2 默认开关应为开，实际 ' + card.checked)
 
     // —— N3 关掉：列表空、未读 0、刷新也空 ——

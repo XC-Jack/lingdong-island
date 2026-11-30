@@ -812,12 +812,11 @@ export default function SettingsApp(): ReactElement {
                     <span className="set-knob" />
                   </button>
                 </Row>
-                <Row label="版本">{info ? info.version : '—'}</Row>
-                {/* 更新行：左侧「标签 + 状态说明 + 加速器提示」，按钮组在右侧垂直居中
-                    （2026-11-19 用户三次调整后的位置） */}
+                {/* 版本与更新合并成一行（SPEC-preview-feedback-4，用户「版本和更新合在一起」）：
+                    左侧版本号 + 更新状态，按钮组在右侧垂直居中 */}
                 <div className="set-row set-row-update">
                   <div className="set-row-text">
-                    <div className="set-label">更新</div>
+                    <div className="set-label">版本 {info ? info.version : '—'}</div>
                     {updateHint ? <div className="set-hint">{updateHint}</div> : null}
                     {/* 用户 2026-11-19：连不上 GitHub / 加载失败基本都是没开加速器，
                         去掉仓库链接，改成一句说明；开了加速器再点「检查更新」即可 */}
@@ -910,9 +909,8 @@ export default function SettingsApp(): ReactElement {
                   </button>
                 </Row>
                 {backupNote ? <div className="set-note set-note-inline">{backupNote}</div> : null}
-              </div>
-              {/* 通知总开关（SPEC-preview-feedback-2/3）：不再按应用分类，也不写解释，只留一行开关 */}
-              <div className="set-card">
+                {/* 通知总开关（SPEC-preview-feedback-2/3/4）：不按应用分类、不写解释；
+                    用户要求这一块整理到一起，收进同一张常规卡 */}
                 <Row label="通知进岛">
                   <button
                     type="button"

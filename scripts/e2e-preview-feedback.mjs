@@ -7,6 +7,7 @@
 //   P4 设置里只剩一个「通知进岛」开关，无解释段落/副标题
 //   P5 置物架容器不再画原生竖向滚动条（scrollbar-width:none，无滚动条占宽）
 //   P6 网易云档位与两个歌词开关合并成同一张「音乐」卡
+//   P7 版本号与更新状态/按钮合并成一行，常规卡片收进通知开关
 //
 // 用法：node scripts/e2e-preview-feedback.mjs（自动启动 electron，CDP 端口 9371）
 // 数据全部落在 isolate-userdata 隔离目录；prefs/todos/schedule/shelf 跑完原样还原。
@@ -346,12 +347,14 @@ const main = async () => {
       settingsWs,
       `(()=>{
         const card=[...document.querySelectorAll('.set-card')].find(c=>c.querySelector('[data-notify-in-island]'));
+        const row=card?.querySelector('[data-notify-in-island]')?.closest('.set-row');
         return {
           switchCount: document.querySelectorAll('[data-notify-in-island]').length,
           perAppRows: document.querySelectorAll('[data-muted-app]').length,
-          label: card?.querySelector('.set-label')?.textContent ?? null,
-          note: card?.querySelector('.set-note')?.textContent ?? null,
-          hint: card?.querySelector('.set-hint')?.textContent ?? null,
+          label: row?.querySelector('.set-label')?.textContent ?? null,
+          note: row?.querySelector('.set-note')?.textContent ?? null,
+          hint: row?.querySelector('.set-hint')?.textContent ?? null,
+          labels: [...(card?.querySelectorAll('.set-label')??[])].map(e=>e.textContent),
           checked: card?.querySelector('[data-notify-in-island]')?.getAttribute('aria-checked') ?? null
         };
       })()`
@@ -362,6 +365,10 @@ const main = async () => {
     assert(String(p4.label).includes('通知进岛'), '开关标签应为「通知进岛」，实际 ' + p4.label)
     assert(p4.note === null, '通知卡片不应再有解释段落，实际 ' + JSON.stringify(p4.note))
     assert(p4.hint === null, '通知行不应再有副标题，实际 ' + JSON.stringify(p4.hint))
+    assert(
+      p4.labels.some((t) => String(t).includes('数据备份')),
+      '通知开关应与常规其它项在同一张卡，实际行：' + JSON.stringify(p4.labels)
+    )
     assert(p4.checked === 'true', '总开关默认应为开，实际 ' + p4.checked)
 
     // 关掉后通知列表为空；再打开恢复
@@ -373,6 +380,36 @@ const main = async () => {
     await sleep(300)
     const p4on = await cdp(ws, `window.island.notifyList()`)
     assert(p4on.enabled === true, '重新打开后通知应恢复进岛')
+
+    // ---------- P7：版本与更新合并成一行 ----------
+    await waitFor(
+      async () =>
+        (await cdp(
+          settingsWs,
+          `(()=>{const r=document.querySelector('.set-row-update .set-label');return !!r && /\\d+\\.\\d+\\.\\d+/.test(r.textContent)})()`
+        )) === true,
+      '版本号加载到更新行'
+    )
+    const p7 = await cdp(
+      settingsWs,
+      `(()=>{
+        const labels=[...document.querySelectorAll('.set-label')].map(e=>e.textContent??'');
+        const upd=document.querySelector('.set-row-update');
+        const ctl=upd?.querySelector('.set-update-ctl');
+        return {
+          versionRows: labels.filter(t=>t.includes('版本')),
+          updateOnlyRows: labels.filter(t=>t.trim()==='更新').length,
+          sameRowHasCtl: !!ctl,
+          ctlButtons: ctl?.querySelectorAll('button').length ?? 0
+        };
+      })()`
+    )
+    console.log('[P7] 版本/更新行:', JSON.stringify(p7))
+    assert(p7.versionRows.length === 1, '版本号应只出现一行，实际 ' + p7.versionRows.length)
+    assert(/\d+\.\d+\.\d+/.test(p7.versionRows[0]), '版本行应带版本号，实际 ' + p7.versionRows[0])
+    assert(p7.updateOnlyRows === 0, '不应再有单独的「更新」行，实际 ' + p7.updateOnlyRows)
+    assert(p7.sameRowHasCtl, '更新按钮应和版本号在同一行')
+    assert(p7.ctlButtons >= 1, '更新行应有检查更新按钮')
 
     // ---------- P6：音乐相关设置合并成一张卡 ----------
     const p6 = await cdp(
