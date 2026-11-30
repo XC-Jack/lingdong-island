@@ -560,14 +560,14 @@ export default function SettingsApp(): ReactElement {
       .importData()
       .then((r) => {
         if (r.ok) {
-          const added = r.added ?? { todos: 0, schedule: 0 }
-          const skipped = r.skipped ?? { todos: 0, schedule: 0 }
-          const skipSum = skipped.todos + skipped.schedule
-          const nothing = added.todos === 0 && added.schedule === 0
+          const added = r.added ?? { todos: 0, schedule: 0, notes: 0 }
+          const skipped = r.skipped ?? { todos: 0, schedule: 0, notes: 0 }
+          const skipSum = skipped.todos + skipped.schedule + skipped.notes
+          const nothing = added.todos === 0 && added.schedule === 0 && added.notes === 0
           setBackupNote(
             nothing
               ? `没有新数据可导入${skipSum > 0 ? `（${skipSum} 条已存在，已跳过）` : ''}`
-              : `已导入待办 ${added.todos} 条、日程 ${added.schedule} 条` +
+              : `已导入待办 ${added.todos} 条、日程 ${added.schedule} 条、便签 ${added.notes} 条` +
                   (skipSum > 0 ? `（跳过重复 ${skipSum} 条）` : '')
           )
         } else if (r.canceled) {
@@ -836,7 +836,7 @@ export default function SettingsApp(): ReactElement {
                 {/* 导出与导入合并成一行（用户 2026-11-27：「合并成一个，简洁一点」）。
                     两个按钮并排，结果提示紧跟在本行下方——原先提示写在分区末尾，
                     中间隔了四张卡，点完按钮看不到任何反馈。 */}
-                <Row label="数据备份" hint="导出一个 JSON 备份文件；或从备份导入（只合并，不覆盖现有数据）">
+                <Row label="数据备份" hint="导出待办、日程与便签的 JSON 备份；或从备份导入（只合并，不覆盖现有数据）">
                   <button
                     type="button"
                     className="set-btn"

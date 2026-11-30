@@ -1,6 +1,6 @@
-// verify-export-payload.mjs：US-029 导出 payload 结构的离线单测级验证。
-// 与 src/main/exportStore.ts 的 buildPayload() 同构：读 todos.json / schedule.json，
-// 组装 { app, version, exportedAt, todos, schedule } 并断言键值一致。
+// verify-export-payload.mjs：US-029 / SPEC-data-backup-notes 导出 payload 结构的离线单测级验证。
+// 与 src/main/exportStore.ts 的 buildPayload() 同构：读 todos.json / schedule.json / notes.json，
+// 组装 { app, version:2, exportedAt, todos, schedule, notes } 并断言键值一致。
 // 用途：e2e 里 dialog.showSaveDialog 弹不出来/被取消时，落盘内容靠本脚本验证。
 import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
@@ -43,32 +43,42 @@ try {
     { id: 's1', text: '开会', day: '2026-11-06', time: '09:00', done: false, reminded: false, createdAt: 1730000002000 },
     { id: 's2', text: '跨天的', day: '2026-11-07', time: null, done: false, reminded: false, createdAt: 1730000003000 }
   ]
+  const notes = [
+    { id: 'n1', text: '一个想法', createdAt: 1730000004000, pinned: true },
+    { id: 'n2', text: '第二个想法', createdAt: 1730000005000 }
+  ]
   const todosFile = join(dir, 'todos.json')
   const schedFile = join(dir, 'schedule.json')
+  const notesFile = join(dir, 'notes.json')
   writeFileSync(todosFile, JSON.stringify({ todos }, null, 2), 'utf8')
   writeFileSync(schedFile, JSON.stringify({ items: schedule }, null, 2), 'utf8')
+  writeFileSync(notesFile, JSON.stringify({ notes }, null, 2), 'utf8')
 
   // —— 组装 payload（与 buildPayload 相同规则）——
   const payload = {
     app: 'lingdong-island',
-    version: 1,
+    version: 2,
     exportedAt: localIso(),
     todos: readStoreArray(todosFile, 'todos'),
-    schedule: readStoreArray(schedFile, 'items')
+    schedule: readStoreArray(schedFile, 'items'),
+    notes: readStoreArray(notesFile, 'notes')
   }
 
   // 断言
   assert(payload.app === 'lingdong-island', 'app 键错')
-  assert(payload.version === 1, 'version 错')
+  assert(payload.version === 2, 'version 错')
   assert(typeof payload.exportedAt === 'string' && !Number.isNaN(Date.parse(payload.exportedAt)), 'exportedAt 不是合法时间: ' + payload.exportedAt)
   assert(payload.exportedAt.includes('T') && (payload.exportedAt.includes('+') || payload.exportedAt.includes('-')), 'exportedAt 应带本地时区偏移')
   assert(JSON.stringify(payload.todos) === JSON.stringify(todos), 'todos 与 store 不一致')
   assert(JSON.stringify(payload.schedule) === JSON.stringify(schedule), 'schedule 与 store 不一致')
+  assert(JSON.stringify(payload.notes) === JSON.stringify(notes), 'notes 与 store 不一致')
   assert(payload.schedule[0].day === '2026-11-06', 'schedule day 字段丢失')
-  console.log('[1] payload 组装：五键齐全、条目与 store 一致、exportedAt 带本地时区')
+  assert(payload.notes[0].pinned === true, 'notes pinned 字段丢失')
+  console.log('[1] payload 组装：六键齐全、三类条目与 store 一致、exportedAt 带本地时区')
 
   // —— 缺文件 / 坏文件防御 ——
   assert(readStoreArray(join(dir, '不存在.json'), 'todos').length === 0, '缺文件应返回空数组')
+  assert(readStoreArray(join(dir, '不存在.json'), 'notes').length === 0, '缺 notes 文件应返回空数组')
   writeFileSync(join(dir, 'bad.json'), 'not json', 'utf8')
   assert(readStoreArray(join(dir, 'bad.json'), 'todos').length === 0, '坏 JSON 应返回空数组')
   assert(readStoreArray(join(dir, 'bad.json'), 'items').length === 0, '坏 JSON（items）应返回空数组')

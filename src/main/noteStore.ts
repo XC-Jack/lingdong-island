@@ -12,7 +12,7 @@ interface StoreShape {
 const EMPTY: StoreShape = { notes: [] }
 
 /** 单条上限：随手记是「一句想法」，不是长文；超长截断，避免一条把 UI 和文件撑坏 */
-const MAX_NOTE_LEN = 2000
+export const MAX_NOTE_LEN = 2000
 
 let file: string
 
@@ -41,6 +41,35 @@ function save(data: StoreShape): void {
 
 function newId(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
+}
+
+/**
+ * 把导入的便签合并进本机列表（SPEC-data-backup-notes）。
+ *
+ * 两条去重规则，任一命中即跳过：
+ * 1. 同 id（重复导入同一份备份）；
+ * 2. 同正文（换机器后 id 不同但内容相同）。
+ * 其余追加到末尾，写盘后返回合并后的全量列表。
+ * 与 mergeTodos / mergeSchedule 同一套约定：合并必须走这里，不要直接写文件。
+ */
+export function mergeNotes(incoming: Note[]): { list: Note[]; added: number; skipped: number } {
+  const data = load()
+  const seenIds = new Set(data.notes.map((n) => n.id))
+  const seenTexts = new Set(data.notes.map((n) => n.text))
+  let added = 0
+  let skipped = 0
+  for (const n of incoming) {
+    if (seenIds.has(n.id) || seenTexts.has(n.text)) {
+      skipped += 1
+      continue
+    }
+    data.notes.push(n)
+    seenIds.add(n.id)
+    seenTexts.add(n.text)
+    added += 1
+  }
+  if (added > 0) save(data)
+  return { list: data.notes, added, skipped }
 }
 
 /**
