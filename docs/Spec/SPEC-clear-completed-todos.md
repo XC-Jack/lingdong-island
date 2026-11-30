@@ -16,7 +16,7 @@
 | `src/main/todoStore.ts` | 新增 IPC `todos:clear-done`：删除所有 `done` 待办并落盘，返回最新全量列表 |
 | `src/preload/index.ts` | 暴露 `todosClearDone(): Promise<Todo[]>` |
 | `src/renderer/src/App.tsx` | `TodoPanel` 底部新增「清除已完成 N 条」按钮（N=0 不显示）；两段式确认；清完更新列表 |
-| `src/renderer/src/styles.css` | 新增按钮样式（低调文字按钮 + 确认态警示红） |
+| `src/renderer/src/styles.css` | 新增按钮样式（低调文字按钮 + 确认态警示红）；`.todo-input` 补 `min-width: 0`（预览反馈：切页变窄瞬间加号被顶出边界） |
 | `scripts/e2e-clear-done.mjs`（新建） | e2e：按钮显隐、二次确认、取消、只清待办不动日程、清完列表/统计正确 |
 | `docs/facts/功能清单.md`、`docs/facts/数据规则.md` | 记录待办支持清除已完成 |
 | `docs/facts/用户角色与用户故事.md` | US-033（待办页）现状补一条 |
@@ -36,6 +36,7 @@
    - 头部完成度 `n/m`、进度条、收起态数字按新列表重算。
 4. **失败 / 边界**：没有已完成待办时 IPC 也安全（删 0 条、返回原列表）；写盘失败沿用 store 既有「不抛给界面」约定。
 5. **入口一致性**：仅待办页；日程页、日历页不出现该按钮。
+6. **添加行不溢出（2026-11-30 预览反馈补修）**：`.todo-input` 允许收缩（`min-width: 0`），岛在切页尺寸动画中间短暂变窄时，输入框让位给日期 / 时钟 / 加号，右侧按钮不再被裁出窗口；稳定尺寸下视觉不变。
 
 ## 四、必要依赖
 
