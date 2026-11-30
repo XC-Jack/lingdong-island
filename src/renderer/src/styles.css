@@ -3012,6 +3012,14 @@ body {
   cursor: pointer;
 }
 
+/* 重复语义说明：到日子出现在今天列表，只有设了时间才会到点提醒 */
+.repeat-pop-hint {
+  padding-top: 5px;
+  font-size: 10.5px;
+  line-height: 1.35;
+  color: var(--ink-3);
+}
+
 .todo-repeat-pop .cal {
   width: 188px;
 }
@@ -3037,7 +3045,8 @@ body {
   right: auto;
   left: 50%;
   transform: translateX(-50%);
-  padding: 2px;
+  /* 结束日期日历比日期浮层多一行头部，底部内边距收掉（SPEC-preview-feedback-1） */
+  padding: 2px 2px 0;
 }
 
 .island.page-0 .todo-repeat-pop .cal {
@@ -3055,13 +3064,19 @@ body {
 }
 
 .island.page-0 .todo-repeat-pop .cal-grid {
-  gap: 1px;
+  gap: 0;
+}
+
+/* 结束日期视图多一行「结束日期 / 不限 / 返回」；格高压到 16、间距 0，
+   让最后一行完整落在岛内（实测原来下沿超出 14 屏幕 px） */
+.island.page-0 .todo-repeat-pop .repeat-pop-head {
+  padding: 0 2px 2px;
 }
 
 .island.page-0 .todo-repeat-pop .cal-day {
   width: 18px;
-  height: 18px;
-  min-height: 18px;
+  height: 16px;
+  min-height: 16px;
   border-radius: 6px;
   font-size: 11.5px;
 }

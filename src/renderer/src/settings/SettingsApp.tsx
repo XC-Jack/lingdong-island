@@ -302,7 +302,7 @@ export default function SettingsApp(): ReactElement {
   const collapsedLyricDirty = useRef(false)
   // 通知免打扰（SPEC-notify-filter）：被过滤的应用 + 可选应用清单
   const [mutedApps, setMutedApps] = useState<string[]>([])
-  const [notifyApps, setNotifyApps] = useState<string[]>([])
+  const [notifyApps, setNotifyApps] = useState<{ id: string; label: string }[]>([])
   const mutedAppsDirty = useRef(false)
   // 各组件全局快捷键（SPEC-page-shortcuts）：整张表 + 正在录入的组件 + 结果提示
   const [shortcutMap, setShortcutMap] = useState<ShortcutMap>({})
@@ -938,25 +938,26 @@ export default function SettingsApp(): ReactElement {
               {/* 通知免打扰（SPEC-notify-filter）：按应用勾选，勾上 = 不进岛 */}
               <div className="set-card">
                 <div className="pet-set-head">通知免打扰</div>
+                <p className="set-note set-note-inline">
+                  打开开关后，该应用的通知不再进岛；系统通知中心不受影响。
+                </p>
                 {notifyApps.length === 0 ? (
-                  <p className="set-note set-note-inline">
-                    还没有读到任何通知应用。收到通知后会出现在这里。
-                  </p>
+                  <p className="set-note set-note-inline">还没有读到任何通知应用，收到通知后会出现在这里。</p>
                 ) : (
                   notifyApps.map((app) => (
                     <Row
-                      key={app}
-                      label={app}
-                      hint={mutedApps.includes(app) ? '已开启免打扰：不进岛' : '通知正常显示'}
+                      key={app.id}
+                      label={app.label}
+                      hint={mutedApps.includes(app.id) ? '已免打扰：通知不进岛' : '通知会进岛'}
                     >
                       <button
                         type="button"
                         role="switch"
-                        aria-checked={mutedApps.includes(app)}
-                        aria-label={`${app} 通知免打扰`}
-                        data-muted-app={app}
-                        className={`set-switch ${mutedApps.includes(app) ? 'on' : ''}`}
-                        onClick={() => toggleMutedApp(app)}
+                        aria-checked={mutedApps.includes(app.id)}
+                        aria-label={`${app.label} 通知免打扰`}
+                        data-muted-app={app.id}
+                        className={`set-switch ${mutedApps.includes(app.id) ? 'on' : ''}`}
+                        onClick={() => toggleMutedApp(app.id)}
                       >
                         <span className="set-knob" />
                       </button>

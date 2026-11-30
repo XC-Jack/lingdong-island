@@ -184,7 +184,10 @@ function applyIslandClearInk(v: unknown): void {
 interface NotifyItem {
   id: number
   order: number
+  /** 原始应用短名：免打扰匹配与打开来源用，不直接展示 */
   app: string
+  /** 展示用可读应用名（「未知应用」兜底） */
+  appLabel: string
   /** 应用图标 PNG 绝对路径（file:// 显示）；解析失败为 null（退回应用名文字徽标） */
   icon: string | null
   title: string
@@ -302,6 +305,55 @@ function useTimePopWheel(ref: React.RefObject<HTMLDivElement | null>, open: bool
       for (const c of cols) c.removeEventListener('wheel', onWheel)
     }
   }, [ref, open])
+}
+
+/**
+ * 列表滚轮一次一项（SPEC-preview-feedback-1）。
+ *
+ * 原生滚轮一格 delta≈100，列表一行只有 30~40px，一次会跳过 2~3 行，「过掉选不到」。
+ * 这里接管 wheel：每次按「第一个子项尺寸 + 间距」走固定一格，到顶/到底夹住；
+ * `wrap` 用于置物架横条——到两端绕回另一头（保留用户 2026-11-16 要求的循环）。
+ * `itemSelector` 用于滚动容器的子项不是直接格子时（横条的格子包在 .shelf-grid 里）。
+ */
+function useStepWheel(
+  ref: React.RefObject<HTMLElement | null>,
+  axis: 'x' | 'y',
+  revision: unknown,
+  opts: { wrap?: boolean; itemSelector?: string } = {}
+): void {
+  const { wrap = false, itemSelector } = opts
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const onWheel = (e: WheelEvent): void => {
+      const delta = axis === 'y' ? e.deltaY : Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX
+      if (!delta) return
+      const max = axis === 'y' ? el.scrollHeight - el.clientHeight : el.scrollWidth - el.clientWidth
+      if (max <= 1) return
+      e.preventDefault()
+      const item = (itemSelector ? el.querySelector(itemSelector) : el.firstElementChild) as HTMLElement | null
+      const box = item?.parentElement ?? el
+      const cs = getComputedStyle(box)
+      const gap = parseFloat((axis === 'y' ? cs.rowGap : cs.columnGap) || '0') || 0
+      // 用 offset* 而不是 getBoundingClientRect：岛整体 zoom 0.75，rect 是屏幕 px，
+      // 而 scrollTop/scrollLeft 与计算样式的 gap 都是布局 px，混用会少滚一截。
+      let step = Math.round(((axis === 'y' ? item?.offsetHeight : item?.offsetWidth) ?? 0) + gap)
+      if (!Number.isFinite(step) || step < 8) step = axis === 'y' ? 34 : 70
+      const dir = delta > 0 ? 1 : -1
+      const cur = axis === 'y' ? el.scrollTop : el.scrollLeft
+      let next = cur + dir * step
+      if (wrap) {
+        if (next > max) next = 0
+        else if (next < 0) next = max
+      } else {
+        next = Math.max(0, Math.min(max, next))
+      }
+      if (axis === 'y') el.scrollTop = next
+      else el.scrollLeft = next
+    }
+    el.addEventListener('wheel', onWheel, { passive: false })
+    return () => el.removeEventListener('wheel', onWheel)
+  }, [ref, axis, revision, wrap, itemSelector])
 }
 
 /** 置物架视图的四种形态 */
@@ -729,6 +781,8 @@ function TodoPanel({
     return a.createdAt - b.createdAt
   })
   const todoSorted = [...todos].sort((a, b) => Number(a.done) - Number(b.done))
+  // 滚轮一次一行（SPEC-preview-feedback-1），待办与今天的日程混排后行数变化时重挂
+  useStepWheel(todoListRef, 'y', `${schedSorted.length}-${todoSorted.length}`)
   // 「清除已完成」统计本页所有已完成项：独立待办 + 今天的日程（2026-11-30 用户定）
   const doneTodoCount = todos.filter((t) => t.done).length
   // 重复日程不参与「清除已完成」（明天还要用），计数也排除（SPEC-repeat-schedule）
@@ -961,19 +1015,23 @@ function TodoPanel({
                     ))}
                   </div>
                   {repeat !== 'none' && (
-                    <div className="repeat-pop-until">
-                      <span>结束</span>
-                      <button
-                        type="button"
-                        className="repeat-until-btn"
-                        data-repeat-until
-                        onClick={() => setRepeatUntilOpen(true)}
-                      >
-                        {repeatUntil
-                          ? `${Number(repeatUntil.slice(5, 7))}月${Number(repeatUntil.slice(8, 10))}日`
-                          : '不限'}
-                      </button>
-                    </div>
+                    <>
+                      <div className="repeat-pop-until">
+                        <span>结束日期</span>
+                        <button
+                          type="button"
+                          className="repeat-until-btn"
+                          data-repeat-until
+                          title="最后一次重复的日期（含当天）；不限则一直重复"
+                          onClick={() => setRepeatUntilOpen(true)}
+                        >
+                          {repeatUntil
+                            ? `${Number(repeatUntil.slice(5, 7))}月${Number(repeatUntil.slice(8, 10))}日`
+                            : '不限'}
+                        </button>
+                      </div>
+                      <div className="repeat-pop-hint">到那天出现在今天列表；设了时间才会到点提醒</div>
+                    </>
                   )}
                 </>
               )}
@@ -1312,6 +1370,8 @@ function ShelfPanel({
   const dragResetTimer = useRef(0)
   /** 图标视图滚动容器 */
   const scrollRef = useRef<HTMLDivElement>(null)
+  /** 列表视图滚动容器（滚轮一次一行，SPEC-preview-feedback-1） */
+  const shelfListRef = useRef<HTMLUListElement | null>(null)
   const updateCanScroll = useCallback(() => {
     const el = scrollRef.current
     if (!el) {
@@ -1336,35 +1396,23 @@ function ShelfPanel({
     return () => ro.disconnect()
   }, [view, updateCanScroll])
 
-  // 滚轮滚动：竖向滚轮转成横向滚（用户 m01366「支持滚轮滚动」）。
-  // 必须用原生 addEventListener + passive:false，React 的 onWheel 是 passive 的，preventDefault 会被忽略。
-  // 依赖里必须带 items.length：首帧 items 还是空数组时 .shelf-strip 根本没渲染，ref 是 null，
-  // 只依赖 [view] 会让这个 effect 永远拿不到节点、滚轮监听压根没挂上（2026-11-16 实测踩到）。
-  useEffect(() => {
-    const el = scrollRef.current
-    if (!el) return
-    const onWheel = (e: WheelEvent): void => {
-      const max = el.scrollWidth - el.clientWidth
-      if (max <= 1) return
-      const delta = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX
-      if (delta === 0) return
-      e.preventDefault()
-      // 到两端继续滚就绕回另一头（用户 m01366「左右两边的滚动循环」）
-      let next = el.scrollLeft + delta
-      if (next > max) next = 0
-      else if (next < 0) next = max
-      el.scrollLeft = next
-    }
-    el.addEventListener('wheel', onWheel, { passive: false })
-    return () => el.removeEventListener('wheel', onWheel)
-  }, [view, items.length])
+  // 横条滚轮：竖向滚轮转成横向滚，一次一个图标（SPEC-preview-feedback-1）。
+  // 原生 delta≈100 会一次跳过好几个格子；这里按「格子宽 + 间距」走，
+  // 到两端绕回另一头（用户 2026-11-16「左右两边的滚动循环」）。
+  useStepWheel(scrollRef, 'x', `${view}-${items.length}`, { wrap: true, itemSelector: '.shelf-cell' })
+  // 列表视图：滚轮一次一行
+  useStepWheel(shelfListRef, 'y', `${view}-${items.length}`)
 
-  /** 两侧箭头：到头再点一次就绕到另一头（循环，用户 m01366 要求） */
+  /** 两侧箭头：一次一个图标；到头再点一次就绕到另一头（循环，用户 2026-11-16 要求） */
   const scrollBy = (dir: number): void => {
     const el = scrollRef.current
     if (!el) return
     const max = el.scrollWidth - el.clientWidth
     if (max <= 1) return
+    const cell = el.querySelector('.shelf-cell') as HTMLElement | null
+    const box = cell?.parentElement
+    const gap = box ? parseFloat(getComputedStyle(box).columnGap || '0') || 0 : 0
+    const step = Math.round((cell?.offsetWidth ?? 84) + gap)
     if (dir > 0 && el.scrollLeft >= max - 1) {
       el.scrollTo({ left: 0, behavior: 'smooth' })
       return
@@ -1373,7 +1421,7 @@ function ShelfPanel({
       el.scrollTo({ left: max, behavior: 'smooth' })
       return
     }
-    el.scrollBy({ left: dir * 220, behavior: 'smooth' })
+    el.scrollBy({ left: dir * step, behavior: 'smooth' })
   }
 
   useEffect(() => {
@@ -1636,7 +1684,7 @@ function ShelfPanel({
         {items.length === 0 ? (
           <span className="shelf-drop-hint">把文件拖进来暂存（落在岛内任意位置）</span>
         ) : view === 'list' ? (
-          <ul className="shelf-list">
+          <ul className="shelf-list" ref={shelfListRef}>
             {items.map((it) => (
               <li
                 key={it.id}
@@ -2373,6 +2421,7 @@ function NotifyPanel({
   const [lastOrder, setLastOrder] = useState(0)
   // 有新版本时在标题旁标黄（用户 2026-11-19）：挂载时取一次状态，之后跟随主进程广播
   const [updateVersion, setUpdateVersion] = useState('')
+  const notifyListRef = useRef<HTMLUListElement | null>(null)
   // 相对时间（"5 分钟前"）每 30s 重算一次，避免开着不动时间变陈旧
   const [, tickNow] = useState(0)
 
@@ -2455,8 +2504,15 @@ function NotifyPanel({
       else byApp.set(it.app, [it])
     }
     // 组内保持新→旧；组间按最新通知时间倒序（插入序即最新序，Map 保序）
-    return [...byApp.values()].map((list) => ({ app: list[0].app, icon: list[0].icon, list }))
+    return [...byApp.values()].map((list) => ({
+      app: list[0].app,
+      appLabel: list[0].appLabel,
+      icon: list[0].icon,
+      list
+    }))
   }, [visibleItems])
+  // 滚轮一次一组通知（SPEC-preview-feedback-1）
+  useStepWheel(notifyListRef, 'y', groups.length)
 
   // 展开状态：只保留一级 key=app（删掉旧版 US-040 的二级会话展开态）
   const [openApps, setOpenApps] = useState<Set<string>>(new Set())
@@ -2570,7 +2626,7 @@ function NotifyPanel({
           </div>
         </div>
       ) : (
-        <ul className="notify-list">
+        <ul className="notify-list" ref={notifyListRef}>
           {/* 单级堆叠（SPEC-notify-icon-and-single-group）：只按应用分一层；点开直接平铺该应用的全部通知，不再按标题细分会话 */}
           {groups.map((g) => {
             const latest = g.list[0]
@@ -2584,13 +2640,13 @@ function NotifyPanel({
                   aria-expanded={isOpen}
                   onClick={() => toggleApp(g.app)}
                 >
-                  {renderIcon(g.icon, g.app, g.list.length)}
+                  {renderIcon(g.icon, g.appLabel, g.list.length)}
                   <span className="notify-main">
                     {/* 应用名与标题同排（2026-11-16 用户 m00795「只显示 3 条」）：
                         原来应用名单独占一行，导致没图标的条目 3 行、有图标的 2 行，
                         行高不一致时按固定高度裁切会切掉第 3 条。同排后行高统一。 */}
                     <span className="notify-line">
-                      {!g.icon && <span className="notify-app">{g.app}</span>}
+                      {!g.icon && <span className="notify-app">{g.appLabel}</span>}
                       <span className="notify-title">
                         <span className="notify-title-text">{latest.title}</span>
                         {g.list.length > 1 && <span className="notify-more-hint">（等 {g.list.length} 条）</span>}
@@ -2610,10 +2666,10 @@ function NotifyPanel({
                           title="点击打开来源应用"
                           onClick={() => openOne(it)}
                         >
-                          {renderIcon(it.icon, it.app, 1)}
+                          {renderIcon(it.icon, it.appLabel, 1)}
                           <span className="notify-main">
                             <span className="notify-line">
-                              {!it.icon && <span className="notify-app">{it.app}</span>}
+                              {!it.icon && <span className="notify-app">{it.appLabel}</span>}
                               <span className="notify-title"><span className="notify-title-text">{it.title}</span></span>
                             </span>
                             {it.body && <span className="notify-text">{it.body}</span>}
@@ -2849,6 +2905,8 @@ function SchedulePanel({ refreshTick }: { refreshTick: number }): React.JSX.Elem
   // 待办不分日期，只在看「今天」时与日程混排，避免被误当成那一天的待办
   const showTodos = selDay === todayKey
   const todoSorted = showTodos ? [...todos].sort((a, b) => Number(a.done) - Number(b.done)) : []
+  // 滚轮一次一行（SPEC-preview-feedback-1）
+  useStepWheel(schedListRef, 'y', `${schedSorted.length}-${todoSorted.length}`)
   const hm = formatClock(new Date())
 
   return (
@@ -7467,7 +7525,7 @@ export default function App(): React.JSX.Element {
           role="button"
           tabIndex={0}
           title="点击打开来源应用"
-          aria-label={`新消息：${banner.item.app} ${banner.item.title}，共 ${banner.count} 条，点击打开`}
+          aria-label={`新消息：${banner.item.appLabel} ${banner.item.title}，共 ${banner.count} 条，点击打开`}
           onClick={openFromBanner}
           onKeyDown={(e) => {
             if (e.key === 'Enter' || e.key === ' ') openFromBanner()
@@ -7480,11 +7538,11 @@ export default function App(): React.JSX.Element {
             <img className="banner-icon" src={iconUrl(banner.item.icon)} alt="" aria-hidden="true" />
           ) : (
             <span className="banner-icon banner-icon-fallback" aria-hidden="true">
-              {banner.item.app.slice(0, 1)}
+              {banner.item.appLabel.slice(0, 1)}
             </span>
           )}
           <span className="banner-text">
-            <span className="banner-app">{banner.item.app}</span>
+            <span className="banner-app">{banner.item.appLabel}</span>
             <span className="banner-title">{banner.item.title}</span>
           </span>
         </div>

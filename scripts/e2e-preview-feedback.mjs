@@ -1,0 +1,379 @@
+// e2e-preview-feedback.mjs：SPEC-preview-feedback-1 验证
+//
+// 覆盖（用户 2026-11-30 预览反馈第一轮）：
+//   P1 重复浮层「结束日期」月历完整落在窗口内（下沿 <= innerHeight），并有语义说明
+//   P2 待办列表滚轮一次一行（不再按原生 delta≈100 跳过好几行）
+//   P3 置物架大图标横条滚轮 / 两侧箭头一次一个图标
+//   P4 通知免打扰列表显示可读应用名与有信息量的副标题
+//
+// 用法：node scripts/e2e-preview-feedback.mjs（自动启动 electron，CDP 端口 9371）
+// 数据全部落在 isolate-userdata 隔离目录；prefs/todos/schedule/shelf 跑完原样还原。
+import { spawn, USER_DATA } from './isolate-userdata.mjs'
+import { writeFileSync, readFileSync, existsSync, rmSync, mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, basename } from 'node:path'
+
+const ROOT = join(import.meta.dirname, '..')
+const CDP_PORT = 9371
+const PREFS_JSON = join(USER_DATA, 'prefs.json')
+const TODOS_JSON = join(USER_DATA, 'todos.json')
+const SCHEDULE_JSON = join(USER_DATA, 'schedule.json')
+const SHELF_JSON = join(USER_DATA, 'shelf.json')
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+
+async function connect(urlPart = '') {
+  for (let i = 0; i < 40; i++) {
+    try {
+      const r = await fetch(`http://127.0.0.1:${CDP_PORT}/json`)
+      const list = await r.json()
+      const page = list.find(
+        (t) =>
+          t.type === 'page' &&
+          !t.url.startsWith('devtools') &&
+          (urlPart === '' ? !t.url.includes('settings.html') && !t.url.includes('quick.html') : t.url.includes(urlPart))
+      )
+      if (page) return page.webSocketDebuggerUrl
+    } catch {
+      /* 还没起 */
+    }
+    await sleep(500)
+  }
+  throw new Error('CDP 连不上（' + (urlPart || 'island') + '）')
+}
+
+function cdp(wsUrl, expression) {
+  const ws = new WebSocket(wsUrl)
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('cdp timeout')), 20000)
+    ws.onopen = () =>
+      ws.send(
+        JSON.stringify({
+          id: 1,
+          method: 'Runtime.evaluate',
+          params: { expression, awaitPromise: true, returnByValue: true }
+        })
+      )
+    ws.onmessage = (ev) => {
+      const data = JSON.parse(ev.data)
+      if (data.id !== 1) return
+      clearTimeout(timer)
+      if (data.result?.exceptionDetails) {
+        reject(
+          new Error(
+            '页面异常: ' +
+              (data.result.exceptionDetails.exception?.description ?? data.result.exceptionDetails.text)
+          )
+        )
+      } else {
+        resolve(data.result?.result?.value)
+      }
+      ws.close()
+    }
+    ws.onerror = () => {
+      clearTimeout(timer)
+      reject(new Error('ws error'))
+    }
+  })
+}
+
+function assert(cond, msg) {
+  if (!cond) throw new Error('FAIL: ' + msg)
+}
+
+async function settle(wsUrl, expression, ms = 400) {
+  await cdp(wsUrl, `new Promise(r=>setTimeout(r,${ms})).then(()=>true)`)
+  return cdp(wsUrl, expression)
+}
+
+async function waitFor(fn, label, tries = 24) {
+  for (let i = 0; i < tries; i++) {
+    if (await fn()) return
+    await sleep(250)
+  }
+  throw new Error('FAIL: 超时未满足 ' + label)
+}
+
+/** 展开岛并切到指定页签（0 待办 / 1 置物架） */
+async function openPage(wsUrl, dotIndex) {
+  await cdp(
+    wsUrl,
+    `(document.querySelector('.island').click(), setTimeout(()=>document.querySelector('.widget[data-page="0"]')?.click(), 150), 1); 1`
+  )
+  await sleep(450)
+  await cdp(wsUrl, `document.querySelectorAll('.dot')[${dotIndex}].click(); 1`)
+  await sleep(500)
+}
+
+const main = async () => {
+  const backups = [PREFS_JSON, TODOS_JSON, SCHEDULE_JSON, SHELF_JSON].map((f) => [
+    f,
+    existsSync(f) ? readFileSync(f, 'utf8') : null
+  ])
+
+  // 种子：12 条待办（列表可滚）、6 个真实文件（横条可滚）、固定 3 个页签
+  const dir = mkdtempSync(join(tmpdir(), 'island-preview-feedback-'))
+  const files = Array.from({ length: 6 }, (_, i) => {
+    const p = join(dir, `文件${i + 1}.txt`)
+    writeFileSync(p, 'x')
+    return p
+  })
+  writeFileSync(
+    TODOS_JSON,
+    JSON.stringify(
+      {
+        todos: Array.from({ length: 12 }, (_, i) => ({
+          id: `t${i + 1}`,
+          text: `任务 ${i + 1}`,
+          done: false,
+          createdAt: Date.now() - (12 - i) * 1000
+        }))
+      },
+      null,
+      2
+    ),
+    'utf8'
+  )
+  writeFileSync(SCHEDULE_JSON, JSON.stringify({ items: [] }, null, 2), 'utf8')
+  writeFileSync(
+    SHELF_JSON,
+    JSON.stringify(
+      {
+        items: files.map((p, i) => ({
+          id: `s${i + 1}`,
+          path: p,
+          name: basename(p),
+          size: 1,
+          addedAt: Date.now() - i
+        }))
+      },
+      null,
+      2
+    ),
+    'utf8'
+  )
+  writeFileSync(
+    PREFS_JSON,
+    JSON.stringify({ pagesCustom: { pages: [0, 1, 2] }, shelfView: 'lg' }, null, 2),
+    'utf8'
+  )
+
+  const child = spawn(
+    join(ROOT, 'node_modules', 'electron', 'dist', 'electron.exe'),
+    ['.', `--remote-debugging-port=${CDP_PORT}`],
+    {
+      cwd: ROOT,
+      env: (() => {
+        const e = { ...process.env }
+        delete e.ELECTRON_RUN_AS_NODE
+        return e
+      })(),
+      stdio: 'ignore'
+    }
+  )
+  let exited = false
+  child.on('exit', () => {
+    exited = true
+  })
+
+  try {
+    const ws = await connect()
+    await sleep(1500)
+
+    // ---------- P1：重复「结束日期」月历完整显示 ----------
+    await openPage(ws, 0)
+    await cdp(ws, `document.querySelector('.todo-repeat-btn').click(); 1`)
+    await settle(ws, `1`, 250)
+    await cdp(ws, `document.querySelector('[data-repeat-opt="weekly"]').click(); 1`)
+    await settle(ws, `1`, 250)
+    const p1text = await cdp(
+      ws,
+      `(()=>({
+        untilLabel: [...document.querySelectorAll('.repeat-pop-until span')].map(e=>e.textContent).join(''),
+        hint: document.querySelector('.repeat-pop-hint')?.textContent ?? null,
+        title: document.querySelector('[data-repeat-until]')?.getAttribute('title') ?? null
+      }))()`
+    )
+    console.log('[P1] 文案:', JSON.stringify(p1text))
+    assert(String(p1text.untilLabel).includes('结束日期'), '行标签应为「结束日期」')
+    assert(String(p1text.hint).includes('设了时间才会到点提醒'), '应有重复语义说明')
+    assert(String(p1text.title).includes('不限则一直重复'), '结束日期按钮应有说明 tooltip')
+
+    await cdp(ws, `document.querySelector('[data-repeat-until]').click(); 1`)
+    const p1 = await settle(
+      ws,
+      `(()=>{
+        const p=document.querySelector('.todo-repeat-pop');
+        const cal=p?.querySelector('.cal');
+        const days=[...p.querySelectorAll('.cal-day')].filter(Boolean);
+        const last=days[days.length-1]?.getBoundingClientRect();
+        const pr=p?.getBoundingClientRect();
+        return {
+          innerH: innerHeight,
+          popBottom: pr?.bottom ?? null,
+          calBottom: cal?.getBoundingClientRect().bottom ?? null,
+          lastDayBottom: last?.bottom ?? null,
+          lastDayText: days[days.length-1]?.textContent?.trim() ?? null
+        };
+      })()`,
+      400
+    )
+    console.log('[P1] 结束日期浮层:', JSON.stringify(p1))
+    assert(p1.popBottom !== null, '结束日期浮层应存在')
+    assert(p1.popBottom <= p1.innerH + 0.5, `浮层不应超出窗口：bottom=${p1.popBottom} innerH=${p1.innerH}`)
+    assert(p1.calBottom <= p1.innerH + 0.5, `月历不应超出窗口：bottom=${p1.calBottom} innerH=${p1.innerH}`)
+    // 收起浮层，避免挡住后面的列表操作
+    await cdp(ws, `document.querySelector('.todo-repeat-btn').click(); 1`)
+    await settle(ws, `1`, 200)
+
+    // ---------- P2：待办列表滚轮一次一行 ----------
+    const p2a = await cdp(
+      ws,
+      `(()=>{
+        const el=document.querySelector('.todo-list');
+        el.scrollTop=0;
+        const row=el.querySelector('.todo-item');
+        const before=el.scrollTop;
+        el.dispatchEvent(new WheelEvent('wheel',{deltaY:100,bubbles:true,cancelable:true}));
+        return {
+          before,
+          after: el.scrollTop,
+          rowH: row?.offsetHeight ?? null,
+          scrollable: el.scrollHeight-el.clientHeight
+        };
+      })()`
+    )
+    console.log('[P2] 待办列表滚轮:', JSON.stringify(p2a))
+    assert(p2a.scrollable > 1, '种子待办应让列表可滚动')
+    assert(p2a.after > p2a.before, '滚轮应向下滚动')
+    const p2step = p2a.after - p2a.before
+    assert(p2step <= (p2a.rowH ?? 40) + 10, `一次应只滚一行：step=${p2step} rowH=${p2a.rowH}`)
+    assert(p2step < 70, `不应沿用原生 delta≈100：step=${p2step}`)
+
+    // 再滚一格，仍是一行
+    const p2b = await cdp(
+      ws,
+      `(()=>{
+        const el=document.querySelector('.todo-list');
+        const before=el.scrollTop;
+        el.dispatchEvent(new WheelEvent('wheel',{deltaY:100,bubbles:true,cancelable:true}));
+        return { before, after: el.scrollTop };
+      })()`
+    )
+    console.log('[P2b] 第二次滚轮:', JSON.stringify(p2b))
+    assert(Math.abs(p2b.after - p2b.before - p2step) <= 1, '第二次滚动步长应一致')
+
+    // ---------- P3：置物架横条滚轮 / 箭头一次一个图标 ----------
+    await openPage(ws, 1)
+    const p3 = await settle(
+      ws,
+      `(()=>{
+        const st=document.querySelector('.shelf-strip');
+        const cell=st?.querySelector('.shelf-cell');
+        st.scrollLeft=0;
+        const before=st.scrollLeft;
+        st.dispatchEvent(new WheelEvent('wheel',{deltaY:100,bubbles:true,cancelable:true}));
+        return {
+          before,
+          after: st.scrollLeft,
+          cellW: cell?.offsetWidth ?? null,
+          scrollable: st.scrollWidth-st.clientWidth,
+          cells: st.querySelectorAll('.shelf-cell').length
+        };
+      })()`,
+      500
+    )
+    console.log('[P3] 置物架横滚:', JSON.stringify(p3))
+    assert(p3.scrollable > 1, '6 个格子应让横条可滚动')
+    const p3step = p3.after - p3.before
+    assert(p3step > 40, '滚轮应确实滚动')
+    assert(
+      Math.abs(p3step - ((p3.cellW ?? 84) + 8)) <= 3,
+      `一次应只滚一个格子 + 间距：step=${p3step} cellW=${p3.cellW}`
+    )
+
+    // 箭头也按一格滚
+    await cdp(ws, `(()=>{const st=document.querySelector('.shelf-strip'); st.scrollLeft=0; return 1})()`)
+    await cdp(ws, `document.querySelector('.shelf-scroll-arrow.right').click(); 1`)
+    const p3b = await settle(
+      ws,
+      `(()=>({ left: document.querySelector('.shelf-strip').scrollLeft }))()`,
+      500
+    )
+    console.log('[P3b] 箭头滚动:', JSON.stringify(p3b))
+    assert(
+      Math.abs(p3b.left - ((p3.cellW ?? 84) + 8)) <= 3,
+      `箭头一次也应只滚一格：left=${p3b.left} cellW=${p3.cellW}`
+    )
+
+    // ---------- P4：通知免打扰列表的应用名与副标题 ----------
+    const fakeGuid = '{D4E5734A-0E01-447D-B3BD-484C423DF464}'
+    await cdp(
+      ws,
+      `window.island.prefsSet({ notifyMutedApps: ['SecurityCenter','ScreenSketch_8wekyb3d8bbwe',${JSON.stringify(fakeGuid)}] })`
+    )
+    await cdp(ws, `window.island.openSettings('general'); 1`)
+    const settingsWs = await connect('settings.html')
+    await waitFor(
+      async () =>
+        (await cdp(settingsWs, `document.querySelectorAll('[data-muted-app]').length >= 3`)) === true,
+      '设置页出现免打扰开关'
+    )
+    const p4 = await cdp(
+      settingsWs,
+      `(()=>{
+        const rows=[...document.querySelectorAll('[data-muted-app]')].map(sw=>{
+          const row=sw.closest('.set-row');
+          return {
+            id: sw.getAttribute('data-muted-app'),
+            label: row?.querySelector('.set-label')?.textContent ?? null,
+            hint: row?.querySelector('.set-hint')?.textContent ?? null
+          };
+        });
+        const card=[...document.querySelectorAll('.set-card')].find(c=>c.querySelector('.pet-set-head')?.textContent?.includes('通知免打扰'));
+        return { rows, intro: card?.querySelector('.set-note')?.textContent ?? null };
+      })()`
+    )
+    console.log('[P4] 免打扰列表:', JSON.stringify(p4))
+    const labelOf = (id) => p4.rows.find((r) => r.id === id)?.label
+    assert(labelOf('SecurityCenter') === 'Windows 安全中心', 'SecurityCenter 应显示 Windows 安全中心')
+    assert(labelOf('ScreenSketch_8wekyb3d8bbwe') === '截图工具', 'UWP 包名应显示截图工具')
+    assert(labelOf(fakeGuid) === '未知应用', 'GUID 应显示未知应用')
+    assert(
+      String(p4.intro).includes('系统通知中心不受影响'),
+      '卡片说明应讲清免打扰只影响进岛，实际 ' + p4.intro
+    )
+    const hintOf = (id) => p4.rows.find((r) => r.id === id)?.hint
+    assert(String(hintOf('SecurityCenter')).includes('已免打扰'), '已勾选应用副标题应说明已免打扰')
+    assert(!String(hintOf('SecurityCenter')).includes('通知正常显示'), '副标题不应再是无信息量的「通知正常显示」')
+
+    console.log('E2E PREVIEW-FEEDBACK PASS')
+  } finally {
+    if (!exited) {
+      try {
+        child.kill()
+      } catch {
+        /* 已退出 */
+      }
+    }
+    try {
+      rmSync(dir, { recursive: true, force: true })
+    } catch {
+      /* 临时文件删不掉不影响 */
+    }
+    for (const [f, raw] of backups) {
+      try {
+        if (raw !== null) writeFileSync(f, raw, 'utf8')
+        else if (existsSync(f)) rmSync(f, { force: true })
+      } catch {
+        /* 还原失败不掩盖测试结果 */
+      }
+    }
+  }
+}
+
+main()
+  .then(() => process.exit(0))
+  .catch((e) => {
+    console.error(e?.message ?? e)
+    process.exit(1)
+  })

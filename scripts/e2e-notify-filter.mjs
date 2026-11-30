@@ -124,13 +124,34 @@ const main = async () => {
     const islandWs = await connect()
     await sleep(1200)
 
-    // —— N1 notify:apps ——
+    // —— N1 notify:apps：{id,label}，已配置项保留、按可读名排序 ——
     const apps = await cdp(islandWs, `window.island.notifyApps()`)
     assert(Array.isArray(apps), 'N1 notify:apps 应返回数组')
-    assert(apps.includes('QQ'), 'N1 已配置的 QQ 应出现在可选列表，实际 ' + JSON.stringify(apps))
-    const sorted = [...apps].sort((a, b) => String(a).localeCompare(String(b), 'zh-Hans-CN'))
-    assert(JSON.stringify(apps) === JSON.stringify(sorted), 'N1 应用列表应排序')
-    console.log('[1] N1 通过：可选应用包含已配置项并排序')
+    assert(
+      apps.every((a) => a && typeof a.id === 'string' && typeof a.label === 'string'),
+      'N1 每项应为 {id,label}，实际 ' + JSON.stringify(apps)
+    )
+    const qq = apps.find((a) => a.id === 'QQ')
+    assert(qq, 'N1 已配置的 QQ 应出现在可选列表，实际 ' + JSON.stringify(apps))
+    assert(qq.label === 'QQ', 'N1 QQ 的可读名应为 QQ，实际 ' + qq.label)
+    const sorted = [...apps].sort(
+      (a, b) => a.label.localeCompare(b.label, 'zh-Hans-CN') || a.id.localeCompare(b.id, 'zh-Hans-CN')
+    )
+    assert(JSON.stringify(apps) === JSON.stringify(sorted), 'N1 应用列表应按可读名排序')
+
+    // N1b 可读名映射：已知系统应用 / UWP 包名 / 认不出的 GUID（SPEC-preview-feedback-1）
+    const fakeGuid = '{D4E5734A-0E01-447D-B3BD-484C423DF464}'
+    await cdp(
+      islandWs,
+      `window.island.prefsSet({ notifyMutedApps: ['QQ','SecurityCenter','ScreenSketch_8wekyb3d8bbwe',${JSON.stringify(fakeGuid)}] })`
+    )
+    await sleep(300)
+    const apps2 = await cdp(islandWs, `window.island.notifyApps()`)
+    const labelOf = (id) => apps2.find((a) => a.id === id)?.label
+    assert(labelOf('SecurityCenter') === 'Windows 安全中心', 'N1b SecurityCenter 应映射为 Windows 安全中心，实际 ' + labelOf('SecurityCenter'))
+    assert(labelOf('ScreenSketch_8wekyb3d8bbwe') === '截图工具', 'N1b UWP 包名应映射为截图工具，实际 ' + labelOf('ScreenSketch_8wekyb3d8bbwe'))
+    assert(labelOf(fakeGuid) === '未知应用', 'N1b GUID 应显示未知应用，实际 ' + labelOf(fakeGuid))
+    console.log('[1] N1/N1b 通过：可选应用带可读名、排序与兜底正确')
 
     // —— N2 设置卡片 ——
     await cdp(islandWs, `window.island.openSettings('general'); 1`)

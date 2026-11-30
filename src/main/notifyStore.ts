@@ -24,7 +24,9 @@ const MAX_ITEMS = 50
 interface NotifyItem {
   id: number // Notification.Id（稳定标识）
   order: number // 全局递增序号（新通知 = 更大 Order）
-  app: string // 应用名（AUMID 短名或原始值）
+  app: string // 应用名（AUMID 短名或原始值；免打扰匹配用，不直接展示）
+  /** 展示用可读应用名（friendlyAppName；GUID / exe 会显示「未知应用」） */
+  appLabel: string
   /** 应用图标 PNG 绝对路径（渲染层用 file:// 显示）；解析失败为 null（退回文字徽标） */
   icon: string | null
   title: string
@@ -101,6 +103,73 @@ function appShortName(aumid: string): string {
   return last || aumid
 }
 
+/**
+ * 已知应用 ID → 给人看的名字（SPEC-preview-feedback-1）。
+ *
+ * 通知库里的 `PrimaryId` 可能是 AUMID、UWP 包族名、exe 完整路径，甚至一个随机 GUID；
+ * 直接显示就是用户看到的「乱码」。这里只列实测见过、且名字确定的；
+ * 没命中的走 `friendlyAppName()` 的清洗规则，不猜。
+ */
+const APP_NAME_MAP: Record<string, string> = {
+  securitycenter: 'Windows 安全中心',
+  'lingdong-island': '灵动岛',
+  magpie: 'Magpie',
+  explorer: '文件资源管理器',
+  screensketch: '截图工具',
+  'microsoft.screensketch': '截图工具',
+  'microsoft.windowsnotepad': '记事本',
+  'microsoft.windowscalculator': '计算器',
+  'microsoft.windowsterminal': '终端',
+  'microsoft.windowsstore': 'Microsoft Store',
+  'microsoft.zunemusic': '媒体播放器',
+  'microsoft.yourphone': '手机连接',
+  'microsoft.outlookforwindows': 'Outlook',
+  'microsoft.windowscommunicationsapps': '邮件',
+  'microsoft.windowsalarms': '闹钟和时钟',
+  'microsoft.windowscamera': '相机',
+  'microsoft.photos': '照片',
+  'microsoft.windows.immersivecontrolpanel': '设置',
+  'windows.immersivecontrolpanel': '设置',
+  'applicationframehost': 'Windows',
+  shellexperiencehost: 'Windows',
+  shellhost: 'Windows',
+  qq: 'QQ',
+  wechat: '微信',
+  weixin: '微信',
+  dingtalk: '钉钉',
+  feishu: '飞书',
+  lark: '飞书',
+  telegram: 'Telegram',
+  discord: 'Discord',
+  slack: 'Slack',
+  chrome: 'Chrome',
+  msedge: 'Edge',
+  firefox: 'Firefox'
+}
+
+/**
+ * 把通知来源 ID 变成可读名（不改变用于匹配的原始短名）。
+ *
+ * 处理顺序：exe 完整路径取文件名 → 去掉 UWP `_<publisher哈希>` → 查映射表；
+ * 仍认不出且形如 GUID / `exe` 的统一显示「未知应用」，避免把系统标识直接糊到界面上。
+ */
+export function friendlyAppName(rawId: string, shortName: string): string {
+  const raw = String(rawId ?? '').trim()
+  const short = String(shortName ?? '').trim()
+  const base = raw.split(/[\\/]/).pop() ?? ''
+  const fromPath = /\.exe$/i.test(base) ? base.replace(/\.exe$/i, '') : ''
+  const candidate = fromPath || short
+  const stem = candidate.replace(/_[0-9a-zA-Z]{8,20}$/, '')
+  const hit =
+    APP_NAME_MAP[raw.toLowerCase()] ??
+    APP_NAME_MAP[candidate.toLowerCase()] ??
+    APP_NAME_MAP[stem.toLowerCase()]
+  if (hit) return hit
+  if (/^\{[0-9a-fA-F-]{20,}\}$/.test(candidate) || /^[0-9a-fA-F]{20,}$/.test(candidate)) return '未知应用'
+  if (!candidate || candidate.toLowerCase() === 'exe') return '未知应用'
+  return stem || candidate
+}
+
 function readWpnDatabase(): NotifyItem[] | null {
   if (!existsSync(WPN_DB)) return []
   const stamp = `${process.pid}-${Date.now()}-${tmpSeq++}`
@@ -133,10 +202,12 @@ function readWpnDatabase(): NotifyItem[] | null {
         const xml = Buffer.from(r.Payload).toString('utf8')
         const { title, body } = parseToastXml(xml)
         const app_ = r.appId ? appShortName(r.appId) : '系统通知'
+        const appLabel = r.appId ? friendlyAppName(r.appId, app_) : '系统通知'
         return {
           id: Number(r.Id),
           order: Number(r.Order),
           app: app_,
+          appLabel,
           icon: appIconCached(app_),
           title: title || '(无标题)',
           body,
@@ -404,12 +475,23 @@ export function setupNotifyStore(): void {
     return { items: visibleItems(), unread: unreadCount(), lastOrder: readMark() }
   })
   ipcMain.handle('notify:open-source', (_e, appName: string, launch: string | null) => openSource(appName, launch))
-  // 设置页「通知免打扰」可选的应用：当前读到的 + 已配置的（已配置但暂时没消息也保留）
-  ipcMain.handle('notify:apps', (): string[] => {
-    const apps = new Set<string>()
-    for (const it of cached) if (it.app) apps.add(it.app)
-    for (const a of getPrefs().notifyMutedApps ?? []) apps.add(a)
-    return [...apps].sort((a, b) => a.localeCompare(b, 'zh-Hans-CN'))
+  // 设置页「通知免打扰」可选的应用：当前读到的 + 已配置的（已配置但暂时没消息也保留）。
+  // id 是原始短名（写入偏好、精确匹配用），label 是给人看的名字（SPEC-preview-feedback-1）。
+  ipcMain.handle('notify:apps', (): { id: string; label: string }[] => {
+    const map = new Map<string, string>()
+    for (const it of cached) {
+      if (it.app) map.set(it.app, it.appLabel || friendlyAppName(it.app, it.app))
+    }
+    for (const a of getPrefs().notifyMutedApps ?? []) {
+      if (!map.has(a)) map.set(a, friendlyAppName(a, appShortName(a)))
+    }
+    return [...map.entries()]
+      .map(([id, label]) => ({ id, label }))
+      .sort(
+        (a, b) =>
+          a.label.localeCompare(b.label, 'zh-Hans-CN') ||
+          a.id.localeCompare(b.id, 'zh-Hans-CN')
+      )
   })
 }
 

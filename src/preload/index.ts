@@ -24,7 +24,10 @@ export interface StatusSnapshot {
 export interface NotifyItem {
   id: number
   order: number
+  /** 原始应用短名：免打扰匹配与打开来源用，不直接展示 */
   app: string
+  /** 展示用可读应用名（「未知应用」兜底） */
+  appLabel: string
   /** 应用图标 PNG 绝对路径（file:// 显示）；解析失败为 null（UI 退回应用名文字徽标） */
   icon: string | null
   title: string
@@ -627,7 +630,7 @@ const api = {
     return ipcRenderer.invoke('notify:clear-all')
   },
   /** 通知免打扰（SPEC-notify-filter）：可过滤的应用名（当前读到的 + 已配置的，去重排序） */
-  notifyApps(): Promise<string[]> {
+  notifyApps(): Promise<{ id: string; label: string }[]> {
     return ipcRenderer.invoke('notify:apps')
   },
   /** 尝试打开通知来源：优先 launch 深链直达界面，映射不到兜底打开 Windows 通知设置 */
