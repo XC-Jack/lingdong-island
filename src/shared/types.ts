@@ -60,7 +60,7 @@ export const WIDGET_SIZES = ['sm', 'md', 'lg'] as const
 export type WidgetSize = (typeof WIDGET_SIZES)[number]
 
 /**
- * 各组件卡的尺寸偏好：键 = 页面索引字符串（'0'..'5'），缺失 = sm。
+ * 各组件卡的尺寸偏好：键 = 页面索引字符串（'0'..'4'），缺失 = sm。
  * 只存非 sm 的项（spec：prefs 里不堆默认值）。放在 prefs 顶层而不是 pagesCustom 里，
  * 因为设置窗口写 pagesCustom 时只带 pages/collapsed/order，合进去会被整体覆盖。
  */

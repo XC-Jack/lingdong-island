@@ -376,7 +376,7 @@ function normalizePagesCustom(v: unknown): PagesCustom | null {
 
 /**
  * 规整组件尺寸表（SPEC-widget-sizes）：与主进程 prefsStore 的规则保持一致——
- * 键只收 0..5，值只收 md/lg，sm 不落盘。缺失/手改坏了都当「全部小卡」。
+ * 键只收 0..4，值只收 md/lg，sm 不落盘。缺失/手改坏了都当「全部小卡」。
  */
 function normalizeWidgetSizes(v: unknown): WidgetSizes {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return {}
@@ -384,7 +384,7 @@ function normalizeWidgetSizes(v: unknown): WidgetSizes {
   for (const [k, val] of Object.entries(v as Record<string, unknown>)) {
     if (!/^\d+$/.test(k)) continue
     const n = Number(k)
-    if (!Number.isInteger(n) || n < 0 || n > 5) continue
+    if (!Number.isInteger(n) || n < 0 || n > 4) continue
     if (val === 'md' || val === 'lg') out[k] = val
   }
   return out
@@ -4916,7 +4916,7 @@ export default function App(): React.JSX.Element {
   // 编辑页开着时优先聚焦编辑框，不打断已有草稿；否则聚焦底部输入框，光标放末尾。
   useEffect(() => {
     if (!quickFocusPending.current) return
-    if (!expandedRef.current || view !== 5) return
+    if (!expandedRef.current || view !== 4) return
     quickFocusPending.current = false
     const id = window.requestAnimationFrame(() => {
       const el =
