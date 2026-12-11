@@ -134,6 +134,12 @@ interface PrefsShape {
    * 缺失/true = 进岛；false = 所有应用的通知都不进岛（列表/红点/横幅），系统通知中心不动。
    */
   notifyInIsland?: boolean
+  /**
+   * 开机自启的用户选择（SPEC-autostart-persist）。
+   * 与其它偏好的区别：它同时对应一条系统注册表项，注册表项会被卸载/改名/换路径弄丢，
+   * 所以这里留一份，安装版启动时据此对账恢复。缺失 = 本功能引入前的老数据。
+   */
+  autoStart?: boolean
 }
 
 /** 页面索引的合法上限：0 待办 / 1 置物架 / 2 通知 / 3 日程 / 4 音乐 / 5 随手记 */
@@ -453,6 +459,7 @@ function load(): PrefsShape {
     const ws = normalizeWidgetSizes(parsed.widgetSizes)
     if (ws) out.widgetSizes = ws
     if (typeof parsed.notifyInIsland === 'boolean') out.notifyInIsland = parsed.notifyInIsland
+    if (typeof parsed.autoStart === 'boolean') out.autoStart = parsed.autoStart
     // 兼容本轮早先的单条字段（分支内试过）：有旧值且没有新表时迁移到 notes。
     // 不主动写盘；下一次任何偏好写入会按新结构落盘、旧字段随之消失。
     if (!shortcuts) {
@@ -575,7 +582,7 @@ function applyPatch(payload: unknown): PrefsShape | null {
   const data = load()
   // 快照一份用于事后比较（load() 每次返回新对象，直接引用会被后续赋值改掉）
   const before = JSON.stringify(data)
-  const { pagesCustom, shelfView, musicIntro, noteIntro, petSkin, petMode, petOutMode, petWindowPos, avoidMode, neteaseCdpMode, clockFormat, scheduleRemindEvery, islandTheme, islandClearInk, shortcuts, widgetSizes, notifyInIsland, desktopLyricEnabled, collapsedLyric, musicSourcePin, musicKnownPlayers } =
+  const { pagesCustom, shelfView, musicIntro, noteIntro, petSkin, petMode, petOutMode, petWindowPos, avoidMode, neteaseCdpMode, clockFormat, scheduleRemindEvery, islandTheme, islandClearInk, shortcuts, widgetSizes, notifyInIsland, autoStart, desktopLyricEnabled, collapsedLyric, musicSourcePin, musicKnownPlayers } =
     (payload ?? {}) as {
       pagesCustom?: unknown
       shelfView?: unknown
@@ -594,6 +601,7 @@ function applyPatch(payload: unknown): PrefsShape | null {
       shortcuts?: unknown
       widgetSizes?: unknown
       notifyInIsland?: unknown
+      autoStart?: unknown
       desktopLyricEnabled?: unknown
       collapsedLyric?: unknown
       musicSourcePin?: unknown
@@ -652,6 +660,9 @@ function applyPatch(payload: unknown): PrefsShape | null {
   // 通知总开关（SPEC-preview-feedback-2）：明确传布尔才改；缺省视为开
   if (typeof notifyInIsland === 'boolean') data.notifyInIsland = notifyInIsland
   else if (notifyInIsland !== undefined) delete data.notifyInIsland
+  // 开机自启选择（SPEC-autostart-persist）：明确传布尔才改，prefs 里留一份供启动对账
+  if (typeof autoStart === 'boolean') data.autoStart = autoStart
+  else if (autoStart !== undefined) delete data.autoStart
   // 整表替换：传了 widgetSizes 就按它重写；空表 = 全部回到小卡
   if (widgetSizes !== undefined) {
     const next = normalizeWidgetSizes(widgetSizes)
