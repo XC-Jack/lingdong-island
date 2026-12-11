@@ -121,4 +121,18 @@
 
 仍未验证：tray 菜单与岛内右键原生菜单的真实点击（试过真实右键、CDP 可信右键、直接 `showAppMenu()` + 键盘选择，设置窗口均未打开，未取得失败证据）、多显示器 / 非 100% 缩放 / 全屏避让、真实重启自启。
 
-发布：未 push、未创建 Release。GitHub 现有 `v0.6.13` Release 是旧全功能包，与本地同名文件内容不同。
+发布状态：本节的记录写于发布前；实际已作为 `v0.6.14` 发布，见第十节。
+
+## 十、发布 0.6.14（2026-12-11）
+
+用户指示「开始上传 GitHub，直接 14 就行」，按 `Z` 位从 `0.6.13` 升到 `0.6.14`，不沿用旧版本号。
+
+- 版本提交 `8620fb6`（`package.json` 0.6.14），合并提交 `a82652e`；标签 `v0.6.14` 指向 `8620fb6`。
+- `typecheck` / `build` `[实测]`：EXIT=0。
+- 打包 `[实测]`：`npx electron-builder --win -c.electronDist=node_modules/electron/dist -c.compression=normal` EXIT=0。安装包 122,713,503 B / SHA256 `220B565CE9EDD9474768D5996CDC7AE53A5E04CF71CA7E95B25EBF60F27EC9CD` / sha512 `PG5gJZoztkKlVSuH81qSkZcjnjvlqHtEUDOdrsGOUwYrAslgg+VVDOeXrbQtpqzImaOfqaP3m9nfNdkzW9yMug==`；blockmap 128,941 B；`latest.yml` size / sha512 与包一致。
+- 装机 `[实测]`：静默安装 EXIT=0；`灵动岛.exe` FileVersion 0.6.14；装机 asar 11,925,565 B / SHA256 `0E7DCB24F60BBFEA2B3EA1A676E5CAD20137A4FB07B0D007E1A47E2F5DD0B661`，与打包产物一致；启动日志 `version=0.6.14 packaged=true`、`autostart: ok pref=true os=true`、双快捷键注册，4 进程常驻。
+- 更新检查 `[实测]`：发布后重启复检，日志 `Update for version 0.6.14 is not available (latest version: 0.6.14)` → `update: none (latest 0.6.14)`。
+- 推送 `[实测]`：`main` `c447053..a82652e`、标签 `v0.6.14` 均推送成功（`git rev-list --left-right --count origin/main...main` = `0 0`）。
+- GitHub Release `[实测]`：`v0.6.14` 已创建（Latest，非草稿、非预发布），上传 exe / blockmap / `latest.yml` 三件套（122,713,503 / 128,941 / 362 B，与本地一致）；公开 `latest.yml` 返回 `version: 0.6.14`，sha512 与本地一致；原 Latest `v0.6.13` 已 PATCH 为 **Pre-release**，正文首行加「旧版本：已被 v0.6.14 取代」。
+- 清理 `[实测]`：先用临时文件验证 `SendToRecycleBin` 行为，再把 `release/` 里的 0.6.13 安装包 / blockmap、`builder-debug.yml`、`win-unpacked` 移入回收站；现 `release/` 只剩 0.6.14 三件套。
+- 仍未验证：托盘与岛内右键原生菜单真实点击、多显示器 / 非 100% 缩放 / 全屏避让、真实重启自启；真实浏览器下载 `latest.yml` 只核对了内容，未在另一台机器走完整更新流程。
