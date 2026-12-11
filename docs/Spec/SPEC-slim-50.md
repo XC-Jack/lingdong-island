@@ -114,10 +114,11 @@
 - 启动日志：`version=0.6.13 packaged=true`、`autostart: ok pref=true os=true`、`shortcut notes registered: Control+Alt+N`、`shortcut quick registered: Control+Alt+Space`；4 进程常驻。
 - 全局快捷键（PowerShell `keybd_event` 真实按键）：Ctrl+Alt+N → 岛展开、`page-4` 随手记、`.panel-title`「随手记」、`textarea.note-input` 获焦；Ctrl+Alt+Space → 打开独立快速输入窗（`quick.html`，标题「快速记一条」，`input.quick-input` 获焦）。
 - 设置窗口：经 `window.island.openSettings('general')` 打开；左导航 6 项正常；`.set-opt-mode` 11 处 / `.set-opt-head` 3 处，旧 `pet-set` 类 0 处；计算样式 `display:flex`、`padding:9px 4px`、`font-size:13px`。
-- 开发构建最终提交 `e6acf8c` 上另验证过：文件拖入置物架成功；日程到点产生真实 Windows 通知。安装版 asar 与之同源，未在安装版重跑这两项。
+- 安装版隔离数据目录（`--user-data-dir=.tmp/installed-user`）复测：CDP 合成拖拽 `drop-installed.txt`（15 B）成功进入置物架（`shelfList` 返回 `size:15, missing:false`）；安排 13:49 的「安装版提醒验证」到点后，`notifyList` 出现真实 Windows 通知（title「日程提醒：安装版提醒验证」，body「现在是 13:49，该做这件事了」）。测试数据已清掉。
+- 开发构建最终提交 `e6acf8c` 上也验证过同样两项，结果一致。
 
-更新检查 `[未验证]`：安装版首轮检查遇 `net::ERR_CONNECTION_RESET`；同版本全功能构建此前曾返回 `update: none (latest 0.6.13)`。结论按未验证处理。
+更新检查 `[实测]`：安装版（隔离数据目录）启动 60 秒后自动检查，返回 `update: none (latest 0.6.13)`。默认数据目录首轮遇 `net::ERR_CONNECTION_RESET`，10 分钟后重试，属网络瞬断。
 
-仍未验证：tray 菜单与岛内右键原生菜单的真实点击、多显示器 / 非 100% 缩放 / 全屏避让、真实重启自启、安装版上的真实通知与拖拽复测。
+仍未验证：tray 菜单与岛内右键原生菜单的真实点击（试过真实右键、CDP 可信右键、直接 `showAppMenu()` + 键盘选择，设置窗口均未打开，未取得失败证据）、多显示器 / 非 100% 缩放 / 全屏避让、真实重启自启。
 
 发布：未 push、未创建 Release。GitHub 现有 `v0.6.13` Release 是旧全功能包，与本地同名文件内容不同。
