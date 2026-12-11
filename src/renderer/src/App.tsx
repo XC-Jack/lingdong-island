@@ -4908,7 +4908,7 @@ export default function App(): React.JSX.Element {
     // 页面管理里关掉的组件：主进程本不该注册它的快捷键，这里再兜一层，
     // 避免按到「看不到的页面」把岛弄成空面板。
     if (!enabledPages.includes(target)) return
-    quickFocusPending.current = target === 5 // 随手记才有输入框要聚焦
+    quickFocusPending.current = target === 4 // 随手记才有输入框要聚焦
     openComponentPage(target)
   }, [openPageTick, openComponentPage, enabledPages])
 
@@ -5329,7 +5329,7 @@ export default function App(): React.JSX.Element {
                           {i === 1 && shelfCount > 0 && <span className="widget-num">{shelfCount}</span>}
                           {i === 2 && notifyUnread > 0 && <span className="widget-num">{notifyUnread}</span>}
                           {i === 3 && scheduleCount > 0 && <span className="widget-num">{scheduleCount}</span>}
-                          {i === 5 && noteCount > 0 && <span className="widget-num">{noteCount}</span>}
+                          {i === 4 && noteCount > 0 && <span className="widget-num">{noteCount}</span>}
                           <span className="widget-label">{PAGE_META[i].label}</span>
                           <span className="widget-meta">{meta}</span>
                           <span className="widget-sub">{sub}</span>
