@@ -800,6 +800,8 @@ app.whenReady().then(() => {
   setupExportStore()
   setupImportStore()
   setupPrefsStore()
+  // 开机自启对账（SPEC-autostart-persist）：偏好已加载，安装版按它恢复/清理系统自启项
+  reconcileAutostart()
   setupMusicStore()
   // 歌词（SPEC-music-lyric）：只注册 IPC，真正联网只在渲染层来问时才发生
   setupLyricStore()
@@ -1241,18 +1243,30 @@ const AUTOSTART_ARGS: string[] = app.isPackaged
   ? ['--hidden']
   : [join(__dirname, '..', '..'), '--hidden']
 
-ipcMain.handle('autostart:get', () => {
+/** 读取系统里真实的自启状态（必须与写入传同一组 args） */
+function readAutostart(): boolean {
   return app.getLoginItemSettings({ args: AUTOSTART_ARGS }).openAtLogin === true
-})
+}
 
-// 设置/取消开机自启
-ipcMain.handle('autostart:set', (_e, on: unknown) => {
+/** 写系统自启项并读回真实结果（系统拒绝时不能按入参报告成功） */
+function applyAutostart(on: boolean): boolean {
   app.setLoginItemSettings({
-    openAtLogin: on === true,
+    openAtLogin: on,
     // 自启时以隐藏方式拉起（窗口逻辑自己 ready-to-show showInactive）
     args: AUTOSTART_ARGS
   })
-  const real = app.getLoginItemSettings({ args: AUTOSTART_ARGS }).openAtLogin === true
+  return readAutostart()
+}
+
+ipcMain.handle('autostart:get', () => readAutostart())
+
+// 设置/取消开机自启
+ipcMain.handle('autostart:set', (_e, on: unknown) => {
+  const desired = on === true
+  // 先记用户选择再写系统（SPEC-autostart-persist）：自启项只存在注册表里，
+  // 会被卸载/改名/换安装路径弄丢；prefs.json 在 userData 里，更新卸载都不动它。
+  patchPrefs({ autoStart: desired })
+  const real = applyAutostart(desired)
   // 广播真实状态（SPEC-settings-shell 阻断项 B2）：岛头部胶囊与设置窗口的开关是两处
   // 独立渲染进程，不广播的话改完只有当前窗口变，另一处要等到重启才同步。
   // 用真实值而非入参——系统拒绝写入时两边都得看到实际结果。
@@ -1261,3 +1275,31 @@ ipcMain.handle('autostart:set', (_e, on: unknown) => {
   }
   return real
 })
+
+/**
+ * 启动时对账（SPEC-autostart-persist）：把 prefs 里的用户选择与系统注册表项对齐。
+ *
+ * 为什么需要：安装/更新/卸载的某些路径会删掉或改名 Run 值，安装路径变化也会让旧值失效，
+ * 而用户的选择此前只存在那条注册表项里，丢了就永远读回 false。现在 prefs.json 留了一份，
+ * 启动时发现「偏好为开但系统项没了」就补回。
+ *
+ * 只在安装版执行：开发版写自启会指向 node_modules 里的 electron.exe，没有意义还污染用户注册表。
+ */
+function reconcileAutostart(): void {
+  if (!app.isPackaged || process.platform !== 'win32') return
+  const pref = getPrefs().autoStart
+  const osOn = readAutostart()
+  if (pref === true && !osOn) {
+    const real = applyAutostart(true)
+    startupLog(`autostart: restore pref=true os=false -> ${real}`)
+  } else if (pref === false && osOn) {
+    const real = applyAutostart(false)
+    startupLog(`autostart: clear pref=false os=true -> ${real}`)
+  } else if (pref === undefined && osOn) {
+    // 本功能引入前的老用户：系统里本来就是开，记下来，以后更新丢了能恢复
+    patchPrefs({ autoStart: true })
+    startupLog('autostart: adopt os=true into prefs')
+  } else {
+    startupLog(`autostart: ok pref=${String(pref)} os=${osOn}`)
+  }
+}

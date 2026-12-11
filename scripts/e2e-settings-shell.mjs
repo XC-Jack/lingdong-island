@@ -19,7 +19,7 @@
  *
  * 跑前：npm run build（e2e 加载 out/ 产物）。脚本自己启停 electron，结束恢复 prefs/notif-read。
  */
-import { spawn, execSync } from './isolate-userdata.mjs'
+import { spawn, execSync, execFileSync } from './isolate-userdata.mjs'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -30,6 +30,8 @@ const INSPECT_PORT = 9229
 const USER_DATA = join(process.env.APPDATA, 'lingdong-island')
 const PREFS = join(USER_DATA, 'prefs.json')
 const NOTIF_READ = join(USER_DATA, 'notif-read.json')
+const RUN_KEY = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run'
+const RUN_VALUE = 'com.xcjack.lingdong-island'
 
 const DEFAULT_ORDER = ['battery', 'pet', 'clock', 'net', 'todo', 'bell']
 
@@ -123,22 +125,50 @@ let child = null
 const prefsBackup = existsSync(PREFS) ? readFileSync(PREFS, 'utf8') : null
 const notifBackup = existsSync(NOTIF_READ) ? readFileSync(NOTIF_READ, 'utf8') : null
 /**
- * S9 会真的开关机自启（改注册表）。原值必须在模块级记录、且恢复动作放 finally：
- * 只要恢复写在 S9 块内部，中间任一 await 抛异常或进程被强杀就漏恢复，用户的开机自启
- * 会停在测试翻转后的状态。恢复要在 killApp() 之前做——应用已被杀掉就没法调 IPC 了。
+ * S9 会真的写/删 HKCU Run 里的自启项（值名 = appId）。原值不能通过 IPC 的
+ * autostartGet 记录：dev 版 exe 路径与安装版不同，安装版那条 Run 值在 dev 版里
+ * 读出来是 false，「按原值写回」实际执行的是 autostartSet(false)，会把用户真实的
+ * 开机自启项删掉（2026-12-11 排查 SPEC-autostart-persist 时发现）。
+ * 改为测试开始前直接从注册表快照原始字符串，finally 里原样写回；恢复动作放 finally，
+ * 中间任一 await 抛异常或进程被强杀也能恢复。
  */
-let autostartOrig = null
-async function restoreAutostart() {
-  if (autostartOrig === null) return
+let autostartRunOrig = null // null = 快照失败，不做恢复（比写错更安全）
+/** 用 PowerShell + UTF8 读，避开 reg.exe 按 OEM 代码页输出导致中文路径乱码 */
+function queryAutostartRun() {
+  const out = execSync(
+    `powershell -NoProfile -Command "[Console]::OutputEncoding=[Text.Encoding]::UTF8; try { (Get-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run' -Name '${RUN_VALUE}' -ErrorAction Stop).'${RUN_VALUE}' } catch { '__ABSENT__' }"`,
+    { encoding: 'utf8' }
+  ).trim()
+  return out === '' ? '__ABSENT__' : out
+}
+function snapshotAutostartRun() {
   try {
-    await islandEval(`window.island.autostartSet(${autostartOrig})`)
-    await sleep(500)
-    const now = await islandEval(`window.island.autostartGet()`)
-    if (now !== autostartOrig) console.log(`  ! 自启恢复失败：期望 ${autostartOrig}，实际 ${now}`)
-  } catch (e) {
-    console.log('  ! 自启恢复异常（应用可能已退出）：' + (e?.message ?? e))
+    autostartRunOrig = queryAutostartRun()
+  } catch {
+    autostartRunOrig = null
+    console.log('  ! 无法快照开机自启注册表原值，测试结束后不会自动恢复自启项')
   }
 }
+function restoreAutostart() {
+  if (autostartRunOrig === null) return
+  try {
+    execFileSync('reg', ['delete', RUN_KEY, '/v', RUN_VALUE, '/f'], { stdio: 'ignore' })
+  } catch { /* 本来就不存在 */ }
+  if (autostartRunOrig !== '__ABSENT__') {
+    try {
+      execFileSync('reg', ['add', RUN_KEY, '/v', RUN_VALUE, '/t', 'REG_SZ', '/d', autostartRunOrig, '/f'], { stdio: 'ignore' })
+    } catch (e) {
+      console.log('  ! 恢复开机自启 Run 值失败：' + (e?.message ?? e))
+    }
+  }
+  try {
+    const now = queryAutostartRun()
+    if (now !== autostartRunOrig) console.log(`  ! 自启恢复不一致：期望 ${autostartRunOrig}，实际 ${now}`)
+  } catch { /* 只做提示，不阻断测试收尾 */ }
+}
+
+// 在任何用例之前快照，S9 中途失败也能在 finally 恢复真实自启项
+snapshotAutostartRun()
 
 try {
   mkdirSync(USER_DATA, { recursive: true })
@@ -253,9 +283,8 @@ try {
   // 岛头部那枚 .autostart-toggle 胶囊已删，原来的 S9a/S9c/S9d 依赖点胶囊，改写为
   // 「确认岛上没有胶囊 + 设置页开关能改主进程 + 主进程变化仍会广播到设置页」。
   {
-    // 自启会真的改注册表，先记原值（模块级变量，finally 里兜底恢复）
+    // 原值已在测试开始前从注册表快照（restoreAutostart），这里只记录 dev 版视角供断言
     const orig = await islandEval(`window.island.autostartGet()`)
-    autostartOrig = orig
     // 展开岛，确认头部没有胶囊了
     await islandEval(`(() => { const el = document.querySelector('.island'); if (el && !el.className.includes('expanded')) el.click(); return 'ok' })()`)
     await sleep(900)
@@ -283,7 +312,6 @@ try {
 
     // 正常路径先恢复（finally 里还有一道兜底，见 restoreAutostart）
     await restoreAutostart()
-    autostartOrig = null
     await islandEval(`(() => { const el = document.querySelector('.island'); if (el && el.className.includes('expanded')) el.click(); return 'ok' })()`)
     await sleep(700)
   }
@@ -616,7 +644,7 @@ try {
   failed++
   console.log('  ✗ 异常：' + (e?.stack ?? e?.message ?? e))
 } finally {
-  // 恢复顺序有讲究：注册表要赶在 killApp() 之前（靠应用 IPC 写回去），
+  // 注册表恢复直接走 reg.exe，不再依赖应用 IPC，但仍放在 killApp() 之前做；
   // 文件备份在应用杀掉后写更安全（不会被运行中的应用覆写）。
   await restoreAutostart()
   killApp()
