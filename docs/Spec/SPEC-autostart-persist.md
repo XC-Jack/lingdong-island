@@ -90,5 +90,12 @@
 ## 九、验收记录
 
 - 2026-12-11 用户经 AskUserQuestion 选择「合并、打包装机并推送（推荐）」，明确授权合并、打包安装与发版。已合并 `main`（合并提交 `403c846`），版本 `0.6.13`（版本提交 `22ccbd5`），打包装机并发布。
-- 独立验收：按工程规则第三节第 5 条随批次统一做，尚未进行；`main` 上的固定提交为 `22ccbd5`（本 SPEC 的实现提交为 `63c3780` / `45ff9c6`）。
+- **独立验收 [已核验]（2026-12-11，fresh context，未参与实现）**：对象固定提交 `373b24b`（含本 SPEC 代码提交 `63c3780` / `45ff9c6`、版本提交 `22ccbd5`；`22ccbd5→373b24b` 仅 3 个文档文件）。结论 **通过**，A1–A6 全部通过：
+  - A1 探针 set(true)/set(false)：`prefs.autoStart`、Run 项、`autostartGet()` 三方一致；`prefsStore` 的 `load()` 与 `applyPatch()` 均已接入。
+  - A2 `restore pref=true os=false -> true` 且 Run 补回；A3 `clear pref=false os=true -> false` 且 Run 删除；A4 `adopt os=true into prefs` 且 Run 不动。
+  - A5 开发版/e2e 的 `startup.log` 中 `autostart:` 行数为 0，打包版有对账行，形成对照。
+  - A6 `typecheck` / `build` EXIT=0；`e2e-settings-shell` PASS 60/0。
+  - 用户真实自启（验收时为开）在 e2e 与探针前后保持 `"D:\软件\灵动岛\灵动岛.exe" --hidden` / `autoStart=true` 不变。
+  - 验收方报告：`.tmp/独立验收-0.6.12-0.6.13.md`。
+- 残余风险（验收方提出，[推断]）：`autostart:set` 先写 prefs 再写系统，若系统拒绝写入，prefs 会保留用户意图而系统仍为旧值。本实现方判断不按缺陷修改：返回值与广播用真实系统值，下次安装版启动对账会再次尝试恢复；若真实现场出现拒绝，再另开 SPEC 决定是否回写偏好。
 - 已知未验证：真实重启电脑由 Windows 拉起、真实卸载→重装整链路（以删 Run 值 + 重启模拟）、Windows「启动应用」手动禁用后的表现（不在本次范围）。

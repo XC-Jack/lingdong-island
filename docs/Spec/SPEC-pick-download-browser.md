@@ -89,4 +89,13 @@
 
 ## 九、验收记录
 
-（待独立验收后补）
+- **独立验收 [已核验]（2026-12-11，fresh context，未参与实现）**：对象固定提交 `373b24b`（功能提交 `5898582`、版本提交 `7f07e88`、合并提交 `d40b522`；`22ccbd5→373b24b` 仅文档改动）。结论 **通过**，验收条件 A1–A7 全部通过：
+  - A1 拆分按钮与右箭头菜单：e2e U1–U3 全绿；IPC 枚举实测 5 条（Chrome / Edge / Quark / 豆包 / Tabbit浏览器），中文显示名正常。
+  - A2 左半主键不弹菜单、走系统默认浏览器：代码与 e2e U7 一致，日志为 `update: fake launch default …`。
+  - A3 选中浏览器后 exe 与参数正确：Chrome 假启动命令正确；`probe-browser-parse.mjs` 对 6 条注册命令解析均正确（含中文路径、夸克 `--brand-quark`）。
+  - A4 Esc / 点外 / 再次点右箭头均关闭：e2e U4、U5 通过；新增一次性探针实测二次点击后菜单关闭、`aria-expanded=false`。
+  - A5 枚举失败 / 无浏览器提示：代码核对通过，未人为制造 PowerShell 失败现场。
+  - A6 `typecheck` / `build` EXIT=0；`e2e-update-browser` PASS 21/0；`e2e-settings-shell` PASS 60/0。
+  - A7 不改注册表、不改默认浏览器：`src/main/updater.ts` 无注册表写操作，枚举 PowerShell 只读。
+  - 验收方报告：`.tmp/独立验收-0.6.12-0.6.13.md`。
+- 未验证（沿用）：真实点菜单浏览器打开 GitHub 直链并开始下载（会触发 124 MB 下载）；枚举失败现场；`%1`/`%L` 占位符替换分支（本机浏览器命令均无占位符，只做了代码核对）。
