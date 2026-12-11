@@ -135,11 +135,6 @@ export function openSettings(section: SettingsSection): void {
   settingsWindow = createSettingsWindow()
 }
 
-/** 设置窗口是否开着（e2e 与主进程内部判断用） */
-export function isSettingsOpen(): boolean {
-  return settingsWindow !== null && !settingsWindow.isDestroyed()
-}
-
 /** 关闭设置窗口（渲染层标题栏 × 调这里，而不是 window.close()，保证状态清理一致） */
 function closeSettings(): void {
   if (settingsWindow && !settingsWindow.isDestroyed()) settingsWindow.close()
