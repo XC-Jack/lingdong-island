@@ -81,6 +81,8 @@
 - 开发版不执行对账（`app.isPackaged` 门控），e2e 未触发对账。
 - `node scripts/e2e-settings-shell.mjs`：PASS 60 / 0（S9a–S9e 自启读写与双向同步全绿）。
 
+**实现期发现并修掉的问题（测试卫生）**：`e2e-settings-shell` 的 S9 会真实写/删 HKCU Run 里的自启项，原恢复逻辑用 dev 版 `autostartGet()` 记原值再 `autostartSet()` 写回；dev 版 exe 路径与安装版不同，安装版那条 Run 值在 dev 版读出来是 false，写回实际是 `autostartSet(false)`，会把用户真实的开机自启项删掉。已改为测试开始前直接从注册表快照原始字符串、finally 用 `reg.exe` 原样写回。验证：手工写入一条模拟原值（`"C:\Windows\notepad.exe" --hidden`）→ 跑全量 e2e PASS 60/0 → 结束后原值逐字符一致；模拟值随后删除。
+
 **实现期发现并修掉的问题**：第一版只改了 `load()`，没有把 `autoStart` 接进 `applyPatch()` 的字段白名单，`autostartSet` 走 `patchPrefs` 时会被静默丢弃（A4 探针发现 `prefs.json` 里没有 `autoStart`）；已补上白名单与删除分支后重跑通过。
 
 **未验证**：真实重启电脑后由 Windows 拉起（沿用历史未验证项）；卸载→重装整条链路（本次用「删 Run 值 + 重启」模拟等价场景，未真的卸载）；Windows「启动应用」里手动禁用后的表现（不在本次范围）。
