@@ -3012,7 +3012,7 @@ const PAGE_META: { icon: () => React.JSX.Element; label: string }[] = [
   { icon: IcoNote, label: '随手记' },
 ]
 
-/** 收起态状态行：按用户顺序渲染时钟/电量/网络/待办/铃铛（音乐与歌词条已移除） */
+/** 收起态状态行：按用户顺序渲染时钟/电量/网络/待办/铃铛 */
 function CollapsedStatusRow({
   order,
   renderItem

@@ -261,8 +261,8 @@ async function refresh(): Promise<NotifyItem[]> {
       if (it.order <= mark || it.order <= hidden) continue
       bannerSent.add(it.id)
       if (bannerSent.size > 500) bannerSent.clear() // 防长期驻留无限增长
-      // 用登记好的岛窗口，不要用 getAllWindows()[0]：桌宠切成「独立小窗口」后
-      // [0] 是 pet.html，横幅事件全发给宠物窗口，岛上一个提示都不弹（2026-11-12 用户实测）。
+      // 用登记好的岛窗口，不要用 getAllWindows()[0]：设置/快速输入等独立窗口也会进列表，
+      // 横幅可能发给不监听该事件的窗口，岛上一个提示都不弹（2026-11-12 用户实测）。
       sendToIsland('island:notify-arrived', it)
     }
   } else {
@@ -400,7 +400,7 @@ function launchUsable(launch: string | null): launch is string {
 function openSource(app_: string, launch: string | null): boolean {
   // 自家通知：聚焦灵动岛主窗口（没有独立窗口可开）
   if (app_ === 'lingdong-island') {
-    // 同上：不能取 getAllWindows()[0]，桌宠出岛后那个是宠物窗口
+    // 同上：不能取 getAllWindows()[0]，设置/快速输入窗可能排在前面
     const win = getIslandWindow()
     if (win) {
       if (win.isMinimized()) win.restore()

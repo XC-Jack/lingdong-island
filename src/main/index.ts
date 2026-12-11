@@ -545,7 +545,7 @@ function createWindow(): void {
   })
 
   // 登记给 notifyStore / clipboardStore 用（它们以前用 getAllWindows()[0]，
-  // 桌宠出岛后 [0] 变成宠物窗口，横幅全发给了一个不监听该事件的窗口）。
+  // 设置/快速输入等独立窗口也会进列表，横幅可能发给不监听该事件的窗口）。
   setIslandWindow(mainWindow)
 
   if (process.env['ELECTRON_RENDERER_URL']) {
@@ -683,7 +683,7 @@ app.whenReady().then(() => {
   )
   // 页面管理开关会影响「哪些组件的快捷键该注册」：任何偏好写入后做一次差量同步
   // （不含快捷键改动也只是一次 Map 比较，代价可忽略）。
-  // 托盘菜单也是一份构建时快照：桌宠出岛/回到岛里、随手记快捷键标签都读当时的 prefs，
+  // 托盘菜单也是一份构建时快照：页面开关、随手记快捷键标签都读当时的 prefs，
   // 不重建就会一直显示旧文案（2026-11-29 修）。岛内右键每次现建，不受影响。
   onPrefsWritten(() => {
     syncShortcuts()

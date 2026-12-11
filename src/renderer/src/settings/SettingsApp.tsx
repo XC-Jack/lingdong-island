@@ -463,7 +463,7 @@ export default function SettingsApp(): ReactElement {
     }
   }, [browserPickOpen])
 
-  /** 避让策略：立即生效 + 写主进程，不等「保存」（与桌宠/页面管理同一套模式） */
+  /** 避让策略：立即生效 + 写主进程，不等「保存」（与页面管理同一套模式） */
   const pickAvoidMode = (m: AvoidMode): void => {
     avoidDirty.current = true
     setAvoidMode(m)
@@ -921,59 +921,59 @@ export default function SettingsApp(): ReactElement {
                 {backupNote ? <div className="set-note set-note-inline">{backupNote}</div> : null}
               </div>
               <div className="set-card">
-                <div className="pet-set-head">全屏时怎么办</div>
+                <div className="set-opt-head">全屏时怎么办</div>
                 {AVOID_MODES.map((m) => (
                   <button
                     key={m}
                     type="button"
-                    className={`pet-set-mode ${avoidMode === m ? 'on' : ''}`}
+                    className={`set-opt-mode ${avoidMode === m ? 'on' : ''}`}
                     data-avoid-mode={m}
                     aria-pressed={avoidMode === m}
                     onClick={() => pickAvoidMode(m)}
                   >
-                    <span className="pet-set-mode-text">
-                      <span className="pet-set-mode-name">{AVOID_META[m].label}</span>
-                      <span className="pet-set-mode-desc">{AVOID_META[m].desc}</span>
+                    <span className="set-opt-mode-text">
+                      <span className="set-opt-mode-name">{AVOID_META[m].label}</span>
+                      <span className="set-opt-mode-desc">{AVOID_META[m].desc}</span>
                     </span>
-                    <span className="pet-set-radio" aria-hidden="true" />
+                    <span className="set-opt-radio" aria-hidden="true" />
                   </button>
                 ))}
               </div>
               <div className="set-card">
-                <div className="pet-set-head">时钟显示</div>
+                <div className="set-opt-head">时钟显示</div>
                 {CLOCK_FORMATS.map((f) => (
                   <button
                     key={f}
                     type="button"
-                    className={`pet-set-mode ${clockFormat === f ? 'on' : ''}`}
+                    className={`set-opt-mode ${clockFormat === f ? 'on' : ''}`}
                     data-clock-format={f}
                     aria-pressed={clockFormat === f}
                     onClick={() => pickClockFormat(f)}
                   >
-                    <span className="pet-set-mode-text">
-                      <span className="pet-set-mode-name">{CLOCK_META[f].label}</span>
-                      <span className="pet-set-mode-desc">{CLOCK_META[f].desc}</span>
+                    <span className="set-opt-mode-text">
+                      <span className="set-opt-mode-name">{CLOCK_META[f].label}</span>
+                      <span className="set-opt-mode-desc">{CLOCK_META[f].desc}</span>
                     </span>
-                    <span className="pet-set-radio" aria-hidden="true" />
+                    <span className="set-opt-radio" aria-hidden="true" />
                   </button>
                 ))}
               </div>
               <div className="set-card">
-                <div className="pet-set-head">日程提醒</div>
+                <div className="set-opt-head">日程提醒</div>
                 {SCHEDULE_REMIND_EVERY.map((m) => (
                   <button
                     key={m}
                     type="button"
-                    className={`pet-set-mode ${remindEvery === m ? 'on' : ''}`}
+                    className={`set-opt-mode ${remindEvery === m ? 'on' : ''}`}
                     data-remind-every={m}
                     aria-pressed={remindEvery === m}
                     onClick={() => pickRemindEvery(m)}
                   >
-                    <span className="pet-set-mode-text">
-                      <span className="pet-set-mode-name">{REMIND_META[m].label}</span>
-                      <span className="pet-set-mode-desc">{REMIND_META[m].desc}</span>
+                    <span className="set-opt-mode-text">
+                      <span className="set-opt-mode-name">{REMIND_META[m].label}</span>
+                      <span className="set-opt-mode-desc">{REMIND_META[m].desc}</span>
                     </span>
-                    <span className="pet-set-radio" aria-hidden="true" />
+                    <span className="set-opt-radio" aria-hidden="true" />
                   </button>
                 ))}
               </div>
@@ -1039,7 +1039,7 @@ export default function SettingsApp(): ReactElement {
             <section className="set-page">
               <h2 className="set-page-title">外观</h2>
               <div className="set-card">
-                <div className="pet-set-head">岛的主题</div>
+                <div className="set-opt-head">岛的主题</div>
                 <ThemeSection />
               </div>
             </section>

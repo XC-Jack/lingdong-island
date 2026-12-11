@@ -18,7 +18,7 @@ export function runPowerShell(script: string, timeoutMs = 25_000): Promise<strin
 /**
  * 同上，但把退出码和 stdout/stderr 一起交回。
  *
- * 软件残留检测用得到：采集脚本很长，某一段失败就会让退出码非 0，
+ * 长脚本用得到：某一段失败就会让退出码非 0，
  * 但只要最后那行 JSON 还写出来了，就应该拿这份结果继续判断，而不是整次作废。
  */
 export function runPowerShellRaw(

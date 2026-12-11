@@ -653,14 +653,8 @@ div.pm-row[draggable='true'] {
 
 /* ===== 设置项通用样式 ===== */
 
-.pet-set {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-
 /* 卡片内的标题行（比 .set-label 弱一档，表示是分组名不是设置项） */
-.pet-set-head {
+.set-opt-head {
   padding: 10px 0 8px;
   font-size: 12px;
   font-weight: 600;
@@ -669,7 +663,7 @@ div.pm-row[draggable='true'] {
 }
 
 /* 模式选项行：整行可点，右侧一枚自定义单选框 */
-.pet-set-mode {
+.set-opt-mode {
   display: flex;
   align-items: center;
   gap: 12px;
@@ -684,51 +678,51 @@ div.pm-row[draggable='true'] {
   background: transparent;
   cursor: pointer;
 }
-.pet-set-mode:not(.off):hover {
+.set-opt-mode:not(.off):hover {
   background: rgba(255, 255, 255, 0.055);
 }
-.pet-set-mode.on {
+.set-opt-mode.on {
   background: rgba(125, 216, 125, 0.1);
 }
 /* 未实现的模式：灰掉但不吃 pointer-events（要能 hover 出提示 + 屏幕阅读器读得到） */
-.pet-set-mode.off {
+.set-opt-mode.off {
   opacity: 0.45;
   cursor: default;
 }
 
-.pet-set-mode-text {
+.set-opt-mode-text {
   flex: 1 1 auto;
   min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 2px;
 }
-.pet-set-mode-name {
+.set-opt-mode-name {
   font-size: 13px;
   display: flex;
   align-items: center;
   gap: 7px;
 }
-.pet-set-mode-desc {
+.set-opt-mode-desc {
   font-size: 11.5px;
   line-height: 1.45;
   color: rgba(242, 243, 245, 0.5);
 }
 /* 单选框：选中时实心绿点，未选中时空心圈 */
-.pet-set-radio {
+.set-opt-radio {
   flex: 0 0 auto;
   width: 15px;
   height: 15px;
   border-radius: 50%;
   border: 1.5px solid rgba(255, 255, 255, 0.24);
 }
-.pet-set-mode.on .pet-set-radio,
-.theme-card.on .pet-set-radio {
+.set-opt-mode.on .set-opt-radio,
+.theme-card.on .set-opt-radio {
   border-color: #7dd87d;
   background: radial-gradient(circle, #7dd87d 0 42%, transparent 46%);
 }
 
-.pet-set-tip {
+.set-opt-tip {
   padding: 8px 2px 2px;
   font-size: 11.5px;
   line-height: 1.55;
@@ -736,7 +730,7 @@ div.pm-row[draggable='true'] {
 }
 
 /* ===== 外观：主题选择（SPEC-settings-theme） =====
-   卡片复用桌宠分区的「整行可点 + 右侧单选框」模式，左边多一块预览示意图。
+   卡片复用设置项通用行的「整行可点 + 右侧单选框」样式，左边多一块预览示意图。
    ⚠️ 预览里的材质取值与岛内 styles.css 的三段主题是两份值（设置窗口不引那份样式表），
    改了岛的主题配色必须同步这里，否则预览会与实际效果对不上。 */
 .theme-set {

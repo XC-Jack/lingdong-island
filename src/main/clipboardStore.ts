@@ -73,8 +73,8 @@ async function pollOnce(): Promise<void> {
   if (code === lastCode && now - lastShownAt < REPEAT_SUPPRESS_MS) return
   lastCode = code
   lastShownAt = now
-  // 用登记好的岛窗口，不要用 getAllWindows()[0]：桌宠切成「独立小窗口」后
-  // [0] 是 pet.html，验证码横幅会发给一个不监听该事件的窗口，岛上什么都不弹
+  // 用登记好的岛窗口，不要用 getAllWindows()[0]：设置/快速输入等独立窗口也会进列表，
+  // [0] 不保证是岛窗口，横幅会发给不监听该事件的窗口，岛上什么都不弹
   // （2026-11-12 用户实测「刚刚截图，灵动岛没有信息提示弹出」就是这个）。
   sendToIsland('island:code-arrived', code)
 }

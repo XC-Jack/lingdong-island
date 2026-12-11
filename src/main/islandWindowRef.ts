@@ -5,10 +5,10 @@ import type { BrowserWindow } from 'electron'
  *
  * 为什么需要这个文件：`notifyStore` / `clipboardStore` 以前用
  * `BrowserWindow.getAllWindows()[0]` 往渲染层推横幅事件，假设「[0] 一定是岛窗口」。
- * 2026-11-12 实测这个假设不成立——用户把桌宠切成「独立小窗口」后，
- * `getAllWindows()` 返回的顺序是 `[pet.html, index.html]`，
- * 于是横幅事件全发给了宠物窗口（它根本没有监听 `island:notify-arrived`），
- * 岛上一个提示都不弹。用户原话「我刚刚截图，灵动岛没有信息提示弹出」就是这个。
+ * 2026-11-12 实测这个假设不成立——只要还有独立窗口（设置/快速输入窗），
+ * `getAllWindows()` 就可能把它排在 `[0]`，
+ * 于是横幅事件全发给了不监听 `island:notify-arrived` 的窗口，岛上一个提示都不弹。
+ * 用户原话「我刚刚截图，灵动岛没有信息提示弹出」就是这个。
  *
  * 不直接用 `BrowserWindow.getAllWindows()[0]`，也不靠 URL 猜窗口：
  * URL 匹配在开发版（各自 loadURL）和打包版（loadFile）下写法不同，容易漏。

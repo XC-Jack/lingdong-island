@@ -10,7 +10,7 @@ import { ISLAND_THEMES } from '../../../shared/types'
  * 在 SPEC-island-themes 里已经做完，这里只补一个能点的入口：
  * 点卡片 → 立刻 prefsSet → 主进程落盘并广播 → 岛当场换肤。
  *
- * 为什么不给「保存」按钮：与桌宠/页面管理同一个理由——改完就要立刻看到效果。
+ * 为什么不给「保存」按钮：与页面管理同一个理由——改完就要立刻看到效果。
  * 为什么图标是 CSS 示意图而不是截图：设置窗口自己看不到岛的背景（岛是透明窗），
  * 抓一张岛的实际样子贴在这里反而会误导；示意图只表达「材质与明暗」。
  */
@@ -51,7 +51,7 @@ export default function ThemeSection(): ReactElement {
   const [theme, setTheme] = useState<IslandTheme>('glass-light')
   const [clearInk, setClearInk] = useState<ClearInk>('dark')
   const [failed, setFailed] = useState(false)
-  // 用户点过之后不再接受启动回填（与桌宠分区同一个防覆盖思路）
+  // 用户点过之后不再接受启动回填（与避让分区同一个防覆盖思路）
   const dirty = useRef(false)
 
   useEffect(() => {
@@ -138,7 +138,7 @@ export default function ThemeSection(): ReactElement {
                 <span className="theme-card-name">{meta.name}</span>
                 <span className="theme-card-desc">{meta.desc}</span>
               </span>
-              <span className="pet-set-radio" aria-hidden="true" />
+              <span className="set-opt-radio" aria-hidden="true" />
             </button>
           )
         })}
@@ -169,7 +169,7 @@ export default function ThemeSection(): ReactElement {
         </div>
       ) : null}
       {failed ? <div className="set-note">保存失败，请重试。</div> : null}
-      <div className="pet-set-tip">
+      <div className="set-opt-tip">
         只改桌面上的岛；这个设置窗口始终是深色，方便看清控件。切换立刻生效，不用重启。
         三套玻璃（亮色玻璃 / 暗色玻璃 / 透明玻璃）都会实时读取岛背后的桌面（模糊后垫在岛下），纯黑极简是实心块面，不抓屏。
       </div>
