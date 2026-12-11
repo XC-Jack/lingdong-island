@@ -4045,7 +4045,7 @@ export default function App(): React.JSX.Element {
     // 2026-11-29（SPEC-backdrop-refresh-fast）：用户反馈「透明变化太慢」——换一个窗口到岛背后，
     // 原节奏要等 8s（展开）/ 20s（收起）才刷新。随后用户要求「不想要延迟」，展开态再压到
     // **成功后 0.4s** 再抓：一轮约 0.72s（含抓屏 315ms），背景变化后 0.3~0.7s 就能看到。
-    // 收起态保持 2s：小胶囊里岛仔在呼吸，抓屏越勤、卡顿感越明显，而胶囊玻璃只有一条。
+    // 收起态保持 2s：小胶囊面积小、内容静，抓屏越勤、卡顿感越明显，而胶囊玻璃只有一条。
     // 不按 hover 暂停：用户盯着岛等它变的时候，鼠标往往就在岛上，暂停反而让「太慢」复现。
     // 展开/收起/切页动画仍由主进程的补间闸门拒绝，不受影响。
     // 只有持续流建立失败（或中途 ended）时才启动它（SPEC-backdrop-live-stream）。
@@ -5183,7 +5183,7 @@ export default function App(): React.JSX.Element {
                 ) : (
                   <span className="head-info wg-status">
                     {/* 网格头部只留「系统状态」四项：电量/时钟/网络/铃铛。
-                        网格头部不放岛仔；待办剩余数字也不放——下面的待办组件卡已经有完成度，
+                        待办剩余数字不放——下面的待办组件卡已经有完成度，
                         再放一个就是重复（2026-11-24 用户截图反馈）。 */}
                     {pagesCustom.order
                       .filter((k) => k !== 'todo')
@@ -5396,7 +5396,7 @@ export default function App(): React.JSX.Element {
           ) : (
           <>
             <div className="panel-head">
-              {/* 第一行：页面身份（徽章 + 标题）+ 岛仔 + 右侧完成度。
+              {/* 第一行：页面身份（徽章 + 标题）+ 右侧完成度。
                   2026-11-18（SPEC-expanded-head-two-rows）：状态区原来和标题挤在同一行，
                   dateWeek 档时钟被 50% 宽的绝对居中盒压成三行并压住标题；改成上下两行后
                   状态行独占整宽居中，标题再长也不会和它抢横向空间。 */}
@@ -5443,8 +5443,8 @@ export default function App(): React.JSX.Element {
                 )}
               </div>
               {/* 第二行：顶部常驻信息（对照参考工具：展开后收起态的信息 UI 不消失）。
-                  美化-03：与收起态共用同一套 pagesCustom（显隐 + 顺序）——
-                  岛仔不参与排序，放在第一行；其余组件按 order 在这一行居中。 */}
+                  美化-03：与收起态共用同一套 pagesCustom（显隐 + 顺序），
+                  各组件按 order 在这一行居中。 */}
               <span className="head-status">
                 <span className="head-info">
                   {pagesCustom.order.map((k) => renderStatusItem(k))}
