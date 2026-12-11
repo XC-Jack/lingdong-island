@@ -88,3 +88,36 @@
 3. `scripts/` 已按 SPEC 整体删除，后续没有自动化回归；合并决策时需知悉。
 
 未验证范围：打包安装版、真实通知到达、日程到点提醒、文件拖入置物架、全局快捷键的实际系统级触发（聚焦链路仅静态核对）、托盘/右键原生菜单点击、开机自启与更新完整链路、多显示器/全屏避让/抓屏等真实桌面事件。
+
+## 九、合并、打包与装机（2026-12-11）
+
+合并 `[实测]`：`slim-50` 以 `--no-ff` 合入 `main`，合并提交 **`4088f4b`**（父提交 `3161d5c` / `70dbade`），`git status` clean，未 push。
+
+合并前补充清理 `[实测]`：
+
+- `474e756`：删除无引用的 `src/main/fsUtil.ts`（104 行）；更新桌宠时期遗留注释与设置页 `.pet-set-*` 类名（改为 `.set-opt-*`，7 个类；无功能的裸 `.pet-set` 规则删除）。
+- `3161d5c`：清掉最后一批注释里的「岛仔」残留。第八节非阻断记录 1、2 至此关闭。
+- 事实文档已按瘦身结果同步：`docs/facts/` 下产品定义、功能清单、技术方案、数据规则、用户角色与用户故事、视觉设计规范、本机约束与踩坑、版本历史、里程碑均加了「已移除」标注或更新计数；第七节「docs/facts 仍描述删除前形态」的说明作废。
+
+行数与构建 `[实测]`：`typecheck` / `build` EXIT=0；`src + scripts` 21,266 行不变（清理只动注释和 104 行死代码，净减另计）。
+
+打包 `[实测]`：`ELECTRON_MIRROR` / `ELECTRON_BUILDER_BINARIES_MIRROR` 指向 npmmirror，`npx electron-builder --win -c.electronDist=node_modules/electron/dist -c.compression=normal` EXIT=0。
+
+- 安装包 `release/Lingdong-Island-Setup-0.6.13.exe`：122,713,453 B，SHA256 `F88705B91C042532C541C06899B570F5536B8CA7EFB2A0271A475C8B15B8E405`，sha512 `4WZldVEDSs+6GFUOvMymTToj7TcqC11veKSCWvTWu9GLKsmfxtyoM6o6ILiDHsfU1KsvpdjYVr2zxLs5dAtaPA==`。
+- `latest.yml`：version 0.6.13，size / sha512 与上面的包一致；blockmap 129,106 B。
+- `release/win-unpacked/resources/app.asar`：11,921,225 B，SHA256 `24A9BBCF5F0032FACAD2846E76580DE4ECE9162243A5BAFF1EA06EFDB790DB98`。
+
+装机 `[实测]`：PowerShell `Start-Process -ArgumentList '/S','/D=D:\软件\灵动岛'` EXIT=0；`灵动岛.exe` FileVersion 0.6.13；装机 asar 大小与 SHA256 与 `win-unpacked` 完全一致。
+
+安装版运行验证 `[实测]`：
+
+- 启动日志：`version=0.6.13 packaged=true`、`autostart: ok pref=true os=true`、`shortcut notes registered: Control+Alt+N`、`shortcut quick registered: Control+Alt+Space`；4 进程常驻。
+- 全局快捷键（PowerShell `keybd_event` 真实按键）：Ctrl+Alt+N → 岛展开、`page-4` 随手记、`.panel-title`「随手记」、`textarea.note-input` 获焦；Ctrl+Alt+Space → 打开独立快速输入窗（`quick.html`，标题「快速记一条」，`input.quick-input` 获焦）。
+- 设置窗口：经 `window.island.openSettings('general')` 打开；左导航 6 项正常；`.set-opt-mode` 11 处 / `.set-opt-head` 3 处，旧 `pet-set` 类 0 处；计算样式 `display:flex`、`padding:9px 4px`、`font-size:13px`。
+- 开发构建最终提交 `e6acf8c` 上另验证过：文件拖入置物架成功；日程到点产生真实 Windows 通知。安装版 asar 与之同源，未在安装版重跑这两项。
+
+更新检查 `[未验证]`：安装版首轮检查遇 `net::ERR_CONNECTION_RESET`；同版本全功能构建此前曾返回 `update: none (latest 0.6.13)`。结论按未验证处理。
+
+仍未验证：tray 菜单与岛内右键原生菜单的真实点击、多显示器 / 非 100% 缩放 / 全屏避让、真实重启自启、安装版上的真实通知与拖拽复测。
+
+发布：未 push、未创建 Release。GitHub 现有 `v0.6.13` Release 是旧全功能包，与本地同名文件内容不同。
