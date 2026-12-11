@@ -49,19 +49,26 @@ Windows 桌面顶部居中的悬浮胶囊：收起时是一条窄条，点开展
 |---|---|
 | `src/main/index.ts` | 主进程总入口：建窗口、开机自启、处理「打开文件」「在文件夹中显示」 |
 | `src/main/todoStore.ts` | 待办数据的读写（存 `todos.json`） |
-| `src/main/scheduleStore.ts` | 日程数据的读写（存 `schedule.json`） |
+| `src/main/noteStore.ts` | 随手记数据的读写（存 `notes.json`） |
+| `src/main/scheduleStore.ts` | 日程数据的读写 + 到点/重复提醒（存 `schedule.json`） |
 | `src/main/shelfStore.ts` | 置物架数据的读写 + 提取系统图标（存 `shelf.json` 和 `icon-cache/`） |
-| `src/main/notifyStore.ts` | 通知已读记录的读写（存 `notif-read.json`） |
-| `src/main/statusStore.ts` | 电量等系统状态的读取 |
-| `src/main/prefsStore.ts` | 界面偏好（页面显隐、组件顺序、置物架视图）的读写（存 `prefs.json`） |
-| `src/main/exportStore.ts` | 数据导出：把待办和日程打包成一个 JSON 文件（US-029） |
-| `src/main/fullscreenWatch.ts` | 全屏自动避让：有应用全屏时岛自动隐藏（US-041） |
+| `src/main/notifyStore.ts` | 通知列表与已读记录的读写（存 `notif-read.json`） |
 | `src/main/notifyIconStore.ts` | 解析通知来自哪个应用、提取该应用的图标 |
+| `src/main/statusStore.ts` | 电量、网络等系统状态的读取 |
+| `src/main/prefsStore.ts` | 界面偏好（页面显隐、组件顺序、尺寸、主题、快捷键）的读写（存 `prefs.json`） |
+| `src/main/exportStore.ts` / `importStore.ts` | 数据备份的导出与合并导入 |
 | `src/main/clipboardStore.ts` | 验证码提示：轮询剪贴板，识别到验证码后弹横幅（US-039） |
+| `src/main/fullscreenWatch.ts` | 全屏自动避让：有应用全屏时岛自动隐藏（US-041） |
+| `src/main/islandWindowRef.ts` | 岛主窗口引用的唯一真源，避免横幅发错窗口 |
+| `src/main/settingsWindow.ts` / `quickCaptureWindow.ts` | 设置窗口、快速记一条小窗的创建与复用 |
+| `src/main/updater.ts` | 自动更新检查、下载、暂停/取消与安装 |
+| `src/main/runPs.ts` / `startupLog.ts` / `localFileProtocol.ts` | PowerShell 异步调用、启动日志、本地文件协议 |
 | `src/preload/index.ts` | 中间人：把主进程的能力安全地交给界面 |
-| `src/renderer/src/App.tsx` | **界面主体**——你看到的全部画面和交互都在这里 |
-| `src/renderer/src/main.tsx` | 界面的启动入口，只负责把 App 挂上去 |
-| `src/renderer/src/styles.css` | 全部样式：颜色、尺寸、动画 |
+| `src/renderer/src/App.tsx` | **岛界面主体**——收起/展开、组件网格和 5 个页面都在这里 |
+| `src/renderer/src/settings/SettingsApp.tsx` | 设置窗口的 6 个分区 |
+| `src/renderer/src/quick/` | 「快速记一条」极简输入窗 |
+| `src/renderer/src/main.tsx` / `settings/main.tsx` / `quick/main.tsx` | 三个渲染入口，各自把根组件挂上去 |
+| `src/renderer/src/styles.css` / `settings/settings.css` | 岛与设置窗口的全部样式 |
 | `src/shared/types.ts` | 主进程和界面共用的数据格式定义 |
 
 ## 文档入口

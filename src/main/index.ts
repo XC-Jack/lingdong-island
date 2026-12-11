@@ -18,15 +18,8 @@ import { setupScheduleStore, stopScheduleStore } from './scheduleStore'
 import { setupExportStore } from './exportStore'
 import { setupImportStore } from './importStore'
 import { setupPrefsStore, getPrefs, patchPrefs, onPrefsWritten, normalizeAccelerator } from './prefsStore'
-import { setupMusicStore, stopMusicStore } from './musicStore'
-import { setupLyricStore } from './lyricStore'
 import { openSettings, setupSettingsWindow } from './settingsWindow'
 import { openQuickCapture, setupQuickCapture } from './quickCaptureWindow'
-import { setupCleanupStore } from './cleanupStore'
-import { setupResidueStore } from './residueStore'
-import { setupAdminCleanupStore } from './adminCleanupStore'
-import { setupSoftwareResidueStore } from './softwareResidueStore'
-import { closePetWindow, setupPetWindow, syncPetWindow } from './petWindow'
 import { initClipboardWatch } from './clipboardStore'
 import { setIslandWindow } from './islandWindowRef'
 import { setupLocalFileProtocol } from './localFileProtocol'
@@ -49,12 +42,6 @@ const COLLAPSED_WIN_HEIGHT = 76
 /** 收起态宽度上下限（防过窄/过宽）。2026-11-16 用户 m01634 胶囊放大后同步放宽 113~240 → 134~290 */
 const COLLAPSED_MIN_W = 134
 const COLLAPSED_MAX_W = 290
-/**
- * 歌词条模式的上限（SPEC-collapsed-lyric-bar）。
- * 歌词条按参考视频做成一条宽胶囊：渲染层固定 400 视觉 px，这里留 420 的余量；
- * 普通收起态仍按 290 夹，不因为这项功能把日常胶囊放开。
- */
-const COLLAPSED_LYRIC_MAX_W = 420
 /** 收起态当前宽度（渲染层量出来的，默认值给个合理初始） */
 let collapsedWidth = 168
 /** 展开态尺寸（CSS 逻辑像素）：由渲染层按当前页内容量量出后经 IPC 下发，这里只存 */
@@ -95,23 +82,6 @@ let tweenTimer: NodeJS.Timeout | null = null
 let tweenFrom: Electron.Rectangle | null = null
 let tweenStart = 0
 /**
- * 形态补间（2026-11-28 词面板开合 / 歌词页回网格）专用的窗口尺寸动画。
- *
- * 为什么不用「一次 setBounds 到起点/终点并集」：用户录屏逐帧看到点「词」的那一帧屏幕上
- * **同时出现两个岛**（旧窗口的一帧留在新窗口左上角，随后才合成出新画面）。一次性大跳变
- * 在透明置顶窗口上会让合成器把旧帧按新窗口原点摆一帧；主进程现有的开合补间是 16ms
- * 小步 setBounds，用户历次录屏里从未出现这种重影（本次录屏的胶囊→网格段同样没有）。
- * 所以这里也走小步补间，跳变幅度每帧只有几像素。
- *
- * 与 animateTo 分开的原因：时长由调用方指定；且变高时高度立即到位——渲染层的岛高是
- * 一步跳到终态的（内容已按终态排版，慢慢长会把底部控件裁掉）。
- */
-let morphTimer: NodeJS.Timeout | null = null
-let morphFrom: Electron.Rectangle | null = null
-let morphTo: Electron.Rectangle | null = null
-let morphStart = 0
-let morphDuration = 220
-/**
  * 最近一次改窗口矩形的时刻（ms）。抓屏入口用它兜住「补间刚结束、渲染层紧接着来拉底图」
  * 的窗口：desktopCapturer.getSources 实测阻塞 300ms 左右（与缩略图大小无关），
  * 落在动画附近就是肉眼可见的一卡（SPEC-backdrop-capture-idle）。
@@ -124,39 +94,24 @@ let lastBoundsChangeAt = 0
 
 /**
  * 真正退出应用（US-034）。
- * 顺序很重要：先停各轮询（通知 30s、日程提醒 60s、音乐 1s）与常驻子进程，再 app.quit()。
- * 不先停的话，退出瞬间可能正好轮询到一条到点提醒，弹出一个「点不回去」的通知；
- * 音乐那条常驻 PowerShell 也会变成孤儿进程留在后台。
+ * 顺序很重要：先停各轮询（通知 30s、日程提醒 60s）与常驻子进程，再 app.quit()。
+ * 不先停的话，退出瞬间可能正好轮询到一条到点提醒，弹出一个「点不回去」的通知。
  */
 function quitApp(): void {
   stopStatus()
   stopNotifyStore()
   stopScheduleStore()
-  stopMusicStore()
   stopFullscreenWatch()
-  // 宠物窗口是独立窗口（SPEC-deskpet-out）：不主动关它的话，它会拖住
-  // window-all-closed 的判定，退出会卡在半路。先关掉再 quit。
-  closePetWindow()
   app.quit()
 }
 
 /**
  * 岛内右键 / 托盘右键共用的菜单。设置（SPEC-settings-shell）+ 手动隐藏（US-041）+ 退出。
  * 导出数据（US-029）2026-11-11 起搬到设置窗口「常规 → 导出数据」，这里不再提供入口。
- *
- * 2026-11-12 加「桌宠出岛 / 收回岛里」（SPEC-deskpet-out）：
- * 用户原话「给右键添加一个出岛，不然每次都要点设置」。
- * 按当前 `petMode` 显示两项之一——已经出去了就显示「收回」，
- * 一个开关比一次点击更省事，也不用去菜单里找哪个是当前状态。
- * 2026-11-14（SPEC-deskpet-walk）：free 也是「出去了」，一样显示收回。
  */
 function buildAppMenu(): Menu {
   // US-041：手动隐藏后岛不可见，菜单只在托盘右键可达——此时显示「显示灵动岛」
   const hiddenByUser = isIslandManuallyHidden()
-  // 只有 window / free 才算「出去了」。不能写成 !== 'island'：
-  // 老用户 prefs 里没有 petMode（undefined）时那会误判成已出岛，显示「收回」。
-  const pm = getPrefs().petMode
-  const petOut = pm === 'window' || pm === 'free'
   return Menu.buildFromTemplate([
     { label: '设置…', click: () => openSettings('general') },
     { label: '页面管理…', click: () => openSettings('pages') },
@@ -164,25 +119,6 @@ function buildAppMenu(): Menu {
     // 组合键可在 设置 → 快捷键 里改（SPEC-page-shortcuts），标签跟着当前值走；
     // 页面管理里关了随手记时不再显示组合（快捷键此刻也不会注册）。
     { label: quickCaptureMenuLabel(), click: () => quickCapture() },
-    { type: 'separator' },
-    // 切 petMode 就够：petWindow.ts 里的 onPrefsWritten 会去开/关窗口，
-    // 岛里的岛仔由 App.tsx 跟随 petMode 自行隐藏。这里不直接调 openPetWindow，
-    // 是因为「偏好」才是唯一事实来源，绕过它会出现「窗口开了但偏好还是 island」。
-    petOut
-      ? {
-          label: '让桌宠回到岛里',
-          click: () => {
-            patchPrefs({ petMode: 'island' })
-          }
-        }
-      : {
-          label: '让桌宠出岛…',
-          click: () => {
-            // SPEC-pet-out-mode（2026-11-29）：出岛方式由设置页单独选择，
-            // 早先写死 window 导致「回岛后再出岛，自由走动变回独立窗口」（用户报障）。
-            patchPrefs({ petMode: getPrefs().petOutMode ?? 'window' })
-          }
-        },
     { type: 'separator' },
     // 2026-11-25 修（用户实测「暂时隐藏没有任何反应」）：旧实现是主进程给渲染层发
     // `island:avoid-do-hide` 让渲染层再转发回来，但渲染层从来没有监听这个频道，
@@ -497,9 +433,6 @@ function computeBounds(isExpanded: boolean): Electron.Rectangle {
 function animateTo(isExpanded: boolean): void {
   const win = mainWindow
   if (!win || win.isDestroyed()) return
-  // 形态补间与开合补间同时存在时，后者接管窗口
-  stopMorph()
-
   const sameDirection = isExpanded === expanded
   expanded = isExpanded
   lastBoundsChangeAt = Date.now()
@@ -546,7 +479,6 @@ function tweenTick(): void {
 function applyBoundsNow(isExpanded: boolean): void {
   const win = mainWindow
   if (!win || win.isDestroyed()) return
-  stopMorph()
   if (tweenTimer) {
     clearInterval(tweenTimer)
     tweenTimer = null
@@ -555,79 +487,6 @@ function applyBoundsNow(isExpanded: boolean): void {
   expanded = isExpanded
   lastBoundsChangeAt = Date.now()
   win.setBounds(computeBounds(isExpanded))
-}
-
-/** 停掉形态补间（新目标 / 开合 / 直接落位都会接管窗口） */
-function stopMorph(): void {
-  if (morphTimer) {
-    clearInterval(morphTimer)
-    morphTimer = null
-  }
-  morphFrom = null
-  morphTo = null
-}
-
-/**
- * 窗口向目标矩形做小步补间（宽高一起走，除了「变高」那一档高度立即到位）。
- * 起终点写死在这里，避免每帧重算时目标变化（形态补间期间渲染层的尺寸上报被拦住）。
- */
-function morphBoundsTo(target: Electron.Rectangle, ms: number): void {
-  const win = mainWindow
-  if (!win || win.isDestroyed()) return
-  if (tweenTimer) {
-    clearInterval(tweenTimer)
-    tweenTimer = null
-    tweenFrom = null
-  }
-  stopMorph()
-  const from = win.getBounds()
-  // 变高：高度立即到位。渲染层的岛此时已按终态排版，窗口慢慢长会把底部控件裁一截。
-  if (target.height >= from.height) {
-    from.height = target.height
-    win.setBounds({ x: from.x, y: from.y, width: from.width, height: target.height })
-  }
-  morphFrom = from
-  morphTo = target
-  morphStart = Date.now()
-  morphDuration = Math.max(1, ms)
-  lastBoundsChangeAt = Date.now()
-  morphTimer = setInterval(morphTick, 16)
-  morphTick()
-}
-
-/**
- * 与渲染层 `morphEase` 同一条缓动（smoothstep）。
- *
- * 这里特意不用 easeOutCubic：形态补间是窗口和岛同时走，easeOut 第一帧就吃掉 20% 行程，
- * 窗口一帧跳 30px，既会把岛甩在外面裁掉，也正好是录屏里旧帧重影最明显的那一跳。
- * 两头慢的曲线让第一帧只差 1~2px，窗口和岛逐帧咬住。
- */
-function morphEase(t: number): number {
-  return t * t * (3 - 2 * t)
-}
-
-/** 形态补间的一帧：曲线见 morphEase（与渲染层岛补间同一条） */
-function morphTick(): void {
-  const win = mainWindow
-  if (!win || win.isDestroyed() || !morphFrom || !morphTo) {
-    stopMorph()
-    return
-  }
-  const from = morphFrom
-  const to = morphTo
-  const t = Math.min(1, (Date.now() - morphStart) / morphDuration)
-  const e = morphEase(t)
-  win.setBounds({
-    x: Math.round(from.x + (to.x - from.x) * e),
-    y: Math.round(from.y + (to.y - from.y) * e),
-    width: Math.round(from.width + (to.width - from.width) * e),
-    height: Math.round(from.height + (to.height - from.height) * e)
-  })
-  if (t >= 1) {
-    stopMorph()
-    win.setBounds(to)
-    lastBoundsChangeAt = Date.now()
-  }
 }
 
 function createWindow(): void {
@@ -686,7 +545,7 @@ function createWindow(): void {
   })
 
   // 登记给 notifyStore / clipboardStore 用（它们以前用 getAllWindows()[0]，
-  // 桌宠出岛后 [0] 变成宠物窗口，横幅全发给了一个不监听该事件的窗口）。
+  // 设置/快速输入等独立窗口也会进列表，横幅可能发给不监听该事件的窗口）。
   setIslandWindow(mainWindow)
 
   if (process.env['ELECTRON_RENDERER_URL']) {
@@ -802,26 +661,13 @@ app.whenReady().then(() => {
   setupPrefsStore()
   // 开机自启对账（SPEC-autostart-persist）：偏好已加载，安装版按它恢复/清理系统自启项
   reconcileAutostart()
-  setupMusicStore()
-  // 歌词（SPEC-music-lyric）：只注册 IPC，真正联网只在渲染层来问时才发生
-  setupLyricStore()
   setupSettingsWindow()
   // 全局快速记一条（SPEC-quick-capture）：注册 IPC，窗口在第一次呼出时创建
   setupQuickCapture()
-  // 空间清理（SPEC-space-cleanup）：只注册扫描/清理 IPC，真正的文件操作要用户点才做
-  setupCleanupStore()
-  setupResidueStore()
-  setupAdminCleanupStore()
-  setupSoftwareResidueStore()
   // 自动更新（SPEC-auto-update）：注册 IPC 与定时检查；开发版只登记「不支持」状态
   setupUpdater()
-  // 桌宠独立小窗口（SPEC-deskpet-out）：注册 IPC + 订阅偏好变化。
-  // 必须在 createWindow 之前——偏好里可能已经是 window 模式，启动时就该把它开出来。
-  setupPetWindow({ onQuit: () => quitApp() })
   initClipboardWatch()
   createWindow()
-  // 按当前 petMode 决定要不要把桌宠放出去（偏好缺失时是 island，这里什么都不做）
-  syncPetWindow()
   createTray()
   registerComponentShortcuts()
   // US-041 全屏自动避让：判定辅助进程 + 状态机 + 感应窗
@@ -837,7 +683,7 @@ app.whenReady().then(() => {
   )
   // 页面管理开关会影响「哪些组件的快捷键该注册」：任何偏好写入后做一次差量同步
   // （不含快捷键改动也只是一次 Map 比较，代价可忽略）。
-  // 托盘菜单也是一份构建时快照：桌宠出岛/回到岛里、随手记快捷键标签都读当时的 prefs，
+  // 托盘菜单也是一份构建时快照：页面开关、随手记快捷键标签都读当时的 prefs，
   // 不重建就会一直显示旧文案（2026-11-29 修）。岛内右键每次现建，不受影响。
   onPrefsWritten(() => {
     syncShortcuts()
@@ -866,21 +712,13 @@ app.on('window-all-closed', () => {
   stopStatus()
   stopNotifyStore()
   stopScheduleStore()
-  stopMusicStore()
   app.quit()
 })
 
 // 渲染进程请求改变展开状态
-ipcMain.on('island:set-expanded', (_event, value: boolean, instant: unknown) => {
+ipcMain.on('island:set-expanded', (_event, value: boolean) => {
   // 收起 = 用户结束这次随手记：释放快捷键呼出的 hold，交回避让策略（SPEC-quick-notes-hotkey）
   if (value === false) setQuickCaptureHold(false)
-  // 歌词态切换（2026-11-28）：宽度是变窄，旧的入场插值只处理「宽高都变大」，会裁岛；
-  // 用户明确要求这一处不要动画，所以直接 setBounds 一步到位。即使已经在补间中也要截停。
-  if (instant === true) {
-    if (!value) appendDiagLog(`render set-expanded=false (lyric instant); hasFocus=${mainWindow?.isFocused() ?? 'no-win'}`)
-    applyBoundsNow(value)
-    return
-  }
   if (value === expanded) return
   // US-036 诊断探针：收起发生时记录一行，便于定位「打字时岛自己收起」的真实路径。
   // 诊断稳定后可整体移除（连同 logDiag 通道）。
@@ -916,11 +754,10 @@ ipcMain.on('island:log-diag', (_event, line: unknown) => {
 })
 
 // 渲染层量出收起态内容宽度后下发（随信息数量自适应：有电量时宽、无电量时窄）
-ipcMain.on('island:set-collapsed-width', (_event, value: unknown, lyric: unknown) => {
+ipcMain.on('island:set-collapsed-width', (_event, value: unknown) => {
   const w = Number(value)
   if (!Number.isFinite(w)) return
-  const maxW = lyric === true ? COLLAPSED_LYRIC_MAX_W : COLLAPSED_MAX_W
-  const next = Math.round(Math.min(maxW, Math.max(COLLAPSED_MIN_W, w)))
+  const next = Math.round(Math.min(COLLAPSED_MAX_W, Math.max(COLLAPSED_MIN_W, w)))
   // 1px 死区，理由同 SIZE_DEADZONE_PX（收起态同样会被取整抖动带着来回改窗口宽度）
   if (Math.abs(next - collapsedWidth) <= SIZE_DEADZONE_PX) return
   collapsedWidth = next
@@ -978,36 +815,6 @@ ipcMain.handle('island:set-expanded-size', (_event, w: unknown, h: unknown) => {
   return { ...expandedSize }
 })
 
-/**
- * 渲染层要求「窗口跟着岛一起，用 ms 毫秒补间到新尺寸」（2026-11-28，词面板开合 / 歌词页回网格）。
- *
- * 与 island:set-expanded-size 的区别：不做一次性 setBounds，改走 morphBoundsTo 的 16ms
- * 小步补间。点「词」时窗口从 255 变到 402，一次跳变在用户录屏里会留一帧旧窗口重影
- * （见 morphBoundsTo 注释）；小步补间把每帧的窗口位移压到几像素，合成器不会露旧帧。
- * expandedSize 在这里就改成终点：补间期间渲染层的尺寸上报被 islandMorphRef 拦住，
- * 动画结束后再报一次同值会被 1px 死区吃掉，不会把窗口拽回去。
- */
-ipcMain.handle('island:set-expanded-size-animated', (_event, w: unknown, h: unknown, ms: unknown) => {
-  const nw = Number(w)
-  const nh = Number(h)
-  const nms = Number(ms)
-  if (!Number.isFinite(nw) || !Number.isFinite(nh)) return { ...expandedSize }
-  const next = {
-    width: Math.round(Math.min(EXPANDED_MAX.width, Math.max(EXPANDED_MIN.width, nw))),
-    height: Math.round(Math.min(EXPANDED_MAX.height, Math.max(EXPANDED_MIN.height, nh)))
-  }
-  if (
-    Math.abs(next.width - expandedSize.width) <= SIZE_DEADZONE_PX &&
-    Math.abs(next.height - expandedSize.height) <= SIZE_DEADZONE_PX
-  ) {
-    return { ...expandedSize }
-  }
-  expandedSize = next
-  if (expanded && mainWindow && !mainWindow.isDestroyed()) {
-    morphBoundsTo(computeBounds(true), Number.isFinite(nms) ? nms : TWEEN_MS)
-  }
-  return { ...expandedSize }
-})
 
 // ---------- 岛背后的「真透视」底色（SPEC-island-themes 第二轮） ----------
 // 目标：B 主题（亮色乳白玻璃）要像效果图那样，能隐约看见桌面颜色在岛底下晕开。
@@ -1046,7 +853,7 @@ ipcMain.handle('island:backdrop', async (): Promise<string | null> => {
   // 现在补间之外再加一道「最近 1s 动过窗口就拒绝」，并由渲染层改成「停手 2.5s 才拉」。
   // 尺寸闸门 1000ms → 150ms（2026-11-29）：动画本身（补间 220ms / 形态补间）由上面两个 timer
   // 挡住，动画结束后 150ms 足够让首帧落地；原来的 1s 让「展开后底图换新」多了一秒空窗。
-  if (tweenTimer || morphTimer || Date.now() - lastBoundsChangeAt < 150) return null
+  if (tweenTimer || Date.now() - lastBoundsChangeAt < 150) return null
   backdropBusy = true
   backdropStartedAt = Date.now()
   const seq = ++backdropSeq

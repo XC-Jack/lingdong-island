@@ -287,7 +287,7 @@ function probeCs(): string {
     '  IntPtr h = GetForegroundWindow();',
     '  if (h == IntPtr.Zero) return ' + TICK + 'N' + TICK + ';', // 没有前台窗口（桌面上什么都没选）
     '  uint p; GetWindowThreadProcessId(h, out p);',
-    // 前台是本进程窗口（点了岛/设置窗/岛仔）：换成 Z 序上第一个其它应用的窗口再判，
+    // 前台是本进程窗口（点了岛/设置窗/快速输入窗）：换成 Z 序上第一个其它应用的窗口再判，
     // 不能直接判 N —— 否则「点一下岛」等于告诉状态机「全屏应用没了」（SPEC-avoid-self-foreground）。
     '  if (p == ' + ownPid + ') {',
     '    IntPtr q = h;',

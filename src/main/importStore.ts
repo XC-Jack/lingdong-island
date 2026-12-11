@@ -180,7 +180,7 @@ export function setupImportStore(): void {
   ipcMain.handle('app:import-data', async (event): Promise<ImportResult> => {
     // e2e 隔离口：原生「打开」对话框无法在脚本里点，设了 ISLAND_IMPORT_PATH 就直接用它，
     // 跳过对话框、其余链路（校验/规范化/合并/落盘）完全走真实代码。
-    // 与 ISLAND_NO_NETEASE_AUTO / ISLAND_NO_DESKTOP_LYRIC 同一思路，仅 e2e 设，生产环境不设。
+    // 仅自动化测试时设置，生产环境不设。
     const forcedPath = process.env.ISLAND_IMPORT_PATH
     let filePath: string
     if (forcedPath) {

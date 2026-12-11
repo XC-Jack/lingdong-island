@@ -1,7 +1,7 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
-import type { AppInfo, AvoidMode, BrowserChoice, CleanupItemDef, CleanupItemScan, CleanupRunResult, CleanupScope, CleanupTargetId, ClearInk, ClockFormat, IslandTheme, LyricQuery, LyricResult, MusicCommand, MusicState, NeteaseCdpMode, PetMode, PetOutMode, PetSkinId, PetWindowPos, AdminCleanupId, AdminCleanupRunResult, AdminCleanupScanResult, ResidueBackup, ResidueCleanResult, ResidueScanResult, ScheduleRepeat, SettingsSection, ShortcutKey, ShortcutMap, ShelfItem, ShelfOpenResult, ShelfRevealResult, SoftwareResidueScanResult, ResidueCleanupRunResult, ResidueUndoResult, ResidueCleanupBackup, ResidueDiscardBackupResult, Note, Todo, UpdateState, WidgetSizes } from '../shared/types'
+import type { AppInfo, AvoidMode, BrowserChoice, ClearInk, ClockFormat, IslandTheme, ScheduleRepeat, SettingsSection, ShortcutKey, ShortcutMap, ShelfItem, ShelfOpenResult, ShelfRevealResult, Note, Todo, UpdateState, WidgetSizes } from '../shared/types'
 
-export type { Note, Todo, ShelfItem, ShelfOpenResult, ShelfRevealResult, SettingsSection, ShortcutKey, ShortcutMap, AppInfo, MusicState, MusicCommand, LyricQuery, LyricResult, UpdateState, BrowserChoice, CleanupItemDef, CleanupItemScan, CleanupRunResult, CleanupScope, CleanupTargetId, ResidueScanResult, ResidueCleanResult, ResidueBackup, SoftwareResidueScanResult, ResidueCleanupRunResult, ResidueUndoResult, ResidueCleanupBackup, ResidueDiscardBackupResult, AdminCleanupScanResult, AdminCleanupRunResult, AdminCleanupId }
+export type { Note, Todo, ShelfItem, ShelfOpenResult, ShelfRevealResult, SettingsSection, ShortcutKey, ShortcutMap, AppInfo, UpdateState, BrowserChoice }
 
 /** Wi-Fi / 网线状态（收起态 US-005，与主进程 statusStore 保持一致） */
 export interface WifiSnapshot {
@@ -53,34 +53,18 @@ export interface NotifyListResult {
 const shelfAddedCbs: ((list: ShelfItem[]) => void)[] = []
 
 const api = {
-  /**
-   * 请求主进程把窗口切到展开/收起尺寸。
-   * `instant` = 不做 220ms 补间，直接 setBounds。歌词条模式专用：歌词条比展开态更宽，
-   * 开合时宽度是变窄，旧的入场插值只处理「宽高都变大」，会裁掉岛（2026-11-28 用户实测抖动）。
-   */
-  setExpanded(value: boolean, instant = false): void {
-    ipcRenderer.send('island:set-expanded', value, instant)
+  /** 请求主进程把窗口切到展开/收起尺寸。 */
+  setExpanded(value: boolean): void {
+    ipcRenderer.send('island:set-expanded', value)
   },
-  /**
-   * 收起态内容宽度上报（主进程按它定窗口宽，clamp 134~290）。
-   * `lyric` = 当前是否处于歌词条模式：歌词条固定 400 视觉 px，
-   * 比普通胶囊宽，主进程按这个标记把上限放宽到 420。
-   */
-  setCollapsedWidth(px: number, lyric = false): void {
-    ipcRenderer.send('island:set-collapsed-width', px, lyric)
+  /** 收起态内容宽度上报（主进程按它定窗口宽，clamp 134~290）。 */
+  setCollapsedWidth(px: number): void {
+    ipcRenderer.send('island:set-collapsed-width', px)
   },
   /** 展开态内容尺寸上报（主进程 clamp 到 255~540 × 113~315 后定窗口大小）。
    *  返回主进程实际采用的尺寸：切页时渲染层等这个回执再显示新页（SPEC-switch-size-sync）。 */
   setExpandedSize(w: number, h: number): Promise<{ width: number; height: number }> {
     return ipcRenderer.invoke('island:set-expanded-size', w, h)
-  },
-  /**
-   * 展开态尺寸上报 + 让窗口用 ms 毫秒补间跟过去（2026-11-28 词面板开合 / 歌词页回网格）。
-   * 与 setExpandedSize 的区别只在于窗口不是一次跳变：透明窗口一次大跳变会有一帧旧画面
-   * 留在左上角（用户录屏里的「两个岛」），小步补间不会。
-   */
-  morphExpandedSize(w: number, h: number, ms: number): Promise<{ width: number; height: number }> {
-    return ipcRenderer.invoke('island:set-expanded-size-animated', w, h, ms)
   },
   /** 文件拖悬停在窗口上（收起态时让主进程放大窗口） */
   dragHover(): void {
@@ -173,80 +157,6 @@ const api = {
   /** 「关于」页：用系统浏览器打开仓库地址（地址固定在主进程） */
   openGithub(): Promise<boolean> {
     return ipcRenderer.invoke('settings:open-github')
-  },
-  /**
-   * 「空间」页（SPEC-space-cleanup / SPEC-space-system-junk）：取某一组的清理项定义。
-   * scope='app' 是灵动岛自己的缓存，'system' 是系统垃圾。只读，不含大小。
-   */
-  cleanupItems(scope: CleanupScope): Promise<CleanupItemDef[]> {
-    return ipcRenderer.invoke('cleanup:items', scope)
-  },
-  /**
-   * 扫描某一项的占用。逐项调用，页面可以先把快的项显示出来，
-   * 慢的（比如很大的 %TEMP%）单独显示「计算中…」。只读，不改任何文件。
-   */
-  cleanupScanItem(scope: CleanupScope, id: CleanupTargetId): Promise<CleanupItemScan> {
-    return ipcRenderer.invoke('cleanup:scan-item', scope, id)
-  },
-  /**
-   * 「空间」页：清理某一组里选中的项目。
-   * 只传分组和 id，路径由主进程按白名单决定，渲染层无法指定任意路径。
-   */
-  cleanupRun(scope: CleanupScope, ids: CleanupTargetId[]): Promise<CleanupRunResult> {
-    return ipcRenderer.invoke('cleanup:run', scope, ids)
-  },
-  /**
-   * 「空间」页·软件残留（SPEC-space-software-residue）：扫描服务、驱动、计划任务、
-   * 运行中进程与无主目录。只读，不停止、不删除任何东西。
-   */
-  softwareResidueScan(): Promise<SoftwareResidueScanResult> {
-    return ipcRenderer.invoke('software-residue:scan')
-  },
-  /** 清理选中的残留（只支持确定级服务/计划任务/空目录，SPEC-space-residue-cleanup） */
-  softwareResidueCleanup(ids: string[]): Promise<ResidueCleanupRunResult> {
-    return ipcRenderer.invoke('software-residue:cleanup', ids)
-  },
-  /** 软件残留的备份批次列表（时间倒序，SPEC-space-residue-merge） */
-  softwareResidueBackups(): Promise<ResidueCleanupBackup[]> {
-    return ipcRenderer.invoke('software-residue:backups')
-  },
-  /** 按批次撤销：重新登记服务/计划任务、重建空目录 */
-  softwareResidueUndo(id: string): Promise<ResidueUndoResult> {
-    return ipcRenderer.invoke('software-residue:undo', id)
-  },
-  /** 永久删除一批备份（不可恢复） */
-  softwareResidueDiscardBackup(id: string): Promise<ResidueDiscardBackupResult> {
-    return ipcRenderer.invoke('software-residue:discard', id)
-  },
-  /** 「空间」页·卸载残留（SPEC-space-residue）：扫描当前用户的失效卸载项与死快捷方式，只读 */
-  residueScan(): Promise<ResidueScanResult> {
-    return ipcRenderer.invoke('residue:scan')
-  },
-  /** 清理选中的残留：先备份再删，返回新的扫描结果与备份批次号 */
-  residueClean(ids: string[]): Promise<ResidueCleanResult> {
-    return ipcRenderer.invoke('residue:clean', ids)
-  },
-  /** 备份批次列表（时间倒序） */
-  residueBackups(): Promise<ResidueBackup[]> {
-    return ipcRenderer.invoke('residue:backups')
-  },
-  /** 撤销某一批备份：文件搬回原位、注册表导回 */
-  residueUndo(id: string): Promise<{ ok: boolean; warnings: string[]; backups: ResidueBackup[] }> {
-    return ipcRenderer.invoke('residue:undo', id)
-  },
-  /** 永久删除某一批备份（不可恢复） */
-  residueDiscardBackup(
-    id: string
-  ): Promise<{ ok: boolean; warnings: string[]; backups: ResidueBackup[] }> {
-    return ipcRenderer.invoke('residue:discard', id)
-  },
-  /** 「空间」页·系统清理（需要管理员）：只读扫描，不提权 */
-  adminCleanupScan(): Promise<AdminCleanupScanResult> {
-    return ipcRenderer.invoke('adminclean:scan')
-  },
-  /** 清理选中的系统项目：会弹一次 UAC，用户拒绝时 canceled=true 且什么都没删 */
-  adminCleanupRun(ids: AdminCleanupId[]): Promise<AdminCleanupRunResult> {
-    return ipcRenderer.invoke('adminclean:run', ids)
   },
   /** 自动更新（SPEC-auto-update）：当前状态快照 */
   updateGetState(): Promise<UpdateState> {
@@ -377,95 +287,6 @@ const api = {
    */
   setShortcut(key: ShortcutKey, accelerator: string | null): Promise<ShortcutResult> {
     return ipcRenderer.invoke('island:set-shortcut', key, accelerator)
-  },
-  /**
-   * 桌宠独立小窗口的拖动（SPEC-deskpet-out）。
-   *
-   * 为什么不在渲染层直接改窗口位置：渲染层没有窗口控制权（contextIsolation），
-   * 而且拖动要跟光标 60fps，跨进程只发「开始/结束」两次，中间由主进程自己读光标，
-   * 比每帧发一次坐标稳得多。
-   */
-  petDragStart(): void {
-    ipcRenderer.send('pet:drag-start')
-  },
-  /** 松手：主进程停跟光标，并把最终位置落盘 */
-  petDragEnd(): void {
-    ipcRenderer.send('pet:drag-end')
-  },
-  /** 宠物窗口右键菜单：主进程在光标处弹原生菜单（回到岛里 / 退出） */
-  petShowMenu(): void {
-    ipcRenderer.send('pet:show-menu')
-  },
-  /**
-   * 右键菜单里点了某个动作之后，主进程把它推回来播（SPEC-deskpet-action）。
-   * 返回取消订阅函数。
-   */
-  onPetAction(cb: (a: 'laugh' | 'roll' | 'wave') => void): () => void {
-    const h = (_e: Electron.IpcRendererEvent, a: 'laugh' | 'roll' | 'wave'): void => cb(a)
-    ipcRenderer.on('pet:action', h)
-    return () => {
-      ipcRenderer.removeListener('pet:action', h)
-    }
-  },
-  /**
-   * 自由走动方向（SPEC-deskpet-walk / SPEC-deskpet-walk-polish / SPEC-deskpet-walk-roam）：
-   * 主进程在方向变化 / 走停切换时推一次，四方向 + idle（随机漫步可斜走，斜向按主导分量归到某一视图）。
-   * 'idle' = 走到目标停下或没在走。返回取消订阅函数。
-   */
-  onPetWalk(cb: (d: 'left' | 'right' | 'up' | 'down' | 'idle') => void): () => void {
-    const h = (
-      _e: Electron.IpcRendererEvent,
-      d: 'left' | 'right' | 'up' | 'down' | 'idle'
-    ): void => cb(d)
-    ipcRenderer.on('pet:walk', h)
-    return () => {
-      ipcRenderer.removeListener('pet:walk', h)
-    }
-  },
-  /**
-   * 音乐页（SPEC-music-page / US-031）：读当前播放快照。
-   * 首次调用会懒启动主进程里的常驻 PowerShell 桥接（约 50MB），
-   * 所以只在渲染层真的要显示音乐页时才调。
-   */
-  musicGet(): Promise<MusicState> {
-    return ipcRenderer.invoke('music:get')
-  },
-  /**
-   * 音乐控制：'toggle' 播放/暂停、'next' 下一首、'prev' 上一首，
-   * 或带参数命令对象 { cmd:'seek'|'shuffle'|'repeat'|'volume', value }。返回是否已把命令发出。
-   */
-  musicControl(cmd: MusicCommand): Promise<boolean> {
-    return ipcRenderer.invoke('music:control', cmd)
-  },
-  /**
-   * 音源选择 / 锁定（SPEC-music-source-strategy）：传进程名锁定它，传 null 回到自动。
-   * 点选即记住——主进程会把这个进程加进「已知播放器」并持久化。
-   */
-  musicSetSource(exe: string | null): Promise<MusicState> {
-    return ipcRenderer.invoke('music:set-source', exe)
-  },
-  /**
-   * 网易云桌面歌词开关（SPEC-music-desktop-lyric，等价于它的 Ctrl+D）。
-   * 返回操作后的实际状态；没有后台控制 / 页面上找不到按钮时返回 null。
-   */
-  musicDesktopLyric(on: boolean): Promise<boolean | null> {
-    return ipcRenderer.invoke('music:desktop-lyric', on)
-  },
-  /**
-   * 歌词（SPEC-music-lyric）：按当前歌曲去查带时间轴的歌词。
-   * 主进程先看本地缓存（`userData/lyrics/*.json`），没有才联网查 lrclib.net；
-   * 查不到会返回 ok=false + 一句原因，界面照实显示，不会给出编造的歌词。
-   */
-  lyricGet(q: LyricQuery): Promise<LyricResult> {
-    return ipcRenderer.invoke('lyric:get', q)
-  },
-  /** 播放状态变化推送（主进程每秒采样，字段真的变了才发）。返回取消订阅函数 */
-  onMusicState(cb: (s: MusicState) => void): () => void {
-    const h = (_e: Electron.IpcRendererEvent, s: MusicState): void => cb(s)
-    ipcRenderer.on('music:state', h)
-    return () => {
-      ipcRenderer.removeListener('music:state', h)
-    }
   },
   /** 待办清单：读 / 增 / 勾选切换 / 删 / 改名 / 清除已完成，全部返回最新全量列表 */
   todosList(): Promise<Todo[]> {
@@ -610,14 +431,6 @@ const api = {
    */
   filePath(file: File): string {
     return webUtils.getPathForFile(file)
-  },
-  /**
-   * 音乐页挂载/卸载时上报「有没有人在用」（SPEC-idle-cost-reclaim）。
-   * 主进程靠它算桥接子进程的空闲期：离开音乐页 2 分钟没需求就回收那 116 MB 的常驻 PowerShell。
-   * 只在音乐页（MusicPanel）里调，收起态/其它页面不调。
-   */
-  musicDemand(on: boolean): void {
-    ipcRenderer.send('music:demand', on)
   },
   /** 通知页：最近通知列表 + 未读数 */
   notifyList(): Promise<NotifyListResult> {
@@ -779,30 +592,18 @@ export interface ImportResult {
 /** 界面偏好（US-032，与主进程 prefsStore 保持一致） */
 export interface PagesCustom {
   pages: number[]
-  collapsed: Record<'pet' | 'clock' | 'battery' | 'net' | 'todo' | 'bell', boolean>
+  collapsed: Record<'clock' | 'battery' | 'net' | 'todo' | 'bell', boolean>
   /** 收起态组件从左到右的顺序（美化-02） */
-  order: ('pet' | 'clock' | 'battery' | 'net' | 'todo' | 'bell')[]
+  order: ('clock' | 'battery' | 'net' | 'todo' | 'bell')[]
 }
 
 export interface PrefsShape {
   pagesCustom?: PagesCustom
   shelfView?: 'lg' | 'list'
-  /** 音乐页一次性补入标记（SPEC-music-page）；老用户升级后补过就置 true，不再补第二次 */
-  musicIntro?: boolean
   /** 随手记页一次性补入标记（SPEC-quick-notes）；同上 */
   noteIntro?: boolean
-  /** 桌宠皮肤 id（SPEC-deskpet-skin）；缺失=默认 capsule，保持升级前的老形象 */
-  petSkin?: PetSkinId
-  /** 桌宠出现模式（SPEC-deskpet-skin）；缺失=island */
-  petMode?: PetMode
-  /** 出岛方式（SPEC-pet-out-mode）；缺失时按 petMode 推导，默认 window */
-  petOutMode?: PetOutMode
-  /** 桌宠独立小窗口位置（SPEC-deskpet-out）；缺失=首次出现在主屏右下角 */
-  petWindowPos?: PetWindowPos
   /** 全屏避让策略（SPEC-avoid-mode-and-latency）；缺失=maximized（最大化与真全屏都避让） */
   avoidMode?: AvoidMode
-  /** 网易云后台控制三档（SPEC-netease-cdp-mode）；缺失=auto */
-  neteaseCdpMode?: NeteaseCdpMode
   /** 时钟显示档位（SPEC-clock-date-format）；缺失=time（仅时间） */
   clockFormat?: ClockFormat
   /** 日程重复提醒间隔（SPEC-schedule-repeat-remind，分钟）；缺失=10，0=不重复 */
@@ -811,10 +612,6 @@ export interface PrefsShape {
   islandTheme?: IslandTheme
   /** 透明玻璃的文字颜色（SPEC-glass-clear-ink-option）；缺失=dark，其它主题忽略 */
   islandClearInk?: ClearInk
-  /** 「词」第二下是否召唤桌面歌词（SPEC-desktop-lyric-setting）；缺失=true */
-  desktopLyricEnabled?: boolean
-  /** 收起态歌词条（SPEC-collapsed-lyric-bar）；缺失=true，开启时收起态常驻音乐检测 */
-  collapsedLyric?: boolean
   /**
    * 各组件全局快捷键（SPEC-page-shortcuts）：只存用户显式设置的值；
    * 缺失 = 组件默认（目前只有随手记默认 Control+Alt+N）。
