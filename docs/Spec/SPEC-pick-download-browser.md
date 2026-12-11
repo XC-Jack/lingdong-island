@@ -1,8 +1,8 @@
 # SPEC-pick-download-browser：更新「直接下载」可选浏览器
 
 - 日期：2026-12-11
-- 分支：`pick-download-browser`（基线 `main`）
-- 状态：实现中
+- 分支：`pick-download-browser-v2`（基线 `main` = 0.6.11；原 `pick-download-browser` 基于 0.6.6，已按远端新代码重放）
+- 状态：已实现，待独立验收（2026-12-11 打包装机 + 发版 0.6.12）
 
 ## 一、目标
 
@@ -73,8 +73,8 @@
 
 - `npm run typecheck`：EXIT=0（node + web 两段）。
 - `npm run build`：EXIT=0。
-- `node scripts/e2e-update-browser.mjs`：**PASS 21 / FAIL 0**。覆盖：拆分按钮出现、右箭头弹菜单、枚举结果与 IPC 一致且中文名无乱码、Esc 关闭、点外关闭、选择具体浏览器后主进程解析出的 exe 与 `v9.9.9` 直链正确（假启动）、左半主键不弹菜单且走系统默认分支（假启动）。
-- `node scripts/e2e-settings-shell.mjs`：PASS 60 / FAIL 0（设置窗口回归）。
+- `node scripts/e2e-update-browser.mjs`：**PASS 21 / FAIL 0**（2026-12-11 在 0.6.11 基线上重跑同结果）。覆盖：拆分按钮出现、右箭头弹菜单、枚举结果与 IPC 一致且中文名无乱码、Esc 关闭、点外关闭、选择具体浏览器后主进程解析出的 exe 与 `v9.9.9` 直链正确（假启动）、左半主键不弹菜单且走系统默认分支（假启动）。
+- `node scripts/e2e-settings-shell.mjs`：PASS 60 / FAIL 0（设置窗口回归）。首跑与 `e2e-update-browser` 串在同一条命令里执行时报「1 过 / 1 败」并提前中断（疑为上一测试残留进程/隔离目录未释放），单独重跑 60/0；两次运行之间未改任何代码。
 - `node scripts/perf-click-latency.mjs`：全通过（`src/main` 内 `spawnSync` 为 0；启动 896 ms；点击 IPC P95=10 ms）。
 - 本机探针（`.tmp/probe-browsers.ps1` / `.tmp/probe-browser-parse.mjs`，不进交付提交）：
   - [已核验] 注册表枚举返回 6 条（Chrome / IE / Edge / 夸克 / 豆包 / Tabbit浏览器），中文显示名与含中文的安装路径正常；单次约 375 ms。
