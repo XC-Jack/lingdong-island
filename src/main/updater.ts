@@ -1,10 +1,12 @@
 import { app, BrowserWindow, ipcMain, net, Notification, powerMonitor, shell } from 'electron'
 import { autoUpdater, CancellationToken } from 'electron-updater'
 import type { UpdateInfo, ProgressInfo } from 'electron-updater'
+import { spawn } from 'node:child_process'
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import type { UpdateState } from '../shared/types'
+import type { BrowserChoice, UpdateState } from '../shared/types'
+import { runPowerShell } from './runPs'
 import { openSettings } from './settingsWindow'
 import { startupLog } from './startupLog'
 
@@ -39,6 +41,172 @@ const RELEASE_PAGE = 'https://github.com/XC-Jack/lingdong-island/releases/latest
 /** 指定版本安装包的 GitHub 直链（文件名规则由 build.artifactName 固定） */
 const ASSET_URL = (version: string): string =>
   `https://github.com/XC-Jack/lingdong-island/releases/download/v${version}/Lingdong-Island-Setup-${version}.exe`
+
+/**
+ * e2e 专用：`ISLAND_FAKE_UPDATE` = 一段 UpdateState JSON，直接把状态置成指定值。
+ * 开发版不检查更新、也不会有「直接下载」按钮，而浏览器选择菜单必须在这个按钮上验证；
+ * 生产环境不会设置该变量，行为与现在完全一致。
+ */
+const FAKE_UPDATE: UpdateState | null = (() => {
+  const raw = process.env.ISLAND_FAKE_UPDATE
+  if (!raw) return null
+  try {
+    const v = JSON.parse(raw) as UpdateState
+    return v && typeof v === 'object' && typeof v.stage === 'string' ? v : null
+  } catch {
+    return null
+  }
+})()
+
+/** 主进程内部使用的浏览器记录：命令行模板不交给渲染层 */
+interface BrowserLaunch {
+  id: string
+  name: string
+  exe: string
+  args: string[]
+  isDefault: boolean
+}
+
+/** 浏览器注册表很少变；一次枚举约 0.4 秒，缓存 5 分钟足够 */
+const BROWSER_CACHE_MS = 5 * 60 * 1000
+let browserCache: { at: number; list: BrowserLaunch[] } | null = null
+
+/**
+ * 读取系统登记的浏览器（SPEC-pick-download-browser）。
+ * 数据源与 Windows「默认应用」用的是同一套 StartMenuInternet 注册表；
+ * 用 PowerShell 而不是 reg.exe，是因为浏览器名可能是中文（豆包/夸克），
+ * reg.exe 按控制台代码页输出，Node 按 UTF-8 读会乱码。
+ */
+const LIST_BROWSERS_PS = `
+$ErrorActionPreference = 'SilentlyContinue'
+$roots = @('HKLM:\\SOFTWARE\\Clients\\StartMenuInternet', 'HKCU:\\SOFTWARE\\Clients\\StartMenuInternet')
+$out = New-Object System.Collections.ArrayList
+$progId = (Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssociations\\http\\UserChoice').ProgId
+foreach ($root in $roots) {
+  if (-not (Test-Path $root)) { continue }
+  Get-ChildItem $root | ForEach-Object {
+    $key = $_.PSChildName
+    $cmdPath = Join-Path $_.PSPath 'shell\\open\\command'
+    if (-not (Test-Path $cmdPath)) { return }
+    $cmd = (Get-Item $cmdPath).GetValue('')
+    if (-not $cmd) { return }
+    $name = (Get-Item $_.PSPath).GetValue('')
+    if (-not $name) {
+      $cap = Join-Path $_.PSPath 'Capabilities'
+      if (Test-Path $cap) { $name = (Get-Item $cap).GetValue('ApplicationName') }
+    }
+    if (-not $name) { $name = $key }
+    $httpProg = $null
+    $ua = Join-Path $_.PSPath 'Capabilities\\URLAssociations'
+    if (Test-Path $ua) { $httpProg = (Get-Item $ua).GetValue('http') }
+    [void]$out.Add([pscustomobject]@{ key = $key; name = $name; command = $cmd; httpProgId = $httpProg })
+  }
+}
+@{ defaultProgId = $progId; browsers = @($out) } | ConvertTo-Json -Depth 4 -Compress
+`
+
+/** 按 Windows 命令行习惯切分：双引号内保留空格 */
+function tokenizeCommandLine(cmd: string): string[] {
+  const tokens: string[] = []
+  let cur = ''
+  let quoted = false
+  for (const ch of cmd) {
+    if (ch === '"') {
+      quoted = !quoted
+      continue
+    }
+    if (ch === ' ' && !quoted) {
+      if (cur) tokens.push(cur)
+      cur = ''
+      continue
+    }
+    cur += ch
+  }
+  if (cur) tokens.push(cur)
+  return tokens
+}
+
+/**
+ * 从注册命令里拆出 exe 与固定参数。
+ * 少数注册项（如 IE）不把含空格的路径加引号，所以从短到长拼前缀，
+ * 用 existsSync 找出真正存在的那一段，剩下的才算参数。
+ */
+function splitCommand(cmd: string): { exe: string; args: string[] } | null {
+  const tokens = tokenizeCommandLine(cmd)
+  for (let n = 1; n <= tokens.length; n++) {
+    const candidate = tokens.slice(0, n).join(' ')
+    if (existsSync(candidate)) return { exe: candidate, args: tokens.slice(n) }
+  }
+  return null
+}
+
+async function loadBrowsers(): Promise<BrowserLaunch[]> {
+  if (browserCache && Date.now() - browserCache.at < BROWSER_CACHE_MS) return browserCache.list
+  let raw = ''
+  try {
+    raw = await runPowerShell(LIST_BROWSERS_PS, 8000)
+  } catch (e) {
+    startupLog(`update: list browsers failed ${e instanceof Error ? e.message : String(e)}`)
+    // 失败不缓存：下次打开菜单立刻重试，而不是让用户 5 分钟里只剩默认项
+    browserCache = null
+    return []
+  }
+  let parsed: { defaultProgId?: string; browsers?: Array<Record<string, unknown>> }
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    startupLog(`update: list browsers bad json ${raw.slice(0, 120)}`)
+    browserCache = null
+    return []
+  }
+  const defaultProgId = String(parsed.defaultProgId ?? '').toLowerCase()
+  const list: BrowserLaunch[] = []
+  const seen = new Set<string>()
+  for (const b of parsed.browsers ?? []) {
+    const command = typeof b.command === 'string' ? b.command.trim() : ''
+    if (!command) continue
+    const parts = splitCommand(command)
+    if (!parts) continue
+    // Windows 11 上 IE 注册项还在，但打开会被系统重定向到 Edge，列出来只会误导
+    if (/[\\/]iexplore\.exe$/i.test(parts.exe)) continue
+    // 同一个 exe 可能在 HKLM/HKCU 各注册一次，只留第一条（HKLM 在前）
+    const dedupeKey = parts.exe.toLowerCase()
+    if (seen.has(dedupeKey)) continue
+    seen.add(dedupeKey)
+    const name =
+      (typeof b.name === 'string' && b.name.trim()) ||
+      (typeof b.key === 'string' && b.key.trim()) ||
+      parts.exe
+    list.push({
+      id: parts.exe,
+      name,
+      exe: parts.exe,
+      args: parts.args,
+      isDefault: defaultProgId !== '' && String(b.httpProgId ?? '').toLowerCase() === defaultProgId
+    })
+  }
+  browserCache = { at: Date.now(), list }
+  startupLog(`update: browsers ${list.map((b) => b.name).join(' / ') || 'none'}`)
+  return list
+}
+
+/** 给渲染层的浏览器列表（不含命令行） */
+export async function listBrowserChoices(): Promise<BrowserChoice[]> {
+  const list = await loadBrowsers()
+  return list.map(({ id, name, isDefault }) => ({ id, name, isDefault }))
+}
+
+/** 把直链填进注册命令模板；模板里没有占位符就追加到参数末尾 */
+function buildLaunchArgs(args: string[], url: string): string[] {
+  let replaced = false
+  const out = args.map((arg) => {
+    if (!/%1|%l/i.test(arg)) return arg
+    replaced = true
+    return arg.replace(/%1|%l/gi, () => url)
+  })
+  if (!replaced) out.push(url)
+  return out
+}
 /**
  * 已提示过的版本与日期（2026-11-19 起按天去重）。
  * 原来只记版本、一个版本永远只提示一次：toast 被专注助手拦掉或人不在电脑前，
@@ -348,12 +516,60 @@ function cancelDownload(): void {
   activeToken.cancel()
 }
 
-/** 直接下载：用系统浏览器打开发布资产，绕开应用内下载慢的问题 */
-async function openDownload(): Promise<boolean> {
+/**
+ * 直接下载：用浏览器打开发布资产，绕开应用内下载慢的问题。
+ * 传了 browserId 就用指定浏览器，否则走系统默认浏览器（SPEC-pick-download-browser）。
+ */
+async function openDownload(browserId?: string): Promise<boolean> {
   const version = state.version
+  const url = version ? ASSET_URL(version) : RELEASE_PAGE
+  if (!browserId) {
+    try {
+      await shell.openExternal(url)
+      startupLog(`update: open download ${version || 'release page'} (system default)`)
+      return true
+    } catch (e) {
+      fail(e)
+      return false
+    }
+  }
+
+  const hit = (await loadBrowsers()).find((b) => b.id === browserId)
+  if (!hit) {
+    startupLog(`update: browser not found, use system default (${browserId})`)
+    try {
+      await shell.openExternal(url)
+      return true
+    } catch (e) {
+      fail(e)
+      return false
+    }
+  }
+
+  const args = buildLaunchArgs(hit.args, url)
+  // e2e：只记录要启动的命令，不真的弹出浏览器（避免测试时下载安装包）
+  if (process.env.ISLAND_FAKE_BROWSER_LAUNCH) {
+    startupLog(`update: fake launch ${hit.exe} ${args.join(' ')}`)
+    return true
+  }
   try {
-    await shell.openExternal(version ? ASSET_URL(version) : RELEASE_PAGE)
-    startupLog(`update: open download ${version || 'release page'}`)
+    const started = await new Promise<boolean>((resolve) => {
+      const child = spawn(hit.exe, args, { detached: true, stdio: 'ignore', windowsHide: true })
+      child.once('spawn', () => {
+        child.unref()
+        resolve(true)
+      })
+      child.once('error', (e) => {
+        startupLog(`update: launch browser failed ${e.message}`)
+        resolve(false)
+      })
+    })
+    if (!started) {
+      // 浏览器突然被卸载/路径失效时退回系统默认，至少能下载
+      await shell.openExternal(url)
+      return true
+    }
+    startupLog(`update: open download ${version || 'release page'} with ${hit.name}`)
     return true
   } catch (e) {
     fail(e)
@@ -435,7 +651,10 @@ export function setupUpdater(): void {
     cancelDownload()
     return state
   })
-  ipcMain.handle('update:open-download', async (): Promise<boolean> => await openDownload())
+  ipcMain.handle('update:list-browsers', async (): Promise<BrowserChoice[]> => await listBrowserChoices())
+  ipcMain.handle('update:open-download', async (_e, browserId?: unknown): Promise<boolean> => {
+    return await openDownload(typeof browserId === 'string' && browserId ? browserId : undefined)
+  })
   ipcMain.handle('update:install', (): boolean => {
     install()
     return true
@@ -449,6 +668,12 @@ export function setupUpdater(): void {
       return false
     }
   })
+
+  if (FAKE_UPDATE) {
+    setState({ ...FAKE_UPDATE })
+    startupLog(`update: fake state ${FAKE_UPDATE.stage} ${FAKE_UPDATE.version ?? ''}`)
+    return
+  }
 
   if (!app.isPackaged) {
     startupLog('update: dev mode, checks disabled')

@@ -729,3 +729,15 @@ export interface UpdateState {
   /** 原始错误文本，只用于排查 */
   detail?: string
 }
+
+/**
+ * 「直接下载」可选的目标浏览器（SPEC-pick-download-browser）。
+ * 只把展示所需字段交给渲染层，命令行模板留在主进程。
+ */
+export interface BrowserChoice {
+  /** 可执行文件路径，作为选择 id（主进程会再次校验） */
+  id: string
+  name: string
+  /** 是否为系统默认浏览器 */
+  isDefault: boolean
+}

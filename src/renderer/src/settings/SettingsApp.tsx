@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ReactElement, ReactNode } from 'react'
 import type {
   AvoidMode,
+  BrowserChoice,
   ClockFormat,
   NeteaseCdpMode,
   ScheduleRemindEvery,
@@ -317,6 +318,10 @@ export default function SettingsApp(): ReactElement {
   const [exporting, setExporting] = useState(false)
   const [importing, setImporting] = useState(false)
   const [backupNote, setBackupNote] = useState('')
+  // 「直接下载」用哪个浏览器（SPEC-pick-download-browser）：每次点击弹列表，不记偏好
+  const [browserPickOpen, setBrowserPickOpen] = useState(false)
+  const [browsers, setBrowsers] = useState<BrowserChoice[] | null>(null)
+  const browserPickRef = useRef<HTMLSpanElement | null>(null)
 
   // 启动回填偏好 + 订阅后续变更
   useEffect(() => {
@@ -501,6 +506,25 @@ export default function SettingsApp(): ReactElement {
       off()
     }
   }, [])
+
+  // 浏览器菜单：点外面或按 Esc 收起（与岛内浮层同一套交互约定）
+  useEffect(() => {
+    if (!browserPickOpen) return
+    const onDown = (e: MouseEvent): void => {
+      if (browserPickRef.current && !browserPickRef.current.contains(e.target as Node)) {
+        setBrowserPickOpen(false)
+      }
+    }
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') setBrowserPickOpen(false)
+    }
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [browserPickOpen])
 
   /** 避让策略：立即生效 + 写主进程，不等「保存」（与桌宠/页面管理同一套模式） */
   const pickAvoidMode = (m: AvoidMode): void => {
@@ -733,6 +757,27 @@ export default function SettingsApp(): ReactElement {
     void window.island.updateCheck()
   }
 
+  /** 点「直接下载」：开/关浏览器菜单；第一次打开才去枚举（约 0.4 秒） */
+  const openBrowserPick = (): void => {
+    if (browserPickOpen) {
+      setBrowserPickOpen(false)
+      return
+    }
+    setBrowserPickOpen(true)
+    if (browsers === null || browsers.length === 0) {
+      setBrowsers(null)
+      void window.island
+        .updateBrowsers()
+        .then((list) => setBrowsers(Array.isArray(list) ? list : []))
+        .catch(() => setBrowsers([]))
+    }
+  }
+
+  const pickBrowser = (browserId?: string): void => {
+    setBrowserPickOpen(false)
+    void window.island.updateOpenDownload(browserId)
+  }
+
   return (
     <div className="set-root">
       <header className="set-titlebar">
@@ -864,16 +909,49 @@ export default function SettingsApp(): ReactElement {
                       </button>
                     ) : null}
                     {canDirectDownload ? (
-                      <button
-                        type="button"
-                        className="set-btn set-btn-quiet"
-                        title="用浏览器下载该版本安装包（应用内下载慢时可用）"
-                        onClick={() => {
-                          void window.island.updateOpenDownload()
-                        }}
-                      >
-                        直接下载
-                      </button>
+                      // 点「直接下载」先选浏览器（SPEC-pick-download-browser）：
+                      // 默认浏览器下载慢时可以当场换一个，不写进任何偏好
+                      <span className="set-browser-pick" ref={browserPickRef}>
+                        <button
+                          type="button"
+                          className="set-btn set-btn-quiet"
+                          title="选择浏览器下载该版本安装包（应用内下载慢时可用）"
+                          aria-haspopup="menu"
+                          aria-expanded={browserPickOpen}
+                          onClick={openBrowserPick}
+                        >
+                          直接下载
+                        </button>
+                        {browserPickOpen ? (
+                          <div className="set-browser-menu" role="menu" aria-label="选择下载用的浏览器">
+                            <button
+                              type="button"
+                              role="menuitem"
+                              className="set-browser-item"
+                              onClick={() => pickBrowser()}
+                            >
+                              <span className="set-browser-name">系统默认浏览器</span>
+                            </button>
+                            {browsers === null ? (
+                              <div className="set-browser-tip">正在查找浏览器…</div>
+                            ) : (
+                              browsers.map((b) => (
+                                <button
+                                  key={b.id}
+                                  type="button"
+                                  role="menuitem"
+                                  className="set-browser-item"
+                                  title={`用 ${b.name} 下载`}
+                                  onClick={() => pickBrowser(b.id)}
+                                >
+                                  <span className="set-browser-name">{b.name}</span>
+                                  {b.isDefault ? <span className="set-browser-tag">默认</span> : null}
+                                </button>
+                              ))
+                            )}
+                          </div>
+                        ) : null}
+                      </span>
                     ) : null}
                     {/* 停在「有新版本」时主按钮是下载，仍要能手动刷新版本号
                         （用户 2026-11-19：检查到 0.1.18 后 0.1.19 已发布，
