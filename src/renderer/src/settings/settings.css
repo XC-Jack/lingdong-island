@@ -430,6 +430,91 @@ body {
   padding: 4px 10px;
 }
 
+/* 「直接下载」的浏览器选择菜单（SPEC-pick-download-browser）。
+   每次点击都弹，选完即收；浮在按钮下方，不动这一行的高度。 */
+.set-browser-pick {
+  position: relative;
+  display: inline-flex;
+}
+/* 拆分按钮：左边主键「直接下载」用系统默认浏览器，右边小箭头才弹选择 */
+.set-split {
+  display: inline-flex;
+  align-items: stretch;
+}
+.set-split .set-btn {
+  border-radius: 0;
+}
+.set-split .set-split-main {
+  border-radius: 7px 0 0 7px;
+}
+.set-split .set-split-arrow {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 7px;
+  border-left: 0;
+  border-radius: 0 7px 7px 0;
+  color: rgba(242, 243, 245, 0.72);
+}
+.set-split .set-split-arrow:hover {
+  color: #f2f3f5;
+}
+.set-browser-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 176px;
+  max-height: 232px;
+  overflow-y: auto;
+  padding: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 10px;
+  background: #232429;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+}
+.set-browser-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 30px;
+  padding: 5px 9px;
+  border: 0;
+  border-radius: 7px;
+  font-family: inherit;
+  font-size: 12px;
+  color: #f2f3f5;
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+}
+.set-browser-item:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+.set-browser-item:focus-visible {
+  outline: 1px solid #7dd87d;
+  outline-offset: -1px;
+}
+.set-browser-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.set-browser-tag {
+  flex: 0 0 auto;
+  font-size: 10.5px;
+  color: rgba(242, 243, 245, 0.46);
+}
+.set-browser-tip {
+  padding: 6px 9px;
+  font-size: 12px;
+  color: rgba(242, 243, 245, 0.5);
+}
+
 /* 加速器说明：比状态说明更小、用琥珀色区分「注意事项」，不抢主信息 */
 .set-update-fallback {
   margin: -4px 0 8px;
