@@ -909,31 +909,39 @@ export default function SettingsApp(): ReactElement {
                       </button>
                     ) : null}
                     {canDirectDownload ? (
-                      // 点「直接下载」先选浏览器（SPEC-pick-download-browser）：
-                      // 默认浏览器下载慢时可以当场换一个，不写进任何偏好
+                      // 拆分按钮（SPEC-pick-download-browser）：
+                      // 主按钮 = 直接用系统默认浏览器下载，不再每次询问；
+                      // 右侧小箭头才弹浏览器列表，默认浏览器慢时当场换一个。
                       <span className="set-browser-pick" ref={browserPickRef}>
-                        <button
-                          type="button"
-                          className="set-btn set-btn-quiet"
-                          title="选择浏览器下载该版本安装包（应用内下载慢时可用）"
-                          aria-haspopup="menu"
-                          aria-expanded={browserPickOpen}
-                          onClick={openBrowserPick}
-                        >
-                          直接下载
-                        </button>
+                        <span className="set-split">
+                          <button
+                            type="button"
+                            className="set-btn set-btn-quiet set-split-main"
+                            title="用系统默认浏览器下载该版本安装包"
+                            onClick={() => pickBrowser()}
+                          >
+                            直接下载
+                          </button>
+                          <button
+                            type="button"
+                            className="set-btn set-btn-quiet set-split-arrow"
+                            title="选择用哪个浏览器下载"
+                            aria-label="选择下载用的浏览器"
+                            aria-haspopup="menu"
+                            aria-expanded={browserPickOpen}
+                            onClick={openBrowserPick}
+                          >
+                            <svg viewBox="0 0 10 10" width="10" height="10" fill="none" stroke="currentColor" strokeWidth="1.5">
+                              <path d="M2.2 3.8 5 6.6l2.8-2.8" strokeLinecap="round" strokeLinejoin="round" />
+                            </svg>
+                          </button>
+                        </span>
                         {browserPickOpen ? (
                           <div className="set-browser-menu" role="menu" aria-label="选择下载用的浏览器">
-                            <button
-                              type="button"
-                              role="menuitem"
-                              className="set-browser-item"
-                              onClick={() => pickBrowser()}
-                            >
-                              <span className="set-browser-name">系统默认浏览器</span>
-                            </button>
                             {browsers === null ? (
                               <div className="set-browser-tip">正在查找浏览器…</div>
+                            ) : browsers.length === 0 ? (
+                              <div className="set-browser-tip">没找到已安装的浏览器，请用主按钮直接下载</div>
                             ) : (
                               browsers.map((b) => (
                                 <button

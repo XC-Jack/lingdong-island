@@ -12,12 +12,13 @@
  *  - ISLAND_FAKE_BROWSER_LAUNCH：只把将要启动的 exe/参数写进 startup.log，
  *    不真的拉起浏览器（否则测试会打开下载页、甚至开始下载安装包）。
  *
- * U1 伪造更新状态后，设置「常规」出现「直接下载」按钮
- * U2 点按钮弹出菜单，第一项是「系统默认浏览器」，aria-expanded 同步
+ * U1 伪造更新状态后，设置「常规」出现「直接下载」拆分按钮（主键 + 右箭头）
+ * U2 点右箭头弹出菜单，aria-expanded 同步
  * U3 浏览器列表从主进程枚举出来：与 window.island.updateBrowsers() 一致，中文名不乱码
  * U4 按 Esc 关闭菜单
  * U5 点击菜单外关闭菜单
  * U6 选择具体浏览器：菜单收起，主进程解析出的 exe 与安装包直链正确（v9.9.9）
+ * U7 点左半主键：不弹菜单，直接走系统默认浏览器分支（假启动记录直链）
  */
 import { spawn, execSync } from './isolate-userdata.mjs'
 import { existsSync, readFileSync } from 'node:fs'
@@ -139,10 +140,20 @@ async function waitBrowsersLoaded() {
 const menuNames = () =>
   settingsEval(`Array.from(document.querySelectorAll('.set-browser-menu .set-browser-name')).map(e => e.textContent)`)
 
-const clickDirectDownload = () =>
+/** 拆分按钮的右半：点它才弹浏览器列表 */
+const clickArrow = () =>
   settingsEval(`(() => {
-    const b = Array.from(document.querySelectorAll('.set-update-ctl .set-btn')).find(e => e.textContent.trim() === '直接下载')
-    if (!b) return 'no-btn'
+    const b = document.querySelector('.set-split-arrow')
+    if (!b) return 'no-arrow'
+    b.click()
+    return 'ok'
+  })()`)
+
+/** 拆分按钮的左半：直接用系统默认浏览器下载 */
+const clickMain = () =>
+  settingsEval(`(() => {
+    const b = document.querySelector('.set-split-main')
+    if (!b) return 'no-main'
     b.click()
     return 'ok'
   })()`)
@@ -155,30 +166,38 @@ try {
   await sleep(800)
   child = await startApp()
 
-  // ========== U1 按钮可见 ==========
+  // ========== U1 拆分按钮可见 ==========
   {
     await islandEval(`(window.island.openSettings('general'), 'ok')`)
     await sleep(1800)
     const btn = await settingsEval(`(() => {
-      const b = Array.from(document.querySelectorAll('.set-update-ctl .set-btn')).find(e => e.textContent.trim() === '直接下载')
-      return b ? { text: b.textContent.trim(), haspopup: b.getAttribute('aria-haspopup'), expanded: b.getAttribute('aria-expanded') } : null
+      const main = document.querySelector('.set-split-main')
+      const arrow = document.querySelector('.set-split-arrow')
+      if (!main || !arrow) return null
+      return {
+        text: main.textContent.trim(),
+        arrowLabel: arrow.getAttribute('aria-label'),
+        haspopup: arrow.getAttribute('aria-haspopup'),
+        expanded: arrow.getAttribute('aria-expanded')
+      }
     })()`)
-    ok('U1a 伪造更新状态后出现「直接下载」按钮', !!btn && btn.text === '直接下载', JSON.stringify(btn))
-    ok('U1b 按钮声明 aria-haspopup=menu 且初始收起', !!btn && btn.haspopup === 'menu' && btn.expanded === 'false', JSON.stringify(btn))
+    ok('U1a 伪造更新状态后出现「直接下载」拆分按钮', !!btn, JSON.stringify(btn))
+    ok('U1b 主键文案是「直接下载」', !!btn && btn.text === '直接下载', JSON.stringify(btn))
+    ok(
+      'U1c 右箭头声明 aria-haspopup=menu 且初始收起',
+      !!btn && btn.haspopup === 'menu' && btn.expanded === 'false' && btn.arrowLabel === '选择下载用的浏览器',
+      JSON.stringify(btn)
+    )
   }
 
-  // ========== U2 菜单打开 ==========
+  // ========== U2 点右箭头弹菜单 ==========
   {
-    const r = await clickDirectDownload()
-    ok('U2a 点「直接下载」成功', r === 'ok', r)
+    const r = await clickArrow()
+    ok('U2a 点右箭头成功', r === 'ok', r)
     await sleep(300)
     ok('U2b 菜单已弹出', (await isMenuOpen()) === true)
-    const first = await settingsEval(`document.querySelector('.set-browser-menu .set-browser-name')?.textContent ?? ''`)
-    ok('U2c 第一项是「系统默认浏览器」', first === '系统默认浏览器', first)
-    const expanded = await settingsEval(
-      `Array.from(document.querySelectorAll('.set-update-ctl .set-btn')).find(e => e.textContent.trim() === '直接下载')?.getAttribute('aria-expanded')`
-    )
-    ok('U2d aria-expanded 同步为 true', expanded === 'true', expanded)
+    const expanded = await settingsEval(`document.querySelector('.set-split-arrow')?.getAttribute('aria-expanded')`)
+    ok('U2c aria-expanded 同步为 true', expanded === 'true', expanded)
   }
 
   // ========== U3 枚举结果 ==========
@@ -187,9 +206,9 @@ try {
     ok('U3a 浏览器列表加载完成（不再显示「正在查找浏览器…」）', loaded === true)
     const names = await menuNames()
     const expected = await settingsEval(`window.island.updateBrowsers().then(list => list.map(b => b.name))`)
-    ok('U3b 菜单项与 IPC 返回的浏览器列表一致', JSON.stringify(names.slice(1)) === JSON.stringify(expected), `菜单 ${JSON.stringify(names)} / IPC ${JSON.stringify(expected)}`)
+    ok('U3b 菜单项与 IPC 返回的浏览器列表一致', JSON.stringify(names) === JSON.stringify(expected), `菜单 ${JSON.stringify(names)} / IPC ${JSON.stringify(expected)}`)
     ok('U3c 至少枚举到一个已安装浏览器', Array.isArray(expected) && expected.length >= 1, JSON.stringify(expected))
-    ok('U3d 浏览器名非空且无乱码', names.slice(1).every((n) => typeof n === 'string' && n.length > 0 && !n.includes('�')), JSON.stringify(names))
+    ok('U3d 浏览器名非空且无乱码', names.every((n) => typeof n === 'string' && n.length > 0 && !n.includes('�')), JSON.stringify(names))
     const defaultCount = await settingsEval(`document.querySelectorAll('.set-browser-tag').length`)
     ok('U3e 「默认」标记最多一个', defaultCount <= 1, `实际 ${defaultCount}`)
   }
@@ -203,7 +222,7 @@ try {
 
   // ========== U5 点菜单外关闭 ==========
   {
-    await clickDirectDownload()
+    await clickArrow()
     await sleep(300)
     const opened = await isMenuOpen()
     await settingsEval(
@@ -215,10 +234,10 @@ try {
 
   // ========== U6 选具体浏览器 ==========
   {
-    await clickDirectDownload()
+    await clickArrow()
     await waitBrowsersLoaded()
     const names = await menuNames()
-    const target = names.slice(1)[0]
+    const target = names[0]
     const beforeSize = existsSync(STARTUP_LOG) ? readFileSync(STARTUP_LOG, 'utf8').length : 0
     const clicked = await settingsEval(`(() => {
       const name = ${JSON.stringify(target)}
@@ -241,6 +260,27 @@ try {
     ok('U6c 主进程收到选择并走了指定浏览器分支', tail.includes('update: fake launch'), tail.slice(-300))
     ok(
       'U6d 安装包直链（v9.9.9）被放进启动参数',
+      tail.includes('releases/download/v9.9.9/Lingdong-Island-Setup-9.9.9.exe'),
+      tail.slice(-300)
+    )
+  }
+
+  // ========== U7 主键直接走系统默认浏览器 ==========
+  {
+    const beforeSize = existsSync(STARTUP_LOG) ? readFileSync(STARTUP_LOG, 'utf8').length : 0
+    const r = await clickMain()
+    ok('U7a 点主键成功', r === 'ok', r)
+    await sleep(300)
+    ok('U7b 点主键不弹菜单', (await isMenuOpen()) === false)
+    let tail = ''
+    for (let i = 0; i < 20; i++) {
+      tail = existsSync(STARTUP_LOG) ? readFileSync(STARTUP_LOG, 'utf8').slice(beforeSize) : ''
+      if (tail.includes('update: fake launch default')) break
+      await sleep(250)
+    }
+    ok('U7c 主键走系统默认浏览器分支', tail.includes('update: fake launch default'), tail.slice(-300))
+    ok(
+      'U7d 主键也使用同一个安装包直链',
       tail.includes('releases/download/v9.9.9/Lingdong-Island-Setup-9.9.9.exe'),
       tail.slice(-300)
     )

@@ -436,6 +436,29 @@ body {
   position: relative;
   display: inline-flex;
 }
+/* 拆分按钮：左边主键「直接下载」用系统默认浏览器，右边小箭头才弹选择 */
+.set-split {
+  display: inline-flex;
+  align-items: stretch;
+}
+.set-split .set-btn {
+  border-radius: 0;
+}
+.set-split .set-split-main {
+  border-radius: 7px 0 0 7px;
+}
+.set-split .set-split-arrow {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 7px;
+  border-left: 0;
+  border-radius: 0 7px 7px 0;
+  color: rgba(242, 243, 245, 0.72);
+}
+.set-split .set-split-arrow:hover {
+  color: #f2f3f5;
+}
 .set-browser-menu {
   position: absolute;
   top: calc(100% + 6px);

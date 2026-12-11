@@ -524,6 +524,11 @@ async function openDownload(browserId?: string): Promise<boolean> {
   const version = state.version
   const url = version ? ASSET_URL(version) : RELEASE_PAGE
   if (!browserId) {
+    // e2e：主按钮（系统默认浏览器）也不真的打开浏览器
+    if (process.env.ISLAND_FAKE_BROWSER_LAUNCH) {
+      startupLog(`update: fake launch default ${url}`)
+      return true
+    }
     try {
       await shell.openExternal(url)
       startupLog(`update: open download ${version || 'release page'} (system default)`)
