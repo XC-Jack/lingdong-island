@@ -355,11 +355,6 @@ async function pump(): Promise<void> {
   }
 }
 
-/** 是否已经解析过（成功或失败）——调用方据此决定要不要再排队 */
-export function isAppIconSettled(shortName: string): boolean {
-  return resolved.has(shortName) || failed.has(shortName)
-}
-
 /** setup 时初始化缓存目录；回调在每张图解析完成时触发（可能成功也可能失败） */
 export function initIconCache(onResolved?: IconListener): void {
   iconDir = join(app.getPath('userData'), 'icon-cache')

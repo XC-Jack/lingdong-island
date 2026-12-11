@@ -113,9 +113,6 @@ const ACTION_FRAMES = 108
 const ACTION_FPS = 15
 /** 素材每格的宽高比（158×220），用来算它在画布里的宽度 */
 const ACTION_CELL_RATIO = 158 / 220
-/** 播完一整支动作要多久（108 / 15 = 7.2 秒），调用方按这个值定时复位 */
-export const ACTION_DURATION_MS = Math.round((ACTION_FRAMES / ACTION_FPS) * 1000)
-
 /* ===== 打滚动作（SPEC-deskpet-action 第二支） =====
  *
  * 素材同样来自用户那段视频，取 12.0–18.4 秒「倒地 → 打滚 → 起身」这 5 秒，

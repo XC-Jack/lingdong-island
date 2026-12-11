@@ -86,10 +86,5 @@ export function localFileUrl(p: string): string {
   return `${SCHEME}://local/${encodeURIComponent(p)}`
 }
 
-/** 供主进程自检/日志用：当前协议名 */
-export function localFileScheme(): string {
-  return SCHEME
-}
-
 // app 未 ready 时协议还注册不了，这里只提醒使用者别提前调用（不是错误路径）
 void app

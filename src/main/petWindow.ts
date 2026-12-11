@@ -436,11 +436,6 @@ export function closePetWindow(): void {
   petWindow = null
 }
 
-/** 宠物窗口是否开着（e2e 与主进程内部判断用） */
-export function isPetOpen(): boolean {
-  return petWindow !== null && !petWindow.isDestroyed()
-}
-
 /**
  * 按当前 `petMode` 同步宠物窗口的存在与走动（SPEC-deskpet-out 第三节第 2、3、8 条
  * ＋ SPEC-deskpet-walk）。

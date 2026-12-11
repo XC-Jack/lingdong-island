@@ -773,15 +773,6 @@ div.pm-row[draggable='true'] {
   line-height: 1.45;
   color: rgba(242, 243, 245, 0.5);
 }
-.pet-set-soon {
-  padding: 1px 6px;
-  border-radius: 20px;
-  font-size: 10px;
-  font-weight: 400;
-  color: rgba(242, 243, 245, 0.6);
-  background: rgba(255, 255, 255, 0.09);
-}
-
 /* 单选框：选中时实心绿点，未选中时空心圈 */
 .pet-set-radio {
   flex: 0 0 auto;
@@ -1453,17 +1444,6 @@ div.pm-row[draggable='true'] {
   margin-left: 6px;
   vertical-align: -2px;
   color: #f5b544;
-}
-
-/* 卸载残留：行内的类别标签（注册表 / 快捷方式 / 文件夹） */
-.clean-badge {
-  margin-left: 6px;
-  padding: 1px 5px;
-  border-radius: 5px;
-  font-size: 10.5px;
-  font-weight: 500;
-  color: rgba(242, 243, 245, 0.62);
-  background: rgba(255, 255, 255, 0.08);
 }
 
 /* 卸载残留：备份与撤销区 */
