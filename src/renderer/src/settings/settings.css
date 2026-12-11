@@ -177,38 +177,31 @@ body {
   overflow-y: auto;
   /* 设置是固定宽度排版，永远不该横向滚；纵向滚动保留 */
   overflow-x: clip;
-  /* 关掉浏览器的滚动锚定：清单重排（勾选置顶）时不要替我们挪滚动位置，
-     位置由 SpaceSection 的 keepScroll 自己还原，否则会和锚定互相打架 */
+  /* 关掉浏览器的滚动锚定：清单重排时不要替我们挪滚动位置 */
   overflow-anchor: none;
   padding: 18px 22px 22px;
 }
 /* 滚动条跟深色底配：轨道整个透明（不再露系统那条浅色带和上下三角按钮），
-   只留一块很淡的滑块，悬停时略亮。内容区与残留清单共用这一份。 */
-.set-content::-webkit-scrollbar,
-.swr-list::-webkit-scrollbar {
+   只留一块很淡的滑块，悬停时略亮。 */
+.set-content::-webkit-scrollbar {
   width: 10px;
   background: transparent;
 }
-.set-content::-webkit-scrollbar-button,
-.swr-list::-webkit-scrollbar-button {
+.set-content::-webkit-scrollbar-button {
   display: none;
   height: 0;
 }
 .set-content::-webkit-scrollbar-track,
-.swr-list::-webkit-scrollbar-track,
-.set-content::-webkit-scrollbar-corner,
-.swr-list::-webkit-scrollbar-corner {
+.set-content::-webkit-scrollbar-corner {
   background: transparent;
 }
-.set-content::-webkit-scrollbar-thumb,
-.swr-list::-webkit-scrollbar-thumb {
+.set-content::-webkit-scrollbar-thumb {
   border: 3px solid transparent;
   border-radius: 6px;
   background-clip: content-box;
   background-color: rgba(255, 255, 255, 0.16);
 }
-.set-content::-webkit-scrollbar-thumb:hover,
-.swr-list::-webkit-scrollbar-thumb:hover {
+.set-content::-webkit-scrollbar-thumb:hover {
   background-color: rgba(255, 255, 255, 0.26);
 }
 
@@ -658,7 +651,7 @@ div.pm-row[draggable='true'] {
   background: rgba(255, 255, 255, 0.18);
 }
 
-/* ===== 桌宠分区（SPEC-deskpet-skin） ===== */
+/* ===== 设置项通用样式 ===== */
 
 .pet-set {
   display: flex;
@@ -666,37 +659,7 @@ div.pm-row[draggable='true'] {
   gap: 14px;
 }
 
-/* 预览区：给大尺寸画法一块「舞台」，深色径向底让黄/紫都能跳出来 */
-.pet-set-preview {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  height: 186px;
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 14px;
-  background: radial-gradient(circle at 50% 42%, #24262c 0%, #1a1b1f 68%, #16171a 100%);
-}
-.pet-set-preview .pet-wrap {
-  width: 132px;
-  height: 132px;
-}
-.pet-set-preview .pet-full {
-  display: block;
-  width: 100%;
-  height: 100%;
-}
-.pet-set-preview-name {
-  font-size: 12px;
-  color: rgba(242, 243, 245, 0.55);
-  letter-spacing: 0.4px;
-}
-
 /* 卡片内的标题行（比 .set-label 弱一档，表示是分组名不是设置项） */
-.pet-set-card {
-  padding: 4px 14px 10px;
-}
 .pet-set-head {
   padding: 10px 0 8px;
   font-size: 12px;
@@ -705,8 +668,7 @@ div.pm-row[draggable='true'] {
   letter-spacing: 0.5px;
 }
 
-/* 皮肤/模式选项行：整行可点，右侧一枚自定义单选框 */
-.pet-set-skin,
+/* 模式选项行：整行可点，右侧一枚自定义单选框 */
 .pet-set-mode {
   display: flex;
   align-items: center;
@@ -722,11 +684,9 @@ div.pm-row[draggable='true'] {
   background: transparent;
   cursor: pointer;
 }
-.pet-set-skin:hover,
 .pet-set-mode:not(.off):hover {
   background: rgba(255, 255, 255, 0.055);
 }
-.pet-set-skin.on,
 .pet-set-mode.on {
   background: rgba(125, 216, 125, 0.1);
 }
@@ -736,23 +696,6 @@ div.pm-row[draggable='true'] {
   cursor: default;
 }
 
-.pet-set-skin-thumb {
-  flex: 0 0 auto;
-  width: 44px;
-  height: 44px;
-  display: grid;
-  place-items: center;
-  border-radius: 10px;
-  background: radial-gradient(circle at 50% 40%, #2a2c33 0%, #1d1e22 100%);
-}
-.pet-set-skin-thumb .pet-wrap,
-.pet-set-skin-thumb .pet-full {
-  width: 38px;
-  height: 38px;
-  display: block;
-}
-
-.pet-set-skin-text,
 .pet-set-mode-text {
   flex: 1 1 auto;
   min-width: 0;
@@ -760,14 +703,12 @@ div.pm-row[draggable='true'] {
   flex-direction: column;
   gap: 2px;
 }
-.pet-set-skin-name,
 .pet-set-mode-name {
   font-size: 13px;
   display: flex;
   align-items: center;
   gap: 7px;
 }
-.pet-set-skin-desc,
 .pet-set-mode-desc {
   font-size: 11.5px;
   line-height: 1.45;
@@ -781,7 +722,6 @@ div.pm-row[draggable='true'] {
   border-radius: 50%;
   border: 1.5px solid rgba(255, 255, 255, 0.24);
 }
-.pet-set-skin.on .pet-set-radio,
 .pet-set-mode.on .pet-set-radio,
 .theme-card.on .pet-set-radio {
   border-color: #7dd87d;
@@ -1031,111 +971,6 @@ div.pm-row[draggable='true'] {
   color: rgba(242, 243, 245, 0.5);
 }
 
-/* ===== 原图皮肤（SPEC-deskpet-photo） =====
-   图是静态照片，没有骨架，所以动画只能整体做：
-   呼吸作用在图本身（锚点在脚底，缩放时脚不动、身体上下起伏），影子反向变淡，
-   两者错开 0.4s 才有「身体在动、影子还在地上」的层次。
-   这套样式只影响设置窗口；以后独立小窗口用同一份规则时要搬去 styles.css。 */
-
-.pet-photo-img {
-  transform-box: fill-box;
-  transform-origin: center bottom;
-  animation: pet-photo-breathe 3.6s ease-in-out infinite;
-}
-
-/* 四视图转身（SPEC-deskpet-turn）：四层叠着，只有当前那层不透明。
-   为什么用 opacity 过渡而不是 display:none 切换：换图要解码，
-   硬切会闪一帧空的；淡入淡出让「转过去」看着是个连续动作。 */
-.pet-photo-layer {
-  opacity: 0;
-  transition: opacity 170ms linear;
-}
-.pet-photo-layer.is-on {
-  opacity: 1;
-}
-@keyframes pet-photo-breathe {
-  0%,
-  100% {
-    transform: scaleY(1) scaleX(1);
-  }
-  50% {
-    transform: scaleY(1.025) scaleX(0.995);
-  }
-}
-
-.pet-photo-shadow {
-  transform-box: fill-box;
-  transform-origin: center center;
-  animation: pet-photo-shadow-pulse 3.6s ease-in-out infinite;
-}
-@keyframes pet-photo-shadow-pulse {
-  0%,
-  100% {
-    transform: scaleX(1);
-    opacity: 0.22;
-  }
-  50% {
-    transform: scaleX(0.96);
-    opacity: 0.17;
-  }
-}
-
-/* 开心：整只弹一下（照片没法换表情，只能靠运动表达） */
-.pet-photo-happy .pet-photo-img {
-  animation: pet-photo-hop 0.42s ease-in-out 3;
-}
-@keyframes pet-photo-hop {
-  0%,
-  100% {
-    transform: translateY(0) scaleY(1);
-  }
-  35% {
-    transform: translateY(-6%) scaleY(0.97);
-  }
-  70% {
-    transform: translateY(0) scaleY(1.03);
-  }
-}
-
-/* 困：变暗一点、呼吸放慢 */
-.pet-photo-sleepy .pet-photo-img {
-  animation: pet-photo-breathe 5.2s ease-in-out infinite;
-  filter: brightness(0.88) saturate(0.9);
-}
-
-/* 惊讶：整只一缩一弹 */
-.pet-photo-surprised .pet-photo-img {
-  animation: pet-photo-startle 0.28s ease-out 1;
-}
-@keyframes pet-photo-startle {
-  0% {
-    transform: scale(1);
-  }
-  40% {
-    transform: scale(0.94, 1.05);
-  }
-  100% {
-    transform: scale(1);
-  }
-}
-
-/* 缩略图里不要动：44px 下弹跳只会显得在抖 */
-.pet-set-skin-thumb .pet-photo-img,
-.pet-set-skin-thumb .pet-photo-shadow {
-  animation: none;
-}
-
-/* ---------- 大笑动作（SPEC-deskpet-action，2026-11-12 第五轮） ----------
-   设置页只做「预览」，不播动作：这里的预览框是给用户挑皮肤的，
-   一进来就自己笑会抢走注意力。所以动作层在这个文件里只保证「不显示」，
-   真正的播放规则在 petwin.css 里。 */
-.pet-photo-acting .pet-photo-layer {
-  opacity: 0;
-}
-.pet-photo-action {
-  pointer-events: none;
-}
-
 /* ===== 关于页（SPEC-settings-about，2026-11-19）===== */
 /* 身份卡：图标、名称、版本、说明全部居中；说明限宽 360px，避免长行 */
 .about-card {
@@ -1251,367 +1086,4 @@ div.pm-row[draggable='true'] {
 }
 .about-link:hover .about-link-arrow {
   color: #7dd87d;
-}
-
-/* ===== 空间清理（SPEC-space-cleanup） ===== */
-
-/* 一张卡片 = 一块（灵动岛 / 系统），卡片内部再分小节 */
-.clean-group {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 16px;
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 12px;
-  background: #1b1c20;
-}
-.clean-group-head {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.clean-group-title {
-  font-size: 13px;
-  font-weight: 600;
-  letter-spacing: 0.2px;
-  color: rgba(242, 243, 245, 0.92);
-}
-/* 卡片标题（三级）比小节标题（四级）大半级，层级一眼能看出来 */
-.clean-group-head > h3.clean-group-title {
-  font-size: 14px;
-}
-
-/* 「系统」卡片：里面的三个小节不再各自套卡片，靠一条细线分隔 */
-.clean-group-space {
-  gap: 0;
-}
-.clean-group-space > .clean-group-head {
-  padding-bottom: 12px;
-}
-/* 小节：透明、无边框，顶部空出与上一节的距离 */
-.clean-group.clean-part {
-  padding: 14px 0 0;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-}
-.clean-group.clean-part + .clean-group.clean-part {
-  margin-top: 16px;
-  border-top: 1px solid rgba(255, 255, 255, 0.07);
-}
-
-/* 列表：贴着卡片排，不再另包一层带边框的盒子 */
-.clean-list {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-/* 组开头的一句说明：告诉用户这里只动什么、绝不动什么 */
-.clean-lead {
-  margin: 0;
-  font-size: 12px;
-  line-height: 1.7;
-  color: rgba(242, 243, 245, 0.5);
-}
-
-.clean-empty {
-  padding: 8px 0;
-  font-size: 12px;
-  color: rgba(242, 243, 245, 0.45);
-}
-
-/* 一行清理项：整行可点，自绘勾选框（与项目其它控件一致，不用原生 checkbox） */
-.clean-row {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  /* 左右各拉出 8px 再补内边距：悬停底色能贴到卡片内侧的边，文字仍与标题对齐 */
-  width: calc(100% + 16px);
-  margin: 0 -8px;
-  padding: 9px 8px;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  font-family: inherit;
-  color: inherit;
-  text-align: left;
-  cursor: pointer;
-  transition: background 120ms ease;
-}
-.clean-row:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.035);
-}
-.clean-row:hover:not(:disabled) .clean-name {
-  color: #ffffff;
-}
-.clean-row:disabled {
-  opacity: 0.42;
-  cursor: default;
-}
-.clean-row:focus-visible {
-  outline: 1px solid rgba(125, 216, 125, 0.6);
-  outline-offset: 2px;
-  border-radius: 6px;
-}
-
-.clean-check {
-  flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 16px;
-  height: 16px;
-  margin-top: 1px;
-  border: 1px solid rgba(255, 255, 255, 0.24);
-  border-radius: 4px;
-  color: #10240f;
-  transition: background 120ms ease, border-color 120ms ease;
-}
-.clean-row.on .clean-check {
-  border-color: #7dd87d;
-  background: #7dd87d;
-}
-
-.clean-text {
-  flex: 1 1 auto;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.clean-name {
-  font-size: 13px;
-  color: #f2f3f5;
-}
-.clean-hint {
-  font-size: 12px;
-  line-height: 1.55;
-  color: rgba(242, 243, 245, 0.45);
-}
-
-.clean-size {
-  flex: 0 0 auto;
-  /* 「计算中…」和具体数字宽度相近，锁一个最小宽度并右对齐，
-     逐项扫描时数字一个个填进来，行内文字不会左右挪动 */
-  min-width: 56px;
-  text-align: right;
-  padding-top: 1px;
-  font-size: 12px;
-  color: rgba(242, 243, 245, 0.72);
-  font-variant-numeric: tabular-nums;
-}
-
-/* 结果提示固定占一行（空着也占位），反复清理时底部不会跳 */
-.clean-note {
-  min-height: 19px;
-}
-
-/* 主按钮两种文案（清理选中项 / 处理中…）锁死同宽：
-   否则点击瞬间按钮会横向收缩，正好在鼠标底下抖一下 */
-.clean-actions .set-btn-primary {
-  min-width: 88px;
-}
-
-/* 底部合计与按钮 */
-.clean-foot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-.clean-total {
-  font-size: 12px;
-  color: rgba(242, 243, 245, 0.6);
-}
-.clean-total b {
-  color: #7dd87d;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-/* 逐项扫描期间合计还在长，用更淡的一行小字说明，避免被当成最终数字 */
-.clean-pending {
-  color: rgba(242, 243, 245, 0.4);
-  font-size: 11px;
-}
-.clean-actions {
-  display: flex;
-  gap: 8px;
-}
-
-/* 需要管理员：行名后面一个人形标记，用琥珀色区分，不写文字也不占宽度 */
-.clean-admin-icon {
-  margin-left: 6px;
-  vertical-align: -2px;
-  color: #f5b544;
-}
-
-/* 卸载残留：备份与撤销区 */
-.residue-backups {
-  padding-top: 12px;
-  border-top: 1px solid rgba(255, 255, 255, 0.06);
-}
-/* 与其它小节标题同样的排法：标题一行，说明在下一行，不再挤在同一基线上 */
-.residue-backups-head {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  margin-bottom: 8px;
-}
-.residue-backups-head .clean-group-title {
-  margin: 0;
-}
-.residue-backup-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 8px 12px;
-  border-radius: 10px;
-  background: rgba(255, 255, 255, 0.04);
-}
-.residue-backup-row + .residue-backup-row {
-  margin-top: 6px;
-}
-.residue-backup-meta {
-  font-size: 12px;
-  color: rgba(242, 243, 245, 0.7);
-  font-variant-numeric: tabular-nums;
-}
-.residue-backup-actions {
-  display: flex;
-  gap: 8px;
-}
-
-/* ===== 软件残留检测（SPEC-space-software-residue）===== */
-.swr-list {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  max-height: 460px;
-  overflow-y: auto;
-  /* 清单自己就是滚动区，勾选重排时同样不许浏览器做滚动锚定 */
-  overflow-anchor: none;
-}
-/* 图例：等级含义直接写在面板里，不用靠说明文档 */
-.swr-legend {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 14px;
-  margin: 0 0 10px;
-  font-size: 11px;
-  color: rgba(242, 243, 245, 0.55);
-}
-.swr-legend-title {
-  color: rgba(242, 243, 245, 0.42);
-}
-.swr-legend-item {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-}
-.swr-row {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 10px 12px;
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.03);
-}
-.swr-row.swr-lv-definite {
-  background: rgba(140, 170, 255, 0.06);
-}
-.swr-row.on {
-  background: rgba(125, 216, 125, 0.08);
-}
-/* 勾选框：沿用清理清单的圆形方框样式，只包一层按钮 */
-.swr-check {
-  flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-  padding: 0;
-  border: none;
-  background: none;
-  cursor: pointer;
-}
-.swr-check .clean-check {
-  width: 16px;
-  height: 16px;
-  margin-top: 0;
-}
-.swr-check[aria-checked='true'] .clean-check {
-  border-color: #7dd87d;
-  background: #7dd87d;
-}
-.swr-check:focus-visible {
-  outline: 1px solid rgba(125, 216, 125, 0.6);
-  outline-offset: 2px;
-  border-radius: 6px;
-}
-/* 结果可能多行，保留换行 */
-.swr-note {
-  white-space: pre-line;
-}
-.swr-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.swr-level {
-  font-size: 11px;
-  padding: 1px 6px;
-  border-radius: 4px;
-  font-weight: 600;
-}
-/* 等级只表示证据强弱，不表示危险程度：不用红色，免得被当成待删清单 */
-.swr-level-definite {
-  background: rgba(140, 170, 255, 0.16);
-  color: #9db4ff;
-}
-.swr-level-likely {
-  background: rgba(255, 183, 77, 0.16);
-  color: #ffb74d;
-}
-.swr-level-check {
-  background: rgba(255, 255, 255, 0.08);
-  color: rgba(242, 243, 245, 0.72);
-}
-.swr-kind {
-  font-size: 11px;
-  color: rgba(242, 243, 245, 0.55);
-}
-.swr-name {
-  font-size: 13px;
-  font-weight: 600;
-  color: rgba(242, 243, 245, 0.92);
-}
-.swr-tag {
-  font-size: 11px;
-  color: rgba(242, 243, 245, 0.5);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  border-radius: 4px;
-  padding: 0 5px;
-}
-.swr-tag-running {
-  color: #7dd87d;
-  border-color: rgba(125, 216, 125, 0.35);
-}
-.swr-size {
-  margin-left: auto;
-  font-size: 12px;
-  color: rgba(242, 243, 245, 0.7);
-}
-.swr-detail {
-  font-size: 12px;
-  color: rgba(242, 243, 245, 0.68);
-}
-.swr-path {
-  font-size: 11px;
-  color: rgba(242, 243, 245, 0.42);
-  font-family: Consolas, monospace;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }

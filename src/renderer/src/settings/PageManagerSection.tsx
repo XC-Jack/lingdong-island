@@ -14,11 +14,11 @@ import type { ReactElement } from 'react'
  */
 
 /** 收起态可裁剪组件的键（与主进程 prefsStore 保持一致） */
-const COLLAPSED_KEYS = ['pet', 'clock', 'battery', 'net', 'todo', 'bell'] as const
+const COLLAPSED_KEYS = ['clock', 'battery', 'net', 'todo', 'bell'] as const
 export type CollapsedKey = (typeof COLLAPSED_KEYS)[number]
 
-/** 收起态组件的默认顺序（美化-02）：电量 → 岛仔 → 时钟 → 网络 → 待办 → 铃铛 */
-const DEFAULT_COLLAPSED_ORDER: CollapsedKey[] = ['battery', 'pet', 'clock', 'net', 'todo', 'bell']
+/** 收起态组件的默认顺序（美化-02）：电量 → 时钟 → 网络 → 待办 → 铃铛 */
+const DEFAULT_COLLAPSED_ORDER: CollapsedKey[] = ['battery', 'clock', 'net', 'todo', 'bell']
 
 /**
  * 页面裁剪偏好：pages 是显示的页面索引集合，collapsed 是收起态组件开关，
@@ -30,11 +30,11 @@ export interface PagesCustom {
   order: CollapsedKey[]
 }
 
-/** 默认全开（6 页 + 6 个收起态组件）+ 默认顺序 */
+/** 默认全开（5 页 + 5 个收起态组件）+ 默认顺序 */
 export function defaultPagesCustom(): PagesCustom {
   return {
-    pages: [0, 1, 2, 3, 4, 5],
-    collapsed: { pet: true, clock: true, battery: true, net: true, todo: true, bell: true },
+    pages: [0, 1, 2, 3, 4],
+    collapsed: { clock: true, battery: true, net: true, todo: true, bell: true },
     order: [...DEFAULT_COLLAPSED_ORDER]
   }
 }
@@ -70,7 +70,7 @@ export function normalizePagesCustom(v: unknown): PagesCustom | null {
   const raw = v as Partial<PagesCustom>
   // 顺序即用户自定义的页面顺序（US-032 反馈）：只做去重 + 范围校验 + 非空，不排序。
   const pages = Array.isArray(raw.pages)
-    ? [...new Set(raw.pages.filter((n) => Number.isInteger(n) && n >= 0 && n <= 5))]
+    ? [...new Set(raw.pages.filter((n) => Number.isInteger(n) && n >= 0 && n <= 4))]
     : []
   if (pages.length === 0) return null
   const collapsed = defaultPagesCustom().collapsed
@@ -88,13 +88,11 @@ const PAGE_META: { label: string; accent: string }[] = [
   { label: '置物架', accent: '#ffb74d' },
   { label: '通知', accent: '#9f8bff' },
   { label: '日程', accent: '#64b5f6' },
-  { label: '音乐', accent: '#ff8fa3' },
   { label: '随手记', accent: '#6cc9b6' }
 ]
 
 /** 收起态组件在页面管理面板里的显示名（US-032 / 美化-02） */
 const COLLAPSED_LABELS: Record<CollapsedKey, string> = {
-  pet: '岛仔',
   clock: '时钟',
   battery: '电量圈',
   net: '网络图标',
@@ -151,7 +149,7 @@ export default function PageManagerSection({
   }
   // 收起态组件排序（美化-02）：**插入**语义，不是互换——用户 2026-11-08 验收反馈
   // 「拖动组件插空放」，即把被拖项抽出来插到目标行的前/后空隙，其余组件顺移。
-  // 这里没有勾选门槛——6 个组件恒在 order 里，关掉的只是显隐，位置照样能调
+  // 这里没有勾选门槛——5 个组件恒在 order 里，关掉的只是显隐，位置照样能调
   // （用户常先摆好位置再逐个关，位置信息不该因为关掉就丢）。
   const [dropHint, setDropHint] = useState<{ key: CollapsedKey; before: boolean } | null>(null)
   /** 光标落在目标行的上半还是下半：决定插到它前面还是后面 */

@@ -15,15 +15,14 @@ export default defineConfig({
         '@renderer': resolve('src/renderer/src')
       }
     },
-    // 四入口：index.html 是岛，settings.html 是独立设置窗口（SPEC-settings-shell），
-    // pet.html 是桌宠独立小窗口（SPEC-deskpet-out），quick.html 是快速记一条小窗（SPEC-quick-capture）。
+    // 三入口：index.html 是岛，settings.html 是独立设置窗口（SPEC-settings-shell），
+    // quick.html 是快速记一条小窗（SPEC-quick-capture）。
     // 产物都落在 out/renderer/ 下，package.json 的 build.files 用 "out/**" 已覆盖，无需另配。
     build: {
       rollupOptions: {
         input: {
           index: resolve('src/renderer/index.html'),
           settings: resolve('src/renderer/settings.html'),
-          pet: resolve('src/renderer/pet.html'),
           quick: resolve('src/renderer/quick.html')
         },
         output: {

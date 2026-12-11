@@ -1,79 +1,18 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ISLAND_THEMES } from '../../shared/types'
-import type { Note, Todo, ShelfItem, MusicState, MusicCommand, LyricResult, ClockFormat, UpdateState, IslandTheme, WidgetSize, WidgetSizes, ScheduleRepeat } from '../../shared/types'
-import Pet from './pet/Pet'
+import type { Note, Todo, ShelfItem, ClockFormat, UpdateState, IslandTheme, WidgetSize, WidgetSizes, ScheduleRepeat } from '../../shared/types'
 /* 第四套主题「透明玻璃」的 3D 贴纸（SPEC-glass-clear）。
    Fluent Emoji 3D 四张（MIT，见 assets/stickers/LICENSE.md）+ 自绘的矢量文件夹。 */
 import stickerTodo from './assets/stickers/check.png'
 import stickerShelf from './assets/stickers/folder.svg'
 import stickerBell from './assets/stickers/bell.png'
 import stickerCal from './assets/stickers/cal.png'
-import stickerMusic from './assets/stickers/hp.png'
 import stickerNote from './assets/stickers/note.svg'
 
-/** 按页面序号取贴纸：待办/置物架/通知/日程/音乐/随手记 */
-const WIDGET_STICKERS = [stickerTodo, stickerShelf, stickerBell, stickerCal, stickerMusic, stickerNote]
+/** 按页面序号取贴纸：待办/置物架/通知/日程/随手记 */
+const WIDGET_STICKERS = [stickerTodo, stickerShelf, stickerBell, stickerCal, stickerNote]
 /** 渲染层整体缩放（styles.css `.app` 的 zoom）。getBoundingClientRect 是屏幕 px，样式写的是布局 px */
 const ZOOM = 0.75
-/**
- * 形态补间的缓动（与主进程 `morphTick` 同一条 smoothstep）。
- * 两头慢：第一帧只走 1~2px，窗口和岛不会在开头互相甩开。
- */
-const morphEase = (t: number): number => t * t * (3 - 2 * t)
-
-/**
- * 把岛临时钳在当前窗口内，等主进程 setBounds 跟上（跨进程通常 1~2 帧）。
- *
- * 场景：渲染层这一帧已经按最终尺寸画好，窗口还要等 IPC 才改。若不钳制，岛会比窗口大，
- * 右边/下边被 `.island { overflow:hidden }` 之外的窗口边界裁掉（音乐页点「词」实测裁 147×50px）。
- * 返回取消函数；最多等 1 秒，主进程异常时也会释放，避免永久变形。
- */
-function clampIslandToWindow(el: HTMLElement, targetW: number, targetH: number): () => void {
-  const winW = window.innerWidth
-  const winH = window.innerHeight
-  const clampW = targetW > 0 && winW < targetW - 1
-  const clampH = targetH > 0 && winH < targetH - 1
-  if (!clampW && !clampH) return () => {}
-  if (clampW) {
-    el.style.width = `${winW / ZOOM}px`
-    el.style.minWidth = '0'
-  }
-  if (clampH) {
-    el.style.height = `${winH / ZOOM}px`
-    // `.island.expanded` 的 min-height:150 会顶住钳制后的高度（实测仍溢出 37px）
-    el.style.minHeight = '0'
-  }
-  const startedAt = performance.now()
-  let raf = 0
-  const release = (): void => {
-    const wOk = !clampW || window.innerWidth >= targetW - 1
-    const hOk = !clampH || window.innerHeight >= targetH - 1
-    if ((wOk && hOk) || performance.now() - startedAt > 1000) {
-      if (clampW) {
-        el.style.width = ''
-        el.style.minWidth = ''
-      }
-      if (clampH) {
-        el.style.height = ''
-        el.style.minHeight = ''
-      }
-      return
-    }
-    raf = window.requestAnimationFrame(release)
-  }
-  raf = window.requestAnimationFrame(release)
-  return () => {
-    window.cancelAnimationFrame(raf)
-    if (clampW) {
-      el.style.width = ''
-      el.style.minWidth = ''
-    }
-    if (clampH) {
-      el.style.height = ''
-      el.style.minHeight = ''
-    }
-  }
-}
 /**
  * 组件网格拖动的起拖阈值（SPEC-widget-drag）。
  * 按下后指针移动超过这个距离（屏幕 px）就进入拖动；不移动直接松手 = 点击打开组件。
@@ -362,11 +301,11 @@ function useStepWheel(
 type ShelfView = 'lg' | 'list'
 
 /** 收起态可裁剪组件的键（与勾选 UI 一一对应） */
-const COLLAPSED_KEYS = ['pet', 'clock', 'battery', 'net', 'todo', 'bell'] as const
+const COLLAPSED_KEYS = ['clock', 'battery', 'net', 'todo', 'bell'] as const
 type CollapsedKey = (typeof COLLAPSED_KEYS)[number]
 
-/** 收起态组件的默认顺序（美化-02）：电量 → 岛仔 → 时钟 → 网络 → 待办 → 铃铛 */
-const DEFAULT_COLLAPSED_ORDER: CollapsedKey[] = ['battery', 'pet', 'clock', 'net', 'todo', 'bell']
+/** 收起态组件的默认顺序（美化-02）：电量 → 时钟 → 网络 → 待办 → 铃铛 */
+const DEFAULT_COLLAPSED_ORDER: CollapsedKey[] = ['battery', 'clock', 'net', 'todo', 'bell']
 
 /** 完成度圆环的周长（r=9，2πr≈56.55）：stroke-dasharray 用它，dashoffset 按比例回退（美化-04） */
 const RING_CIRC = 2 * Math.PI * 9
@@ -381,11 +320,11 @@ interface PagesCustom {
   order: CollapsedKey[]
 }
 
-/** 默认全开（6 页 + 6 个收起态组件）+ 默认顺序 */
+/** 默认全开（5 页 + 5 个收起态组件）+ 默认顺序 */
 function defaultPagesCustom(): PagesCustom {
   return {
-    pages: [0, 1, 2, 3, 4, 5],
-    collapsed: { pet: true, clock: true, battery: true, net: true, todo: true, bell: true },
+    pages: [0, 1, 2, 3, 4],
+    collapsed: { clock: true, battery: true, net: true, todo: true, bell: true },
     order: [...DEFAULT_COLLAPSED_ORDER]
   }
 }
@@ -423,7 +362,7 @@ function normalizePagesCustom(v: unknown): PagesCustom | null {
   const raw = v as Partial<PagesCustom>
   // 顺序即用户自定义的页面顺序（US-032 反馈）：只做去重 + 范围校验 + 非空，不排序。
   const pages = Array.isArray(raw.pages)
-    ? [...new Set(raw.pages.filter((n) => Number.isInteger(n) && n >= 0 && n <= 5))]
+    ? [...new Set(raw.pages.filter((n) => Number.isInteger(n) && n >= 0 && n <= 4))]
     : []
   if (pages.length === 0) return null
   const collapsed = defaultPagesCustom().collapsed
@@ -554,15 +493,6 @@ const IcoCal = (): React.JSX.Element => (
   </IconSvg>
 )
 
-/** 音符（音乐页）：实心音符更适合做控制条前缀 */
-const IcoMusic = (): React.JSX.Element => (
-  <IconSvg>
-    <path d="M9 18V6.5l9-2v11" />
-    <circle cx="6.5" cy="18" r="2.5" />
-    <circle cx="15.5" cy="15.5" r="2.5" />
-  </IconSvg>
-)
-
 /** 便签（随手记页，SPEC-quick-notes）：一张折角纸 + 两行字 */
 const IcoNote = (): React.JSX.Element => (
   <IconSvg>
@@ -586,43 +516,6 @@ const IcoPencil = (): React.JSX.Element => (
     <path d="M4.5 19.5l4-1 9.5-9.5-3-3L5.5 15.5z" />
     <path d="M14 6l3 3" />
   </IconSvg>
-)
-
-/** 上一首 / 下一首 / 播放 / 暂停（音乐页控制按钮） */
-const IcoPrev = (): React.JSX.Element => (
-  <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="currentColor">
-    <rect x="5" y="6" width="2.2" height="12" rx="1" />
-    <path d="M19 6.6v10.8a.8.8 0 0 1-1.24.67l-8.1-5.4a.8.8 0 0 1 0-1.34l8.1-5.4A.8.8 0 0 1 19 6.6z" />
-  </svg>
-)
-
-const IcoNext = (): React.JSX.Element => (
-  <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="currentColor">
-    <rect x="16.8" y="6" width="2.2" height="12" rx="1" />
-    <path d="M5 6.6v10.8a.8.8 0 0 0 1.24.67l8.1-5.4a.8.8 0 0 0 0-1.34l-8.1-5.4A.8.8 0 0 0 5 6.6z" />
-  </svg>
-)
-
-const IcoPlay = (): React.JSX.Element => (
-  <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="currentColor">
-    <path d="M8 5.6v12.8a.9.9 0 0 0 1.38.76l9.6-6.4a.9.9 0 0 0 0-1.52l-9.6-6.4A.9.9 0 0 0 8 5.6z" />
-  </svg>
-)
-
-const IcoPause = (): React.JSX.Element => (
-  <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="currentColor">
-    <rect x="7" y="5" width="3.6" height="14" rx="1.2" />
-    <rect x="13.4" y="5" width="3.6" height="14" rx="1.2" />
-  </svg>
-)
-
-/** 小喇叭（音量行图标） */
-const IcoVolume = (): React.JSX.Element => (
-  <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-    <path d="M4 9v6h4l5 4V5L8 9H4z" fill="currentColor" stroke="none" />
-    <path d="M16.5 8.5a5 5 0 0 1 0 7" />
-    <path d="M19 6a8.5 8.5 0 0 1 0 12" />
-  </svg>
 )
 
 /** 文件夹（在文件夹中显示） */
@@ -660,21 +553,12 @@ const IcoClock = (): React.JSX.Element => (
   </IconSvg>
 )
 
-/**
- * 岛仔（桌宠）已搬到 `./pet/`（SPEC-deskpet-skin）：
- * 形象画法按「皮肤」拆分，`App.tsx` 只负责决定尺寸、情绪和用哪套皮肤。
- * 原来这里的内联 `<Pet>` 原样搬进了 `pet/skinCapsule.tsx`，岛上长相不变。
- */
-
-
 /** 待办面板：今天要做什么（今天的日程 + 待办混排） + 勾选 + 增 + 删 + 改（双击编辑） + 完成度 n/m
  *  US-033：待办页与「今天」同步——只列今天的日程，明天/昨天不出现，新增的内容存为今天的日程 */
 function TodoPanel({
-  onDonePulse,
   onStats,
   refreshTick,
 }: {
-  onDonePulse: () => void
   onStats: (done: number, total: number) => void
   /** 外部要求重拉列表（SPEC-data-import：导入完成后刷新）。变化即重拉 */
   refreshTick: number
@@ -825,18 +709,15 @@ function TodoPanel({
   const toggle = useCallback(
     async (t: Todo) => {
       setTodos(await window.island.todosToggle(t.id))
-      // 从未完成勾成已完成 → 通知岛仔开心
-      if (!t.done) onDonePulse()
     },
-    [onDonePulse]
+    []
   )
 
   const toggleSched = useCallback(
     async (it: ScheduleItem) => {
       setItems(await window.island.scheduleToggle(it.id))
-      if (!it.done) onDonePulse()
     },
-    [onDonePulse]
+    []
   )
 
   const remove = useCallback(async (id: string) => {
@@ -3120,1275 +3001,6 @@ function SchedulePanel({ refreshTick }: { refreshTick: number }): React.JSX.Elem
   )
 }
 
-/**
- * 音乐页（SPEC-music-page / US-031）：显示系统正在播放什么 + 播放/上一首/下一首控制。
- *
- * 数据来源是 Windows SMTC（系统媒体传输控制），不是任何一家播放器的私有接口，
- * 所以 PotPlayer、网易云、浏览器里的视频都能用同一套。
- *
- * 两个刻意的设计：
- * 1. 进度条**不**每秒重挂：主进程按整秒比较后才广播，界面收到 position 直接改
- *    transform: scaleX，靠 CSS transition 补成连续前进，避免一跳一跳。
- * 2. 播放中才本地插值：主进程每秒给一个采样点，两次采样之间界面自己的
- *    setInterval 把进度往前推，暂停时立刻停——这样即使主进程慢一拍，进度条也是顺的。
- */
-function fmtDuration(sec: number): string {
-  if (!Number.isFinite(sec) || sec <= 0) return '0:00'
-  const s = Math.floor(sec % 60)
-  const m = Math.floor(sec / 60) % 60
-  const h = Math.floor(sec / 3600)
-  const mmss = `${m}:${String(s).padStart(2, '0')}`
-  return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}` : mmss
-}
-
-/**
- * 播放进度钟（放在模块级，不在组件里）。
- *
- * 用户 m06607「音乐已经播了一半了，然后我每次点到歌曲页面，进度条都会重新开始，字幕也是」：
- * 进度原来存在 MusicPanel 的 state 里，而切走页面时 MusicPanel 会被整块卸载
- * （App 里是 `page === 4 ? <MusicPanel /> : <别的页>`），state 跟着没了，
- * 再切回来就从 0 重新数——进度条归零、歌词也跟着回到第一句。
- *
- * 现在把「这首歌从哪一刻、从第几秒开始算」放在模块级：页面切来切去都不丢，
- * 用墙钟（Date.now）算当前位置，离开音乐页那段时间的流逝也照样算进去。
- * 订阅也常驻在这里，所以人不在音乐页时暂停/继续也能记准。
- */
-interface ProgressClock {
-  /** 这首歌的身份（歌名|歌手），变了就是要重新从头算 */
-  key: string
-  /** 这一段「开始算」的墙钟时刻 */
-  startAt: number
-  /** 这一段开始时的位置（秒） */
-  startPos: number
-  /** 当前是不是在放 */
-  playing: boolean
-}
-const progressClock: ProgressClock = { key: '', startAt: 0, startPos: 0, playing: false }
-let clockWatcherInstalled = false
-
-/**
- * 「点进度条」期间抑制 blur 收起的时间戳（用户 m02806「我一点进度条，岛就会缩起来」）。
- *
- * 为什么会有 blur：播放器不报进度时，跳转靠点它自己窗口里的进度条，而真实鼠标事件
- * 只对前台窗口有效，所以桥接必须先把它顶到前台（`BringKeyless`）。前台一换，岛就
- * 失焦 → 主进程发 `island:window-blur` → 渲染层立刻 `setExpanded(false)`。
- * 用户看到的就是「点一下进度条，岛自己缩起来」——他根本没想收起岛。
- *
- * 放模块级而不是 `useRef`：点进度条的 `MusicPanel` 和收岛逻辑的 `App` 是两个组件，
- * 各自 `useRef` 互不可见；这不是渲染状态，放进 state 还会白刷一帧。
- * 只在这段时间内忽略 blur，不做全局豁免：超时后点桌面照样正常收起。
- */
-let blurSuppressUntil = 0
-
-function clockKeyOf(m: MusicState): string {
-  return `${m.title}|${m.artist}`
-}
-
-/** 此刻这首歌放到第几秒（暂停就停在冻结值） */
-function clockNow(): number {
-  if (!progressClock.playing) return progressClock.startPos
-  return progressClock.startPos + (Date.now() - progressClock.startAt) / 1000
-}
-
-/**
- * 把进度钟强行拨到某一秒（用户 m07228）。
- *
- * 什么时候用：播放器不报时长、但我们能从它自己窗口的进度条里读到「已播比例」时。
- * 那个比例乘上总时长就是它的**真实位置**，比墙钟自己数准得多（用户手动在播放器里
- * 拖一下进度条，墙钟就会一直偏着）。读到就掰回来，之后继续按墙钟平滑往前走，
- * 不至于让进度条每 2 秒一格一格地跳。
- *
- * 以前这里被用来「假装 seek 成功了」（点岛上进度条 → 界面跳、音乐不动），那是错的，
- * 用户 m06991 抓到过；现在只在**真的读到播放器位置**时掰，点完也真的会去点它的进度条。
- */
-function clockAnchor(pos: number, playing: boolean): void {
-  progressClock.startPos = Math.max(0, pos)
-  progressClock.startAt = Date.now()
-  progressClock.playing = playing
-}
-
-/**
- * 用一份播放器快照校准/推进进度钟。
- *
- * 两种播放器分开对待：
- * - 会报时间轴的（汽水音乐等 duration>0）：直接拿它给的 position 当基准，最可信；
- * - 不报时间轴的（网易云 duration=0）：只能按墙钟自己数，歌变了归零，
- *   暂停时把当前值冻结（stopPos），继续播放时从冻结值往后数。
- */
-function clockSync(m: MusicState): void {
-  if (!m.active) {
-    progressClock.key = ''
-    progressClock.startAt = Date.now()
-    progressClock.startPos = 0
-    progressClock.playing = false
-    return
-  }
-  const key = clockKeyOf(m)
-  if (m.duration > 0) {
-    // 播放器自己报位置：以它为准，顺手让钟跟着对齐（切页回来能立刻接上）
-    progressClock.key = key
-    progressClock.startAt = Date.now()
-    progressClock.startPos = Math.max(0, m.position)
-    progressClock.playing = m.playing
-    return
-  }
-  if (progressClock.key !== key) {
-    // 换歌（或第一次见到这首）：从头开始
-    progressClock.key = key
-    progressClock.startAt = Date.now()
-    progressClock.startPos = 0
-    progressClock.playing = m.playing
-    return
-  }
-  if (progressClock.playing === m.playing) return
-  // 播放状态变了：先把「此刻到第几秒」固化下来，再从这一秒继续/停住
-  const frozen = clockNow()
-  progressClock.startAt = Date.now()
-  progressClock.startPos = frozen
-  progressClock.playing = m.playing
-}
-
-/** 常驻订阅：不管当前在哪一页，进度钟都跟着播放器走 */
-function ensureClockWatcher(): void {
-  if (clockWatcherInstalled) return
-  clockWatcherInstalled = true
-  const api = window.island
-  if (!api) return
-  const apply = (m: MusicState): void => {
-    clockSync(m)
-  }
-  void api.musicGet().then(apply)
-  api.onMusicState(apply)
-}
-
-/** 音源显示名：桥接回来的名字优先；锁定目标没在列表里时用它兜底 */
-const MUSIC_SOURCE_NAMES: Record<string, string> = {
-  cloudmusic: '网易云音乐',
-  qqmusic: 'QQ 音乐',
-  kugou: '酷狗音乐',
-  kuwo: '酷我音乐',
-  spotify: 'Spotify',
-  potplayermini64: 'PotPlayer',
-  potplayermini: 'PotPlayer',
-  // 汽水音乐：进程 SodaMusic.exe，SMTC 的 AUMID 是中文「汽水音乐」
-  '汽水音乐': '汽水音乐',
-  sodamusic: '汽水音乐'
-}
-
-function musicSourceLabel(exe: string): string {
-  const n = exe.replace(/\.exe$/i, '').toLowerCase()
-  return MUSIC_SOURCE_NAMES[n] ?? (n || '未知应用')
-}
-
-/** 进程名归一（与主进程/桥接同规则），只用于比较 */
-function musicExeKey(exe: string): string {
-  return exe.replace(/\.exe$/i, '').toLowerCase()
-}
-
-/**
- * 音乐页「音源」胶囊 + 选择器（SPEC-music-source-picker，方案 A）。
- *
- * 为什么放在头部第一行右侧：音乐页该位置原本是空的，不挤占播放控件；点开浮层右对齐，
- * 盖住面板内容而不是把页面撑开。组件只在音乐页渲染（切页/收起即卸载，浮层跟着关闭），
- * 自己订阅 music 状态，避免把 App 全局换成「任何页面都跟着音乐秒级重渲染」。
- */
-function MusicSourceChip(): React.JSX.Element {
-  const [music, setMusic] = useState<MusicState | null>(null)
-  const [open, setOpen] = useState(false)
-  const boxRef = useRef<HTMLSpanElement | null>(null)
-
-  useEffect(() => {
-    let alive = true
-    void window.island.musicGet().then((s) => {
-      if (alive) setMusic(s)
-    })
-    const off = window.island.onMusicState((s) => setMusic(s))
-    return () => {
-      alive = false
-      off()
-    }
-  }, [])
-
-  // 关闭时机：点击浮层外 / Esc。切页与收起由卸载天然覆盖。
-  useEffect(() => {
-    if (!open) return
-    const onDown = (e: MouseEvent): void => {
-      if (boxRef.current && !boxRef.current.contains(e.target as Node)) setOpen(false)
-    }
-    const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') setOpen(false)
-    }
-    document.addEventListener('mousedown', onDown, true)
-    document.addEventListener('keydown', onKey)
-    return () => {
-      document.removeEventListener('mousedown', onDown, true)
-      document.removeEventListener('keydown', onKey)
-    }
-  }, [open])
-
-  const pin = music?.pinnedExe ?? ''
-  const missing = music?.pinnedMissing === true
-  const sources = useMemo(() => music?.sources ?? [], [music?.sources])
-
-  const nameOf = (exe: string): string =>
-    sources.find((s) => musicExeKey(s.exe) === musicExeKey(exe))?.name ?? musicSourceLabel(exe)
-
-  const currentName =
-    pin !== ''
-      ? nameOf(pin)
-      : music?.app
-        ? nameOf(music.app)
-        : '自动'
-
-  // 列表：锁定的排最前，其余在播的排暂停前面（同等条件保持桥接给的顺序）
-  const rows = useMemo(() => {
-    const list = [...sources]
-    list.sort((a, b) => {
-      const aPin = pin !== '' && musicExeKey(a.exe) === pin
-      const bPin = pin !== '' && musicExeKey(b.exe) === pin
-      if (aPin !== bPin) return aPin ? -1 : 1
-      if (a.playing !== b.playing) return a.playing ? -1 : 1
-      return 0
-    })
-    return list
-  }, [sources, pin])
-  const pinInList = pin !== '' && rows.some((s) => musicExeKey(s.exe) === pin)
-
-  const pick = (exe: string | null): void => {
-    setOpen(false)
-    void window.island.musicSetSource(exe)
-  }
-
-  return (
-    // stopPropagation：面板里点一下会触发岛「点击收起/展开」的手势，这里必须拦住
-    <span
-      className={`music-src ${open ? 'open' : ''}`}
-      ref={boxRef}
-      onClick={(e) => e.stopPropagation()}
-    >
-      <button
-        type="button"
-        className="music-src-chip"
-        aria-haspopup="listbox"
-        aria-expanded={open}
-        title="音乐页跟着哪个播放器显示；可锁定，也可恢复自动"
-        onClick={() => setOpen((v) => !v)}
-      >
-        <span className="music-src-text">
-          音源 · {currentName}
-          {pin !== '' && missing ? '（未运行）' : ''}
-        </span>
-        {pin !== '' && (
-          <span className="fluent-ico music-src-lock" aria-hidden="true">
-            &#xE72E;
-          </span>
-        )}
-        <span className="music-src-caret" aria-hidden="true">
-          ▾
-        </span>
-      </button>
-      {open && (
-        <div className="music-src-pop" role="listbox" aria-label="音源">
-          <button
-            type="button"
-            role="option"
-            aria-selected={pin === ''}
-            className={`music-src-item ${pin === '' ? 'current' : ''}`}
-            onClick={() => pick(null)}
-          >
-            <span className="music-src-name">自动（跟随播放）</span>
-            <span className="music-src-tag">{pin === '' ? '✓' : '推荐'}</span>
-          </button>
-          {rows.map((s) => {
-            const isCurrent = pin !== '' && musicExeKey(s.exe) === pin
-            return (
-              <button
-                key={s.exe}
-                type="button"
-                role="option"
-                aria-selected={isCurrent}
-                className={`music-src-item ${isCurrent ? 'current' : ''} ${s.playing ? '' : 'idle'}`}
-                onClick={() => pick(s.exe)}
-              >
-                <span className="music-src-name">{s.name}</span>
-                <span className="music-src-tag">
-                  {s.playing ? '● 在播' : '暂停'}
-                  {isCurrent ? ' ✓' : ''}
-                </span>
-              </button>
-            )
-          })}
-          {pin !== '' && !pinInList && (
-            <div className="music-src-item current idle" role="option" aria-selected>
-              <span className="music-src-name">{musicSourceLabel(pin)}</span>
-              <span className="music-src-tag">未运行 ✓</span>
-            </div>
-          )}
-          {rows.length === 0 && pin === '' && (
-            <div className="music-src-empty">没有检测到其它播放器</div>
-          )}
-          <div className="music-src-hint">选中后固定显示，选「自动」恢复跟随</div>
-        </div>
-      )}
-    </span>
-  )
-}
-
-/**
- * 超宽文本的往返滚动（SPEC-lyric-marquee-view-transition）。
- *
- * 歌词常有整句比歌词栏宽，省略号直接把后半句吃掉。这里量一下「内容宽 − 容器宽」，
- * 超宽才挂 `mq-overflow` 并把位移/时长写成 CSS 变量；是否真的滚由 CSS 决定
- * （歌词当前句、悬停行、收起态歌词条才播放），不超宽的行完全静止。
- *
- * 只 transform 内容层、不碰布局，滚动期间没有逐帧 reflow。
- */
-function MarqueeText({
-  text,
-  className
-}: {
-  text: string
-  className?: string
-}): React.JSX.Element {
-  const wrapRef = useRef<HTMLSpanElement | null>(null)
-  const innerRef = useRef<HTMLSpanElement | null>(null)
-  useLayoutEffect(() => {
-    const wrap = wrapRef.current
-    const inner = innerRef.current
-    if (!wrap || !inner) return
-    const measure = (): void => {
-      const shift = Math.ceil(inner.scrollWidth - wrap.clientWidth)
-      if (shift > 2) {
-        // 26 布局 px/s：中文歌词约 1.5 秒滚过一个字宽，够慢能跟着唱；
-        // 单程夹在 4~18 秒，超长句也不会滚得没完没了。
-        const dur = Math.min(18, Math.max(4, shift / 26))
-        wrap.style.setProperty('--mq-shift', `-${shift}px`)
-        wrap.style.setProperty('--mq-dur', `${dur.toFixed(1)}s`)
-        wrap.classList.add('mq-overflow')
-      } else {
-        wrap.classList.remove('mq-overflow')
-      }
-    }
-    measure()
-    const ro = new ResizeObserver(measure)
-    ro.observe(wrap)
-    ro.observe(inner)
-    return () => ro.disconnect()
-  }, [text])
-  // 传入的类名放前面：e2e 与样式都以 className.split(' ')[0] 认元素（见 L2d）
-  return (
-    <span ref={wrapRef} className={className ? `${className} mq` : 'mq'}>
-      <span ref={innerRef} className="mq-inner">
-        {text}
-      </span>
-    </span>
-  )
-}
-
-function MusicPanel({
-  onLyricOpenChange,
-  desktopLyricEnabled = true
-}: {
-  /** 歌词面板开合上报（SPEC-music-lyric-pin）：开着时岛不按下鼠标离开定时收起 */
-  onLyricOpenChange?: (open: boolean) => void
-  /** 「词」第二下是否召唤桌面歌词（SPEC-desktop-lyric-setting），设置页可关 */
-  desktopLyricEnabled?: boolean
-}): React.JSX.Element {
-  const [music, setMusic] = useState<MusicState | null>(null)
-  // 本地插值出来的播放位置（秒）：两次主进程采样之间自己往前走，暂停时冻结
-  const [live, setLive] = useState(0)
-  const [busy, setBusy] = useState<string | null>(null)
-  // 拖进度条 / 拖音量时，本地值先跟上，等下一次 poll 回来再对齐真实值
-  // seeking 用于挂 .dragging 类（关掉位移动画）与停掉本地每秒插值；
-  // effect 里要立刻读到最新拖动状态，故另用同步的 seekingRef
-  const [seeking, setSeeking] = useState(false)
-  const [volLocal, setVolLocal] = useState<number | null>(null)
-  const barRef = useRef<HTMLDivElement | null>(null)
-  const seekingRef = useRef(false)
-  // 松手后的「防回缩」保护：记下拖动目标、时间与当时的歌名，在播放器把 Position
-  // 跳到目标前忽略 seek 生效前的旧快照（否则条子先缩回拖动前的位置、再滑到目标）
-  const seekGuardRef = useRef<{ target: number; at: number; title: string } | null>(null)
-  // 音量滑块拖动时会连发 onChange，用 120ms 防抖只把最后一个值发去主进程；
-  // 不走 ctl 的 busy 锁（那是给「点一下按钮」防连点用的，会把拖动中的事件全吃掉）
-  const volTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const volPending = useRef<number | null>(null)
-  // 封面 data URL 万一解码失败，记下「哪一个封面坏了」，只回落到音符占位；
-  // 换歌拿到新 data URL 时这个旧值不相等，会自然再试一次图片。
-  const [coverFailedFor, setCoverFailedFor] = useState<string | null>(null)
-  // 音量竖直滑块是否弹出：平时只留喇叭按钮，点一下展开、再点收起（用户 m02462 定义「点声标才显现」；
-  // m02917 纠正回竖直，保留「平时隐形、点喇叭显现」这条交互）
-  const [volOpen, setVolOpen] = useState(false)
-  // 用户 m04356「就是喇叭这个拉条，我想我点别的地方它也可以隐藏，而不是每次都要去点那个喇叭」：
-  // 音量条的容器，用来判断一次点击是不是落在条内。点条内不算「别的地方」，
-  // 否则拖滑块的第一下就会把条收掉
-  const volBoxRef = useRef<HTMLDivElement>(null)
-  // 歌词页是否展开（用户 m03579「当我点击歌词这个ui的时候，就会跳出右边的歌词页，不然则消失，不显示」）。
-  // 点「词」开、再点一次关；面板右上角 × 也能关。默认关＝「不然则消失，不显示」。
-  const [lyricOpen, setLyricOpen] = useState(false)
-  // 桌面歌词切换中（第二次点「词」要走一趟 CDP，防连点）
-  const [desktopBusy, setDesktopBusy] = useState(false)
-  // 桌面歌词状态以网易云页面为准（music.desktopLyric，每秒轮询带回）。
-  // 没有后台控制（CDP）时这项恒为 null，按钮降级成纯面板开合。
-  // 设置里关掉第二态后，按钮回到「纯面板开合」：既不发请求，也不因网易云那边开着而高亮
-  // （SPEC-desktop-lyric-setting：岛不擅自关用户已经开着的桌面歌词）。
-  const desktopLyricOn = desktopLyricEnabled && music?.desktopLyric === true
-  const canDesktopLyric = desktopLyricEnabled && music?.neteaseCdp === true
-  /**
-   * 「词」按钮三态循环（SPEC-music-desktop-lyric，用户 2026-11-18）：
-   * 关 → 岛内歌词面板 → 关面板 + 开网易云桌面歌词 → 关桌面歌词。
-   * 没有 CDP 时第三态不存在，退回原来的「开/关面板」。
-   */
-  const onWordClick = (): void => {
-    if (desktopBusy) return
-    if (lyricOpen) {
-      // 同步上报（不等下面的 effect）：App 要在同一次提交里关掉尺寸过渡、量最终尺寸，
-      // 否则岛先变大/变小、窗口 80ms 后才跟上，右侧与底部会被裁（2026-11-28 实测 147×50px）。
-      onLyricOpenChange?.(false)
-      setLyricOpen(false)
-      if (canDesktopLyric) {
-        setDesktopBusy(true)
-        void window.island
-          .musicDesktopLyric(true)
-          .catch(() => null)
-          .finally(() => setDesktopBusy(false))
-      }
-      return
-    }
-    if (desktopLyricOn) {
-      setDesktopBusy(true)
-      void window.island
-        .musicDesktopLyric(false)
-        .catch(() => null)
-        .finally(() => setDesktopBusy(false))
-      return
-    }
-    onLyricOpenChange?.(true)
-    setLyricOpen(true)
-  }
-  // 把开合状态（含 × 关闭、切页卸载）同步给 App：面板开着时岛不自动收起
-  // （SPEC-music-lyric-pin，用户 2026-11-18「不动他过一会就自己缩回去」）。
-  useEffect(() => {
-    onLyricOpenChange?.(lyricOpen)
-    return () => onLyricOpenChange?.(false)
-  }, [lyricOpen, onLyricOpenChange])
-  // 歌词（SPEC-music-lyric，用户 m04986「我们现在来开发歌词吧」+ m05013「可以按你的来」）：
-  // null＝还没问；{ok:false,reason}＝问了但没拿到（照实显示原因，绝不编造）；{ok:true,lines}＝拿到带时间轴的行
-  const [lyric, setLyric] = useState<LyricResult | null>(null)
-  const [lyricLoading, setLyricLoading] = useState(false)
-  // 记下这份歌词是给哪首歌的，避免换歌间隙把上一首的歌词闪到新歌上
-  const lyricForRef = useRef('')
-  const lyricScrollRef = useRef<HTMLDivElement | null>(null)
-  const lyricActiveRef = useRef<HTMLDivElement | null>(null)
-  /**
-   * 播放位置的插值基准：这次快照给的 position + 收到它的高精度时刻。
-   *
-   * 用户 m05562「喝唱的对不齐」的根因就在这里：原来靠 `setInterval(1000)` 每秒给 live 加 1，
-   * 可主进程 poll 回来的 position 并不是每秒准时更新（实测假会话 6.6 秒才跳一次），
-   * 按整秒累加会让歌词相对人声越走越偏。改成「基准位置 + 真实流逝时间」外推，
-   * 每次收到新快照就把基准重设一次，误差不会累积。
-   */
-  const liveBaseRef = useRef<{ pos: number; at: number } | null>(null)
-
-  const sendVolume = useCallback((v: number) => {
-    volPending.current = v
-    if (volTimer.current !== null) clearTimeout(volTimer.current)
-    volTimer.current = setTimeout(() => {
-      volTimer.current = null
-      if (volPending.current !== null) void window.island.musicControl({ cmd: 'volume', value: volPending.current }).catch(() => false)
-      volPending.current = null
-    }, 120)
-  }, [])
-
-  useEffect(() => () => {
-    if (volTimer.current !== null) clearTimeout(volTimer.current)
-  }, [])
-
-  // 用户 m04356「我想我点别的地方它也可以隐藏，而不是每次都要去点那个喇叭」：
-  // 音量条展开时，在 document 上挂一次捕获阶段的 pointerdown —— 落点不在喇叭/滑条那块就收起。
-  // 用 pointerdown 而不是 click：点空白处、点其它按钮都能立刻收起，不必等一次完整点击；
-  // 用捕获阶段：即使目标元素自己 stopPropagation 也照收。点条内不收起，否则拖滑块第一下就没了。
-  useEffect(() => {
-    if (!volOpen) return
-    const onDown = (e: PointerEvent) => {
-      const box = volBoxRef.current
-      if (box && e.target instanceof Node && box.contains(e.target)) return
-      setVolOpen(false)
-    }
-    document.addEventListener('pointerdown', onDown, true)
-    return () => document.removeEventListener('pointerdown', onDown, true)
-  }, [volOpen])
-
-  // 音量条拖不动（用户 m04432「现在直接拖动不了」）：
-  // 根因是原生 input[type=range] 竖直方向只有 3px 可见轨道、命中宽度约 21px，
-  // 往旁边偏 8px 就落到浮层背景上，而背景不接拖动 —— 手感就是「拖不动」。
-  // 这里在滑块那一段盖一层透明热区接管拖动：按在任意位置都按 Y 位置换算音量并跟随移动，
-  // 不再要求精确压在那 3px 轨道上（热区只盖滑块高度，不盖下方百分比数字，否则一碰就静音）。
-  const volDragId = useRef<number | null>(null)
-  const volInputRef = useRef<HTMLInputElement>(null)
-  const volFromY = useCallback((clientY: number) => {
-    const input = volInputRef.current
-    if (!input) return
-    const r = input.getBoundingClientRect()
-    if (r.height <= 0) return
-    // 竖直滑条用 writing-mode: vertical-lr + direction: rtl 渲染 ⇒ 顶部＝1、底部＝0
-    const ratio = (r.bottom - clientY) / r.height
-    const v = Math.min(1, Math.max(0, Math.round(ratio * 100) / 100))
-    setVolLocal(v)
-    sendVolume(v)
-  }, [sendVolume])
-  // 拖动一律由这层透明热区接管，不再依赖原生 input[type=range] 的竖直拖动：
-  // 原生竖直滑条只有 3px 轨道可瞄，本机实测同一落点有时生效有时不生效；
-  // 接管后「按在哪儿就从哪儿开始算」，整块区域都是有效热区（用户 m04432「现在直接拖动不了」）。
-  const volDragStart = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
-    e.preventDefault()
-    volDragId.current = e.pointerId
-    // 先取值再捕获：setPointerCapture 极端情况下可能抛，抛了也不该影响这一次取值
-    volFromY(e.clientY)
-    try { e.currentTarget.setPointerCapture(e.pointerId) } catch { /* 指针已失效，忽略 */ }
-  }, [volFromY])
-  const volDragMove = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
-    if (volDragId.current !== e.pointerId) return
-    volFromY(e.clientY)
-  }, [volFromY])
-  const volDragEnd = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
-    if (volDragId.current !== e.pointerId) return
-    volDragId.current = null
-    try { e.currentTarget.releasePointerCapture(e.pointerId) } catch { /* 指针已释放 */ }
-  }, [])
-
-  // 首帧先取一次快照（同时让主进程懒启动桥接），之后靠推送
-  useEffect(() => {
-    let alive = true
-    // 告诉主进程「音乐页在用」：它据此给桥接子进程续期（SPEC-idle-cost-reclaim）。
-    // 离开音乐页后不再续期，2 分钟没需求主进程就回收那个 116 MB 的常驻 PowerShell。
-    window.island.musicDemand(true)
-    void window.island.musicGet().then((s) => {
-      if (alive) setMusic(s)
-    })
-    const off = window.island.onMusicState((s) => setMusic(s))
-    return () => {
-      alive = false
-      window.island.musicDemand(false)
-      off()
-    }
-  }, [])
-
-  // 每次收到新快照就把插值重置到采样点。两点防「回缩」：
-  // ①拖动中（seekingRef）完全不打断本地值；②松手后 seek 生效前，播放器还会连续回传
-  //   拖动前的旧 position，若照单全收，条子会先缩回去、等 seek 生效再滑到目标。
-  //   这段保护窗口内忽略旧快照，直到 position 跳到目标附近（=seek 生效）才恢复跟随。
-  useEffect(() => {
-    if (!music || seekingRef.current) return
-    const guard = seekGuardRef.current
-    if (guard) {
-      if (music.title !== guard.title || Date.now() - guard.at > 2500) {
-        // 换歌 / 超时（比如播放器拒绝 seek）→ 放弃保护，诚实跟随真实位置，不永久卡住
-        seekGuardRef.current = null
-      } else if (Math.abs(music.position - guard.target) > 2) {
-        // 还没跳到目标：这条是 seek 生效前的旧快照，忽略，保持拖动目标值
-        return
-      } else {
-        // 位置已到目标附近 = seek 生效，结束保护
-        seekGuardRef.current = null
-      }
-    }
-    setLive(music.position)
-    // 记下「这个位置是什么时候知道的」，供下面的平滑外推用（用户 m05562）
-    liveBaseRef.current = { pos: music.position, at: performance.now() }
-  }, [music?.position, music?.title, music?.playing])
-
-  // 主进程采样回来后清掉音量本地值，让滑块对齐当前应用音频会话的真实音量
-  useEffect(() => {
-    if (music) setVolLocal(null)
-  }, [music?.volume])
-
-  /**
-   * 换歌就要换歌词（SPEC-music-lyric）。
-   *
-   * 用户 m06116「你用这个我怎么看播放时间」之后改成**一直查**，不再等歌词栏打开：
-   * 网易云不报总时长，进度条要靠歌词库里那条记录的时长来算；只有歌词栏打开才查的话，
-   * 关着歌词栏就永远是 `--:--`。每首歌只查一次（主进程有本地缓存，第二次直接命中文件），
-   * 并把结果顺手用在歌词栏上，一举两得。
-   * 查询键用「歌名+歌手+专辑+时长取整」，同一首歌反复开关歌词栏不会重复请求。
-   */
-  const lyricKey =
-    music?.active && music.title
-      ? `${music.title}|${music.artist}|${music.album}|${Math.round(music.duration)}`
-      : ''
-  useEffect(() => {
-    if (!lyricKey) return
-    if (lyricForRef.current === lyricKey && lyric) return
-    lyricForRef.current = lyricKey
-    let alive = true
-    setLyricLoading(true)
-    void window.island
-      .lyricGet({
-        title: music?.title ?? '',
-        artist: music?.artist ?? '',
-        album: music?.album ?? '',
-        duration: music?.duration ?? 0
-      })
-      .then((r) => {
-        if (!alive) return
-        setLyric(r)
-      })
-      .catch(() => {
-        if (!alive) return
-        setLyric({
-          ok: false,
-          title: music?.title ?? '',
-          artist: music?.artist ?? '',
-          source: 'none',
-          lines: [],
-          reason: '查歌词时出错了，稍后再试'
-        })
-      })
-      .finally(() => {
-        if (alive) setLyricLoading(false)
-      })
-    return () => {
-      alive = false
-    }
-  }, [lyricKey, lyric, music?.title, music?.artist, music?.album, music?.duration])
-
-  /**
-   * 播放器报的进度可不可信。
-   *
-   * 用户 m05794「我换了一个软件网易云，歌词进度条封面都直接卡住了」：
-   * 实测网易云（cloudmusic.exe）只往系统媒体接口写 歌名/歌手/封面，时间轴永远是
-   * `pos=0 / end=0 / lastUpd=1601-01-01 / canSeek=false`（连采 30 次不变）。
-   *
-   * 用户 m06116「--:-- 你用这个我怎么看播放时间」：上一版在这里直接显示两个横杠，
-   * 那是逃避。改成自己算：歌词库那条记录带着这首歌的准确总时长（`lyric.duration`），
-   * 拿它当分母，位置从「开始播放那一刻」起按真实时间累加，暂停就不动、换歌就归零。
-   * 算不出来（连总时长都没有）才退回横杠。
-   */
-  const playerNoTimeline = music?.active === true && music.duration <= 0
-  /** 歌词库给的总时长，用来补播放器不报的那一份 */
-  const lyricDuration = lyric?.duration && lyric.duration > 0 ? lyric.duration : 0
-  /**
-   * 实际用来算进度的总时长：优先用播放器自己报的（最可信），
-   * 播放器不报就用歌词库那条的时长（网易云场景）。
-   */
-  const totalDur = music && music.duration > 0 ? music.duration : lyricDuration
-  /**
-   * 播放位置的心跳。
-   *
-   * 用户 m06607「我每次点到歌曲页面，进度条都会重新开始，字幕也是」：
-   * 走的是模块级的 progressClock（见文件上部），本组件只负责每 250ms 读一次、触发重渲染。
-   * 组件卸载不丢时钟，切走再切回来能接上原来那一秒，歌词也停在同一句。
-   */
-  const [, setClockTick] = useState(0)
-  useEffect(() => {
-    ensureClockWatcher()
-    const id = window.setInterval(() => setClockTick((n) => (n + 1) % 1000000), 250)
-    return () => window.clearInterval(id)
-  }, [])
-  /** 真正显示在进度条/时间上的位置：播放器报就用它的（live），不报就用墙上时钟自己数 */
-  const shownPos = playerNoTimeline ? clockNow() : live
-  /** 连总时长都算不出来时，才诚实显示横杠（此时确实无法给出任何时间） */
-  const noTimeline = playerNoTimeline && totalDur <= 0
-  /**
-   * 播放器压根不报进度、但我们能从它自己窗口的进度条里读到已播比例（`barOk`）。
-   *
-   * 用户 m07228「做不到也要做」：网易云实现了 SMTC 的歌名/歌手/封面，却把进度藏起来
-   * （`IsPlaybackPositionEnabled=False`、`Position/EndTime` 恒 0），SMTC 的 seek 也只会
-   * 返回 true 而什么都不做。但它自己的窗口底部有一条进度条，已播段有颜色、未播段是灰的，
-   * 用 `PrintWindow` 离屏读像素就能算出真实比例，**点它也真的会让网易云跳**
-   * （实测目标 0.70→0.694、0.20→0.194、0.45→0.444，误差 <0.01）。
-   * 所以这类播放器照样允许拖进度条，只是走 `barseek`（点它窗口里的条）而不是 SMTC seek。
-   */
-  const barClickable = playerNoTimeline && music?.barOk === true && totalDur > 0
-
-  /**
-   * 用播放器窗口进度条读回的真实位置校准自算的墙钟。
-   *
-   * 为什么需要：墙钟从「开始播放那一刻」自己数，用户要是在网易云里手动拖一下进度条，
-   * 墙钟就会一直偏着（差的秒数不会自己回来）。桥接每 2 秒读一次真实比例，
-   * 乘上总时长就是真实位置；**只在偏差超过 1.5 秒时才掰**，否则每 2 秒硬掰一次会让
-   * 进度条一格格地跳，反而难看（桥接那边有 2 秒缓存，读到的值本来就滞后）。
-   */
-  useEffect(() => {
-    if (!playerNoTimeline || !music?.barOk) return
-    if (totalDur <= 0) return
-    const b = Number(music.barPct)
-    if (!Number.isFinite(b) || b < 0) return
-    const target = Math.min(totalDur, Math.max(0, b * totalDur))
-    if (Math.abs(clockNow() - target) > 1.5) clockAnchor(target, music.playing === true)
-  }, [playerNoTimeline, music?.barOk, music?.barPct, music?.playing, totalDur])
-
-  // 当前该高亮第几句：取「开始时间 ≤ 当前播放位置」的最后一行。没拿到歌词就是 -1
-  const lyricLines = lyric?.ok && lyric.lines.length > 0 ? lyric.lines : []
-  /**
-   * 用户 m06418「歌词依旧没反应」：实测《戒烟》第一句在 20.97 秒，前 21 秒全是前奏——
-   * 本来就一句都不该亮。但「一片灰、没一个亮」在用户眼里就是坏了。
-   * 所以前奏期给两个明确信号：①第一句单独提亮一档（.music-lyric-row.next）；
-   * ②歌词栏底部一行「前奏中 · 还有 N 秒开唱」。
-   * preludeLeft 只在「有歌词、还没到第一句」时有值，其余为 0。
-   */
-  const lyricActive = useMemo(() => {
-    if (lyricLines.length === 0) return -1
-    let idx = -1
-    for (let i = 0; i < lyricLines.length; i += 1) {
-      if (lyricLines[i].time <= shownPos + 0.15) idx = i
-      else break
-    }
-    return idx
-  }, [lyricLines, shownPos])
-  const preludeLeft =
-    lyricLines.length > 0 && lyricActive === -1 ? Math.max(0, lyricLines[0].time - shownPos) : 0
-
-  /**
-   * 让当前那句始终停在歌词栏正中：每句平均约 20~30 布局 px 高，
-   * 用 scrollTop = 行顶 − 容器一半 + 行高一半 让它居中，行为 smooth。
-   * 不用 scrollIntoView —— 那会把外层岛一起滚。
-   *
-   * 用户 m05419「一条一条出来，不是 txt 这样揉成一团」之后歌词区变高了，
-   * 靠 scrollTop 计算在容器尺寸刚变（开合歌词栏 / 岛展开收起）时用的是旧 clientHeight，
-   * 结果当前行跑到框外。改成「先量容器和行的实际矩形，按差值补一次」，
-   * 并且首帧/尺寸变化时用 auto（立即到位），之后切句仍走 smooth。
-   */
-  useEffect(() => {
-    const box = lyricScrollRef.current
-    const row = lyricActiveRef.current
-    if (!box) return
-    /**
-     * 用户 m05562「歌词播放没有中心感，在上面播放，完全看不到」：
-     * 歌开头的几句没有足够的上方内容可滚，scrollTop 顶到 0 就停住，当前行只能贴框顶
-     * （实测 offset 只有 −34.3，还被上方 14px 渐隐吃掉）。给滚动区上下各垫「半框高 − 半行高」，
-     * 第一句和最后一句也能滚到正中。行高用 ×1.35 兜住当前行放大到 15px 后的占位。
-     */
-    const shortH = box.clientHeight
-    const rowH = (row ?? box.querySelector('.music-lyric-row'))?.getBoundingClientRect().height ?? 0
-    if (shortH > 0 && rowH > 0) {
-      const pad = Math.max(0, Math.round((shortH - rowH) / 2))
-      box.style.setProperty('--lyric-pad', `${pad}px`)
-    }
-    if (!row) return
-    /**
-     * 按实际矩形把当前行推到正中。做两遍：第一遍滚过去之后，
-     * 当前行字号变化（12→15）会让各行高度重新排布，位置会偏半行，
-     * 第二遍按实测差值补正。差值 <2px 就不动了，避免抖动。
-     */
-    const align = (smooth: boolean): void => {
-      for (let pass = 0; pass < 2; pass += 1) {
-        const boxRect = box.getBoundingClientRect()
-        const rowRect = row.getBoundingClientRect()
-        if (boxRect.height <= 0 || rowRect.height <= 0) return
-        const delta = rowRect.top + rowRect.height / 2 - (boxRect.top + boxRect.height / 2)
-        if (Math.abs(delta) < 2) return
-        box.scrollTo({ top: Math.max(0, box.scrollTop + delta), behavior: smooth ? 'smooth' : 'auto' })
-        smooth = false
-      }
-    }
-    align(false)
-    const raf = requestAnimationFrame(() => align(false))
-    return () => cancelAnimationFrame(raf)
-  }, [lyricActive, lyricLines.length])
-
-  // 歌词栏开合 / 尺寸变化时重新把当前句摆到中间（此时刚 display:flex，高度是新的）
-  useEffect(() => {
-    if (!lyricOpen) return
-    const box = lyricScrollRef.current
-    if (!box) return
-    const align = (): void => {
-      const row = lyricActiveRef.current
-      if (!row) return
-      const boxRect = box.getBoundingClientRect()
-      const rowRect = row.getBoundingClientRect()
-      if (boxRect.height <= 0 || rowRect.height <= 0) return
-      const delta = rowRect.top + rowRect.height / 2 - (boxRect.top + boxRect.height / 2)
-      if (Math.abs(delta) < 2) return
-      box.scrollTo({ top: Math.max(0, box.scrollTop + delta), behavior: 'auto' })
-    }
-    const pad = (): void => {
-      const row = lyricActiveRef.current
-      const h = box.clientHeight
-      const rowH = (row ?? box.querySelector('.music-lyric-row'))?.getBoundingClientRect().height ?? 0
-      if (h > 0 && rowH > 0) box.style.setProperty('--lyric-pad', `${Math.max(0, Math.round((h - rowH) / 2))}px`)
-    }
-    pad()
-    const raf = requestAnimationFrame(() => {
-      pad()
-      align()
-    })
-    const timer = setTimeout(() => {
-      pad()
-      align()
-    }, 260)
-    const timer2 = setTimeout(() => {
-      pad()
-      align()
-    }, 700)
-    return () => {
-      cancelAnimationFrame(raf)
-      clearTimeout(timer)
-      clearTimeout(timer2)
-    }
-  }, [lyricOpen])
-
-  // 播放中把本地位置平滑往前推。到总时长就停在末尾（不越界），暂停/空态不动。
-  // seek 生效前的保护窗口内不推进，避免本地值在「拖动目标」和「旧位置」之间来回漂。
-  //
-  // 用户 m05562「唱的对不齐」：原来按整秒 +1 累加，可主进程快照并不准时（实测假会话 6.6 秒
-  // 才跳一次），按整秒推就会与真实播放越走越远。改成「基准位置 + 真实流逝时间」外推，
-  // 每次新快照都会重设基准，所以误差不累积；250ms 一帧让高亮切行更准。
-  useEffect(() => {
-    if (!music || !music.active || !music.playing || seeking) return
-    // 用户 m05794：网易云（cloudmusic.exe）通过系统媒体接口根本不报时间轴
-    // （实测连采 30 次 pos=0 / end=0 / lastUpd=1601-01-01 / canSeek=false）。
-    // 总时长 0 时没有可信基准，硬外推只会让数字自己往上跑，干脆不推。
-    if (music.duration <= 0) return
-    const id = setInterval(() => {
-      if (seekGuardRef.current) return
-      const base = liveBaseRef.current
-      // 外推最多超前最近一次快照 0.9 秒：主进程已经从桥接层按 LastUpdatedTime 补过位置，
-      // 这里再夹一层是为了两次快照之间平滑，不是用来追延迟的（用户要的是对齐，不是抢跑）
-      const next = base ? base.pos + Math.min((performance.now() - base.at) / 1000, 0.9) : null
-      if (next === null) return
-      setLive((v) => {
-        // 外推值比本地值落后超过 1.5 秒就当基准过期，保住本地值往前（防倒退跳帧）
-        const target = next > v - 1.5 ? next : v
-        return music.duration > 0 ? Math.min(target, music.duration) : target
-      })
-    }, 250)
-    return () => clearInterval(id)
-  }, [music?.active, music?.playing, music?.duration, music, seeking])
-
-  const ctl = useCallback(
-    (cmd: MusicCommand) => {
-      if (busy) return
-      const key = typeof cmd === 'string' ? cmd : cmd.cmd
-      // 拖/点进度条不锁整页控件。busy 的用途是「防连点把播放器按懵」，
-      // 而 seek 本身幂等（后一次覆盖前一次）；以前这里一并 setBusy，导致每次点进度条
-      // 三个按钮都会 disabled 300ms、透明度掉到 0.45，看起来像「闪一下消失」。
-      if (key === 'seek' || key === 'barseek') {
-        void window.island.musicControl(cmd).catch(() => false)
-        return
-      }
-      setBusy(key)
-      void window.island
-        .musicControl(cmd)
-        .catch(() => false)
-        .finally(() => {
-          // 给播放器 300ms 反应时间再解锁，防连点把播放器按懵
-          setTimeout(() => setBusy(null), 300)
-        })
-    },
-    [busy]
-  )
-
-  const active = music?.active === true
-  const pct =
-    totalDur > 0 ? Math.min(1, Math.max(0, (noTimeline ? 0 : shownPos) / totalDur)) : 0
-  // 参考图（用户 m02652）进度行右端是「负数剩余时间」，如 -04:03
-  const remain = Math.max(0, totalDur - (noTimeline ? 0 : shownPos))
-
-  /** 把鼠标横坐标换算成秒数（点在进度条热区任意位置都成立） */
-  const secAt = (clientX: number): number => {
-    const el = barRef.current
-    if (!el || totalDur <= 0) return 0
-    const r = el.getBoundingClientRect()
-    if (r.width <= 0) return 0
-    const ratio = Math.min(1, Math.max(0, (clientX - r.left) / r.width))
-    return ratio * totalDur
-  }
-
-  /** 同一个横坐标的「比例」形式：窗口点击通道要的是比例不是秒（见 barseek 的注释） */
-  const ratioAt = (clientX: number): number => {
-    const el = barRef.current
-    if (!el) return 0
-    const r = el.getBoundingClientRect()
-    if (r.width <= 0) return 0
-    return Math.min(1, Math.max(0, (clientX - r.left) / r.width))
-  }
-
-  /**
-   * 能不能点进度条。
-   *
-   * 用户 m06607「进度条我也点不了」时的第一版修法是「只要算得出总时长就允许点，
-   * 点完先把我们自己的钟挪过去，界面立刻有反应」——这是错的，用户 m06991
-   * 「我点击音乐条音乐不会跟着音乐条同步，现在只是字幕同步了而已」抓到要害：
-   * 网易云根本不接受跳转（实测见下），把钟挪过去只会让界面和音乐彻底脱节。
-   *
-   * 网易云为什么不能跳（2026-11-16 实测，`.tmp/word/ne-seek-proof.ps1`）：
-   *   - 它的 SMTC 会话 `IsPlaybackPositionEnabled = False`，`Position/EndTime` 恒为 0，
-   *     `LastUpdatedTime` 是 1601-01-01（DateTimeOffset 默认值）；
-   *   - `TryChangePlaybackPositionAsync` 返回 True（谎报成功），但位置一点不动；
-   *     用 9999 秒（远超曲末）试探，若真被接受必然夹到结尾并播完，实测连播放状态都不变。
-   *   对照组汽水音乐：`IsPlaybackPositionEnabled = True`，seek 到 102.5 秒后位置真的变成 102.5。
-   *
-   * 所以门槛回到「播放器自己报时间轴才允许跳」：能跳就跳真的，不能跳就不给点，
-   * 并且用 title 说清原因，而不是演一个假的跳转。
-   *
-   * 用户 m07228「从第一性原理出发，做不到也要做」之后补上的例外：
-   * 播放器不报时间轴、但**能从它窗口里读到并在它的进度条上点**的（`barClickable`），
-   * 照样允许拖——点击会真的发到它自己的进度条上，网易云会真的跳。这不是变通，
-   * 这是另一条真实的通道（Now Playing 等同类工具也是这么处理这类播放器的）。
-   */
-  const canSeekNow = ((!playerNoTimeline && totalDur > 0) || barClickable) && !busy
-
-  /**
-   * 跳到某一秒。拖进度条松手与「点歌词行」共用这一条通道。
-   *
-   * ratio 可选：拖进度条时用鼠标落点算出的比例（比秒更贴近播放器的真实长度），
-   * 点歌词行时只有时间戳，就按 totalDur 换算。
-   */
-  const jumpToSec = (sec: number, ratio?: number): void => {
-    if (!canSeekNow || totalDur <= 0) return
-    const target = Math.min(totalDur, Math.max(0, sec))
-    const r = ratio ?? Math.min(1, Math.max(0, target / totalDur))
-    // 松手后先进入保护窗口：期间忽略播放器回传的旧 position，条子不回缩；
-    // 收到跳到目标附近的快照（或换歌 / 2.5s 超时）再恢复跟随真实位置
-    seekGuardRef.current = { target, at: Date.now(), title: music?.title ?? '' }
-    if (barClickable) {
-      // 播放器不报进度：把钟先拨到目标秒，让进度条/歌词立刻跟手；
-      // 紧接着真的去点它窗口里的进度条（点完它是真的会跳的，`music:state` 回来还会再校准）
-      clockAnchor(target, music?.playing === true)
-      // 这一下会让桥接把播放器顶到前台，岛紧接着就会失焦。先挂个抑制窗口，
-      // 否则用户「点一下进度条」的观感就是「岛自己缩起来了」（用户 m02806）。
-      blurSuppressUntil = Date.now() + 2500
-      ctl({ cmd: 'barseek', value: Math.round(r * 1000) / 1000 })
-    } else {
-      ctl({ cmd: 'seek', value: Math.round(target * 10) / 10 })
-    }
-  }
-
-  const onSeekPointerDown = (e: React.PointerEvent<HTMLDivElement>): void => {
-    if (!canSeekNow) return
-    e.currentTarget.setPointerCapture(e.pointerId)
-    seekingRef.current = true
-    seekGuardRef.current = null
-    setSeeking(true)
-    setLive(secAt(e.clientX))
-  }
-  const onSeekPointerMove = (e: React.PointerEvent<HTMLDivElement>): void => {
-    if (!seekingRef.current) return
-    setLive(secAt(e.clientX))
-  }
-  const onSeekPointerUp = (e: React.PointerEvent<HTMLDivElement>): void => {
-    if (!seekingRef.current) return
-    const sec = secAt(e.clientX)
-    const ratio = ratioAt(e.clientX)
-    seekingRef.current = false
-    setSeeking(false)
-    setLive(sec)
-    jumpToSec(sec, ratio)
-  }
-
-  const volume = volLocal ?? music?.volume ?? 0
-
-  if (!active) {
-    return (
-      <div className="todo-panel">
-        <div className="notify-empty">
-          <div className="notify-empty-inner">
-            <svg viewBox="0 0 24 24" className="notify-empty-icon" aria-hidden="true">
-              <path
-                d="M9 18V6.5l9-2v11"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.5"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-              <circle cx="6.5" cy="18" r="2.5" fill="none" stroke="currentColor" strokeWidth="1.5" />
-              <circle cx="15.5" cy="15.5" r="2.5" fill="none" stroke="currentColor" strokeWidth="1.5" />
-            </svg>
-            <span className="shelf-drop-hint">现在没有在放歌</span>
-            <span className="notify-empty-sub">用任意播放器开始播放，这里就会显示</span>
-          </div>
-        </div>
-      </div>
-    )
-  }
-
-  return (
-    <div className={`todo-panel music-panel ${lyricOpen ? 'lyric-open' : ''}`}>
-      {/* 网易云后台精确控制（用户 m0xxxx「必须把网易云显示出来才能控进度，那还不如不要」）：
-          调试端口只能在网易云启动时打开，所以这里给一键重启入口。开启后进度/seek 直接
-          操作它的页面，窗口最小化也有效，不再依赖抓像素和把窗口顶到前台。 */}
-      {/* 档位为「关闭」时连这个入口都不给（SPEC-netease-cdp-mode）：用户明确不想让岛碰网易云 */}
-      {/* 只在「音乐页正在跟网易云（或还没歌）」时才给网易云入口。
-          用户 2026-11-19 反馈：网易云设为自动、暂停后放汽水，音乐页却弹「点此开启
-          后台精确控制」——当时页面跟的是汽水，这条提示既打扰又让人以为设置没生效。 */}
-      {music?.neteaseRunning === true &&
-        !music.neteaseCdp &&
-        music.neteaseCdpMode !== 'off' &&
-        (music.pinnedExe === 'cloudmusic' ||
-          (music.pinnedExe === '' && (music.app === '' || /cloudmusic/i.test(music.app)))) && (
-        <button
-          type="button"
-          className={`music-cdp-tip ${music.neteaseCdpBusy ? 'busy' : ''}`}
-          disabled={music.neteaseCdpBusy || busy === 'netease-enable'}
-          onClick={() => ctl({ cmd: 'netease-enable' })}
-          title="网易云的调试端口只能在启动时开启；会重启网易云一次，之后最小化、被遮挡都能拖动进度"
-        >
-          {music.neteaseCdpBusy
-            ? '正在重启网易云开启后台控制…几秒后自动恢复播放'
-            : '网易云：点此开启后台精确控制（重启一次，之后最小化也能拖进度）'}
-        </button>
-      )}
-      {/* 参考图（用户 m03174「根据截图，把音乐页面的布局先做，宽幅不过可以拉长」，
-          2026-11-16 用户 m03368 指出进度条不该横穿整页）：
-          上下两块并排 —— 左栏＝封面+曲名/歌手 + 进度条 + 左右时间，整栏宽度即进度条宽度；
-          中间一条竖分隔线；右栏＝歌词位，独占右侧、上下居中。
-          歌词文本来自 SPEC-music-lyric（2026-11-16 用户 m04986 重新授权；11-15 否决的是
-          `a474ed5` 那版 LRCLIB 双源实现），查不到时只放诚实占位「暂无歌词」+ 原因，绝不编造 */}
-      <div className="music-main">
-        <div className="music-side">
-          <div className="music-id">
-            {/* 真实封面：主进程从 SMTC Thumbnail 读出的 data URL；取不到或解码失败时回落音符占位 */}
-            <div className={`music-cover ${music?.playing ? 'playing' : ''}`} aria-hidden="true">
-              {music?.cover && coverFailedFor !== music.cover ? (
-                <img
-                  className="music-cover-img"
-                  src={music.cover}
-                  alt=""
-                  onError={() => setCoverFailedFor(music.cover)}
-                />
-              ) : (
-                <IcoMusic />
-              )}
-            </div>
-            <div className="music-meta">
-              <div className="music-title" title={music?.title || '未知曲目'}>
-                {music?.title || '未知曲目'}
-              </div>
-              <div className="music-artist" title={music?.artist || music?.album || ''}>
-                {music?.artist || music?.album || (music?.app ? music.app.replace(/\.exe$/i, '') : '—')}
-              </div>
-            </div>
-          </div>
-
-          {/* 进度条只占左栏宽度，不横穿整页（用户 m03368） */}
-          <div className="music-progress" role="progressbar" aria-valuemin={0} aria-valuemax={Math.round(totalDur)} aria-valuenow={Math.round(shownPos)}>
-            {/* 热区比 3px 的条子高，手指/鼠标才点得到。
-                只有播放器真的报了时间轴（能跳）才给 seekable，否则点不动、悬停也不变手型，
-                并用 title 说明是哪一种情况（用户 m06991：不许演假的跳转） */}
-            <div
-              className={`music-seek ${canSeekNow ? 'seekable' : ''} ${seeking ? 'dragging' : ''}`}
-              ref={barRef}
-              title={
-                canSeekNow
-                  ? barClickable
-                    ? '点任意位置跳到那里（点它自己的进度条）'
-                    : '点任意位置跳到那里'
-                  : playerNoTimeline
-                    ? '这个播放器不接受系统的跳转指令，也没法从它的窗口里读到进度条'
-                    : '总时长未知，暂时不能跳'
-              }
-              onPointerDown={onSeekPointerDown}
-              onPointerMove={onSeekPointerMove}
-              onPointerUp={onSeekPointerUp}
-            >
-              <div className="music-bar">
-                <div className="music-bar-fill" style={{ transform: `scaleX(${pct})` }} />
-              </div>
-            </div>
-            <div className="music-times">
-              {/* 只有在「播放器不报时长 + 歌词库也没给出时长」时才显示 --:--（此时确实算不出来）。
-                  网易云那种情况用歌词库的总时长 + 自己累加位置，能正常显示时间（用户 m06116）。
-                  e2e 的 U5 断言「右端是 -mm:ss」，正常播放器与补齐后的网易云都走下面那支，不受影响 */}
-              {noTimeline ? (
-                <>
-                  <span className="music-time" title="这个播放器没向系统报告播放进度">
-                    --:--
-                  </span>
-                  <span className="music-time" title="这个播放器没向系统报告播放进度">
-                    --:--
-                  </span>
-                </>
-              ) : (
-                <>
-                  <span className="music-time">{fmtDuration(shownPos)}</span>
-                  <span className="music-time">-{fmtDuration(remain)}</span>
-                </>
-              )}
-            </div>
-          </div>
-        </div>
-        <span className="music-divider" aria-hidden="true" />
-        {/* 右栏歌词位（SPEC-music-lyric）：主进程去 lrclib 查带时间轴的歌词，本地有缓存就秒出。
-            三种状态都能照实说明：加载中 / 拿到歌词（跟着播放位置滚动高亮）/ 没拿到（显示具体原因）。
-            **没有歌词就显示「暂无歌词」+ 原因，绝不编造文本**——这是 SPEC 里写死的红线。 */}
-        <div
-          className="music-lyric-slot"
-          title={
-            lyricLoading
-              ? '正在查歌词…'
-              : lyric?.ok
-                ? lyric.source === 'cache'
-                  ? '歌词（来自本地缓存）'
-                  : lyric.source === 'netease'
-                    ? '歌词（来自网易云）'
-                    : '歌词（来自 lrclib.net）'
-                : (lyric?.reason ?? '暂无歌词')
-          }
-        >
-          {lyricLoading ? (
-            <span className="music-lyric-tip">正在查歌词…</span>
-          ) : lyricLines.length > 0 ? (
-            <>
-              <div className="music-lyric-scroll" ref={lyricScrollRef}>
-                {lyricLines.map((ln, i) => (
-                  <div
-                    key={`${ln.time}-${i}`}
-                    ref={i === lyricActive ? lyricActiveRef : null}
-                    className={`music-lyric-row ${canSeekNow ? 'seekable' : ''} ${
-                      i === lyricActive ? 'active' : ''
-                    }${preludeLeft > 0 && i === 0 ? ' next' : ''}`}
-                    data-time={ln.time}
-                    // 点某句直接跳到那句（用户反馈「鼠标放在歌词上样式没变」）：
-                    // 只有真能跳（canSeekNow）才给手型和点击，跳不动的播放器不装样子。
-                    title={canSeekNow ? `点这句跳到 ${fmtDuration(ln.time)}` : undefined}
-                    onClick={canSeekNow ? () => jumpToSec(ln.time) : undefined}
-                  >
-                    {/* 整句超出歌词栏时：当前句自动往返滚，悬停任意一行也滚 */}
-                    <MarqueeText text={ln.text} />
-                  </div>
-                ))}
-              </div>
-              {/* 前奏期（还没到第一句）给一行明确倒计时，免得一片灰看着像坏了——用户 m06418 */}
-              {preludeLeft > 0 ? (
-                <span className="music-lyric-tip music-lyric-prelude">
-                  前奏中 · 还有 {Math.ceil(preludeLeft)} 秒开唱
-                </span>
-              ) : null}
-            </>
-          ) : (
-            <>
-              <span className="music-lyric-tip">暂无歌词</span>
-              {lyric && !lyric.ok && lyric.reason ? (
-                <span className="music-lyric-why">{lyric.reason}</span>
-              ) : null}
-            </>
-          )}
-        </div>
-      </div>
-
-      {/* 参考图（用户 m02652）：控制行＝播放按钮一排。
-          用户 m03435「喇叭移到下一首的右边，所以播放和切换要位于歌名的正下方中心位置」：
-          .music-control-row 与上面 .music-main 同分栏（左栏 212 / 分隔线 / 右栏 212），
-          三个按钮在左栏内居中 ⇒ 正好落在「封面＋歌名」那块的正下方；
-          喇叭（.music-extra）绝对定位贴在「下一首」右外侧，既不挤压按钮、也不再吊在整岛最右端。
-          容器仍是 .music-ctl、三个按钮仍是 .music-btn、音量仍包在 .music-volume 里，保住 e2e 断言口径 */}
-      <div className="music-control-row">
-        <div className="music-ctl">
-          <div className="music-ctl-buttons">
-            {/* 用户 m04117「可以把封面等ui分开一点布局，这样子可以填满这个界面，这样两边的黑边就不会很多余，
-                还有就是歌词ui放切上一首的旁边」：
-                整行两段 —— .music-ctl-mid（「词」+ 三按钮，居中）/ .music-extra（喇叭，贴最右）。
-                中间那组 flex:1 吃掉剩余宽度，「词」贴着「上一首」左边，两端不再留黑边。
-                歌词后来由用户 m04986（2026-11-16）重新授权并实现（SPEC-music-lyric），
-                这枚按钮开合右侧真实歌词栏；类名沿用 `.music-word` 是历史命名，不为改名动 e2e。 */}
-            <div className="music-ctl-mid">
-              <button
-                type="button"
-                className={`music-word ${lyricOpen || desktopLyricOn ? 'on' : ''}`}
-                title={
-                  lyricOpen
-                    ? canDesktopLyric
-                      ? '关闭岛内歌词，打开网易云桌面歌词'
-                      : '收起歌词栏（需开启后台控制才能用桌面歌词）'
-                    : desktopLyricOn
-                      ? '关闭网易云桌面歌词'
-                      : '展开歌词栏；再点一次换成桌面歌词'
-                }
-                aria-label="歌词"
-                aria-expanded={lyricOpen}
-                aria-pressed={lyricOpen || desktopLyricOn}
-                onClick={onWordClick}
-              >
-                词
-              </button>
-              <button
-                type="button"
-                className="music-btn"
-                title="上一首"
-                aria-label="上一首"
-                disabled={busy !== null}
-                onClick={() => ctl('prev')}
-              >
-                <IcoPrev />
-              </button>
-            <button
-              type="button"
-              className={`music-btn music-btn-main ${music?.playing ? 'on' : ''}`}
-              title={music?.playing ? '暂停' : '播放'}
-              aria-label={music?.playing ? '暂停' : '播放'}
-              aria-pressed={music?.playing === true}
-              disabled={busy !== null}
-              onClick={() => ctl('toggle')}
-            >
-              {music?.playing ? <IcoPause /> : <IcoPlay />}
-            </button>
-            <button
-              type="button"
-              className="music-btn"
-              title="下一首"
-              aria-label="下一首"
-              disabled={busy !== null}
-              onClick={() => ctl('next')}
-            >
-              <IcoNext />
-            </button>
-            </div>
-
-            <div className="music-extra">
-              <div
-                ref={volBoxRef}
-                className={`music-volume ${music?.canVolume !== true ? 'off' : ''}`}
-                title={music?.canVolume === true ? '当前播放应用的音量（只影响这个应用）' : '没找到这个播放应用的音量，无法单独调'}
-              >
-                {/* 平时只留喇叭按钮；点一下展开竖直音量条，再点收起（用户 m02462 / m02917） */}
-                <button
-                  type="button"
-                  className={`music-vol-toggle ${volOpen ? 'open' : ''}`}
-                  aria-label="音量"
-                  aria-expanded={volOpen}
-                  title="点击展开/收起音量"
-                  onClick={() => setVolOpen((v) => !v)}
-                >
-                  <IcoVolume />
-                </button>
-                {/* 竖直弹出层：input 常驻 DOM（不条件渲染），保住既有 e2e 对 .music-volume input[type=range] 的断言 */}
-                <div className={`music-vol-pop ${volOpen ? 'open' : ''}`}>
-                  <input
-                    ref={volInputRef}
-                    type="range"
-                    min={0}
-                    max={1}
-                    step={0.01}
-                    value={volume}
-                    disabled={music?.canVolume !== true}
-                    aria-label="当前播放应用的音量"
-                    onChange={(e) => {
-                      const v = Number(e.target.value)
-                      setVolLocal(v)
-                      sendVolume(v)
-                    }}
-                  />
-                  {/* 透明拖动热区：盖住整条滑块，按在任意位置都能拖。
-                      复用 m03141「加宽热区」的思路，但不再受原生滑条命中死角限制（用户 m04432） */}
-                  <div
-                    className="music-vol-drag"
-                    onPointerDown={volDragStart}
-                    onPointerMove={volDragMove}
-                    onPointerUp={volDragEnd}
-                    onPointerCancel={volDragEnd}
-                  />
-                  <span className="music-volume-num">{music?.canVolume === true ? `${Math.round(volume * 100)}%` : '--'}</span>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
-  )
-}
-
 /** 页标签：页头图标组件 + 名称（对照视频里每页左上角的彩色小图标 + 页名）；图标用线性 SVG，不用 emoji。
  *  2026-11-24：五页不再各配一种颜色，配色统一交给主题的 --accent（SPEC-island-themes），
  *  页面身份由图标形状区分；这里只留图标与名称，不再携带色值。 */
@@ -4397,260 +3009,18 @@ const PAGE_META: { icon: () => React.JSX.Element; label: string }[] = [
   { icon: IcoShelf, label: '置物架' },
   { icon: IcoBell, label: '通知' },
   { icon: IcoCal, label: '日程' },
-  { icon: IcoMusic, label: '音乐' },
   { icon: IcoNote, label: '随手记' },
 ]
 
-/**
- * 收起态歌词条（SPEC-collapsed-lyric-bar）。
- *
- * 参考视频里的形态：播放时整条胶囊切成「封面 + 岛仔 + 当前一句歌词 + 节奏图标」，
- * 不播放/没歌词时原样显示时间电量等状态组件。
- *
- * 为什么单独一个组件：音乐状态每秒都在推（播放位置），放在 App 根会让整棵岛跟着
- * 4Hz 重渲染；这里自己订阅，只重渲染这一条。
- *
- * 为什么挂载时主动 musicGet()：收起态是常态，用户不会为了歌词先点开音乐页；
- * 主进程的桥接是懒启动的，这里就是「有人用音乐」的那只手。musicDemand 每 60 秒续一次租，
- * 卸载时交还，桥接按既有 2 分钟空闲规则回收。
- */
+/** 收起态状态行：按用户顺序渲染时钟/电量/网络/待办/铃铛（音乐与歌词条已移除） */
 function CollapsedStatusRow({
-  enabled,
   order,
-  renderItem,
-  onLyricMode,
-  petEnabled,
-  petSkin,
-  petMode,
-  mood
+  renderItem
 }: {
-  /** 设置里「收起胶囊显示歌词」；关掉时完全不碰音乐桥接 */
-  enabled: boolean
   order: CollapsedKey[]
   renderItem: (k: CollapsedKey) => React.JSX.Element | null
-  /** 歌词条是否生效（决定岛根类名与窗口宽度上限），只在切换时回调 */
-  onLyricMode: (on: boolean) => void
-  petEnabled: boolean
-  petSkin: string
-  petMode: string
-  mood: 'idle' | 'happy'
 }): React.JSX.Element {
-  const [music, setMusic] = useState<MusicState | null>(null)
-  /** 歌词结果连同它对应的查询键一起存：只有键与当前歌曲一致的结果才拿来显示 */
-  const [lyric, setLyric] = useState<{ key: string; result: LyricResult } | null>(null)
-  const [, setTick] = useState(0)
-  const [coverErr, setCoverErr] = useState('')
-  const lyricForRef = useRef('')
-  /** 本次挂载首次拿到音乐快照时的歌曲键：用于区分「刚重建、歌词在查」与「同一挂载内换歌」 */
-  const mountKeyRef = useRef<string | null>(null)
-  /** 最近一次收到音乐快照的时刻：心跳发现太久没回包时补一次 musicGet（桥接可能被回收过） */
-  const stateAtRef = useRef(0)
-  /** 收到快照时的播放位置与时刻：两次快照之间按真实流逝时间外推（与音乐页同一口径） */
-  const posBaseRef = useRef<{ pos: number; at: number } | null>(null)
-
-  useEffect(() => {
-    if (!enabled) return
-    let alive = true
-    ensureClockWatcher()
-    const apply = (s: MusicState): void => {
-      if (!alive) return
-      stateAtRef.current = Date.now()
-      setMusic(s)
-    }
-    window.island.musicDemand(true)
-    void window.island.musicGet().then(apply)
-    const off = window.island.onMusicState(apply)
-    // 60 秒续一次「有人用」；若桥接被回收/崩溃，超过 15 秒没有回包就重新拉起。
-    // 为什么不用更密的心跳：桥接正常时每秒都在推，60 秒续租足够覆盖 120 秒租期。
-    const beat = window.setInterval(() => {
-      window.island.musicDemand(true)
-      if (Date.now() - stateAtRef.current > 15_000) {
-        void window.island.musicGet().then(apply)
-      }
-    }, 60_000)
-    return () => {
-      alive = false
-      off()
-      window.clearInterval(beat)
-      window.island.musicDemand(false)
-    }
-  }, [enabled])
-
-  // 新快照到达：记下外推基准；换歌时旧歌词不能闪到新歌上，查询键会自然换掉
-  useEffect(() => {
-    if (!music) return
-    posBaseRef.current = { pos: music.position, at: performance.now() }
-  }, [music?.title, music?.artist, music?.position, music?.playing])
-
-  const lyricKey =
-    music?.active && music.title
-      ? `${music.title}|${music.artist}|${music.album}|${Math.round(music.duration)}`
-      : ''
-  /** 只有与当前歌曲同一个键的歌词才作数：换歌时旧结果立刻作废，不闪到新歌上 */
-  const lyricNow = lyric && lyric.key === lyricKey ? lyric.result : null
-  const hasLyric = !!lyricNow?.ok && (lyricNow.lines?.length ?? 0) > 0
-
-  // 播放中每 250ms 重算一次当前句；暂停/无会话不空转
-  useEffect(() => {
-    if (!enabled || !music?.active || !music.playing || !hasLyric) return
-    const id = window.setInterval(() => setTick((n) => (n + 1) % 1_000_000), 250)
-    return () => window.clearInterval(id)
-  }, [enabled, music?.active, music?.playing, hasLyric])
-
-  useEffect(() => {
-    if (!enabled || !lyricKey) return
-    if (lyricForRef.current === lyricKey) return // 当前歌已经查过（成功或失败只查一次）
-    lyricForRef.current = lyricKey
-    // 换歌先清掉上一首的结果：联网查歌词最长要 6 秒，不能让新歌开头亮着旧歌词
-    setLyric(null)
-    let alive = true
-    void window.island
-      .lyricGet({
-        title: music?.title ?? '',
-        artist: music?.artist ?? '',
-        album: music?.album ?? '',
-        duration: music?.duration ?? 0
-      })
-      .then((r) => {
-        if (alive) setLyric({ key: lyricKey, result: r })
-      })
-      .catch(() => {
-        if (alive) {
-          setLyric({
-            key: lyricKey,
-            result: {
-              ok: false,
-              title: music?.title ?? '',
-              artist: music?.artist ?? '',
-              source: 'none',
-              lines: [],
-              reason: '查歌词时出错了，稍后再试'
-            }
-          })
-        }
-      })
-    return () => {
-      alive = false
-      // 查询被中途取消（关开关 / 换歌）时让出标记，下次还能再查一次
-      if (lyricForRef.current === lyricKey) lyricForRef.current = ''
-    }
-  }, [enabled, lyricKey, music?.title, music?.artist, music?.album, music?.duration])
-
-  const lines = hasLyric ? (lyricNow?.lines ?? []) : []
-  /**
-   * 位置：播放器报时长就按快照 + 最多 0.9 秒外推（与音乐页一致）；
-   * 网易云这类不报时长的，用模块级进度钟自己数。
-   */
-  const playing = music?.playing === true
-  const pos = (() => {
-    if (!music?.active) return 0
-    if (music.duration > 0) {
-      const base = posBaseRef.current
-      const extra = playing && base ? Math.min((performance.now() - base.at) / 1000, 0.9) : 0
-      return Math.min(music.duration, Math.max(0, (base?.pos ?? music.position) + extra))
-    }
-    return clockNow()
-  })()
-  // 当前句：取「开始时间 ≤ 当前位置」的最后一行；前奏期没有亮句
-  let activeIdx = -1
-  for (let i = 0; i < lines.length; i += 1) {
-    if (lines[i].time <= pos + 0.15) activeIdx = i
-    else break
-  }
-  /** 前奏期显示第一句但压暗，既不是空白也不假装已经唱到 */
-  const prelude = activeIdx < 0 && lines.length > 0
-  const lineText = activeIdx >= 0 ? lines[activeIdx].text : (lines[0]?.text ?? '')
-  /**
-   * 歌词条只在**正在播放**且有歌词时生效（2026-11-29 用户「我没播放音乐，怎么岛还是这样」）。
-   * 原来 `active` 只要求有音乐会话，暂停也保留歌词条方便看词/继续播放；但暂停/残留的
-   * 媒体会话（浏览器、Rainmeter、微信等）会让岛长时间停在歌词条，用户不认这个状态。
-   * 暂停即回到普通胶囊；要继续播放去音乐页或让播放器自己恢复。
-   */
-  const active = enabled && music?.active === true && music.playing === true && lines.length > 0
-
-  /**
-   * 上报「歌词条是否生效」。
-   * 必须等拿到音乐快照（`music !== null`）再报：每次展开都会卸载本组件，收起重建时
-   * 初始 `music` 是 null、`active` 暂时为 false；若此时照报 false，会把 App 里的歌词模式
-   * 清掉——收起那一帧先按普通胶囊量宽（139），拿到快照后再撑到 400，窗口分两步跳
-   * （2026-11-28 第三轮实测，用户说的「抖动 / 显示不完整」之一）。
-   * 不用 cleanup 回报 false：卸载是展开造成的，不是歌词失效；真正的失效会由下一次
-   * 音乐状态推送（active=false）或关开关走到这里。
-   */
-  // 用 layout effect 而不是普通 effect：歌词条渲染与「歌词模式」类名必须在同一帧生效。
-  // 普通 effect 在绘制后才跑，会先画一帧「歌词条挤在普通胶囊宽度里（195）」，再撑到 400
-  // （2026-11-28 第四轮：再打开设置开关时实测到）。
-  useLayoutEffect(() => {
-    if (!enabled) {
-      onLyricMode(false)
-      return
-    }
-    if (!music) return
-    // 暂停/没在播：立刻退出歌词模式，退回普通胶囊（不能等歌词查询结果）
-    if (!music.active || !music.playing) {
-      onLyricMode(false)
-      return
-    }
-    // 本次挂载第一次拿到音乐快照时先记下它：收起后组件重建、歌词还在查（缓存/联网），
-    // 这时报 false 会让 App 先按普通胶囊量宽，随后再撑到 400（两步跳）。
-    // 等同一首歌的歌词查完再确认；同一挂载内换歌（key 变了）则立即回落，避免宽胶囊空撑。
-    const settled = !!lyric && lyric.key === lyricKey
-    if (mountKeyRef.current === null) mountKeyRef.current = lyricKey
-    if (!settled) {
-      if (lyricKey === mountKeyRef.current) return
-      onLyricMode(false)
-      return
-    }
-    onLyricMode(active)
-  }, [enabled, music, music?.active, music?.playing, active, hasLyric, lyric, lyricKey, onLyricMode])
-
-  if (!active) return <>{order.map((k) => renderItem(k))}</>
-
-  const coverOk = !!music?.cover && coverErr !== music.cover
-  const title = `${music?.title ?? ''}${music?.artist ? ` - ${music.artist}` : ''}`
-  return (
-    <div
-      className={`collapsed-lyric${playing ? '' : ' paused'}`}
-      role="group"
-      aria-label={`正在播放${title ? `《${title}》` : ''}，歌词：${lineText}`}
-      title={title ? `${title}\n${lineText}` : lineText}
-    >
-      <span className="cl-cover" aria-hidden="true">
-        {coverOk ? (
-          <img src={music?.cover ?? ''} alt="" onError={() => setCoverErr(music?.cover ?? '')} />
-        ) : (
-          <span className="cl-cover-ph">
-            <IcoMusic />
-          </span>
-        )}
-      </span>
-      {petEnabled && petMode === 'island' && (
-        <span className="cl-pet" aria-hidden="true">
-          <Pet skin={petSkin} mood={mood} size="tiny" />
-        </span>
-      )}
-      <MarqueeText
-        key={lineText}
-        className={`cl-text${prelude ? ' prelude' : ''}`}
-        text={lineText}
-      />
-      {/* 右侧播放/暂停按钮（2026-11-28 第三轮）：原来三根竖条既没有按钮观感、又偏下，
-          用户要求换掉。播放中显示暂停图标，暂停时显示播放图标，点击只切播放状态、不展开岛。 */}
-      <button
-        type="button"
-        className={`cl-play${playing ? ' playing' : ''}`}
-        aria-label={playing ? '暂停' : '继续播放'}
-        title={playing ? '暂停' : '继续播放'}
-        onClick={(e) => {
-          // 只切播放状态，不冒泡到岛根（否则会同时展开岛）
-          e.stopPropagation()
-          void window.island.musicControl('toggle')
-        }}
-      >
-        {playing ? <IcoPause /> : <IcoPlay />}
-      </button>
-    </div>
-  )
+  return <>{order.map((k) => renderItem(k))}</>
 }
 
 export default function App(): React.JSX.Element {
@@ -4695,55 +3065,8 @@ export default function App(): React.JSX.Element {
   const [charging, setCharging] = useState<boolean>(false)
   // Wi-Fi 快照（收起态 US-005）；null = 读不到，不显示图标
   const [wifi, setWifi] = useState<WifiSnapshot | null>(null)
-  const [mood, setMood] = useState<'idle' | 'happy'>('idle')
-  // 桌宠皮肤（SPEC-deskpet-skin）：默认胶囊（升级前的老形象），mount 后从 prefs 回填。
-  // 为什么不和 pagesCustom 合成一个 state：皮肤改动是「设置页单选」，频率与页面裁剪不同，
-  // 且它只影响一处渲染，单独一份更好读。
-  const [petSkin, setPetSkin] = useState<string>('capsule')
-  // 桌宠出现模式（SPEC-deskpet-out）：'window' 时岛里不画桌宠——它出门了。
-  // 与 petSkin 同一份 prefs，同样「先默认后异步回填」，同样不吃 dirty。
-  const [petMode, setPetMode] = useState<string>('island')
   // 时钟显示档位（SPEC-clock-date-format）：默认仅时间，mount 后从 prefs 回填
   const [clockFormat, setClockFormat] = useState<ClockFormat>('time')
-  // 「词」第二下是否召唤桌面歌词（SPEC-desktop-lyric-setting）：默认开，与主进程缺失值一致
-  const [desktopLyricEnabled, setDesktopLyricEnabled] = useState(true)
-  // 收起态歌词条（SPEC-collapsed-lyric-bar）：默认开，与主进程缺失值一致
-  const [collapsedLyricEnabled, setCollapsedLyricEnabled] = useState(true)
-  // 歌词条是否正在生效：用于岛根类名（固定宽度）与收起态宽度上限
-  const [lyricMode, setLyricMode] = useState(false)
-  // 尺寸上报是 ResizeObserver 回调，读不到最新 state；用 ref 保证与类名同一时刻生效
-  const lyricModeRef = useRef(false)
-  /**
-   * 歌词条进出时临时关掉 `.island` 的宽度过渡（2026-11-28 用户「有卡顿、不完整」）。
-   * 窗口宽度是主进程一次性 setBounds，而岛自身有 220ms 宽度过渡：切进来时岛先在过渡里
-   * 变大、ResizeObserver 80ms 后才按量到的中间宽度去追窗口，右边被窗口裁掉、窗口一截一截跳。
-   * 关掉过渡后宽度一步到位，再用下面这次立即上报把窗口同一帧改到位，两项一起完成。
-   */
-  const [lyricSnap, setLyricSnap] = useState(false)
-  const lyricSnapTimer = useRef<number | null>(null)
-  const onLyricMode = useCallback((on: boolean) => {
-    // 展开时 CollapsedStatusRow 会卸载，它的清理回调会报 false——那只是组件生命周期，
-    // 不代表「歌词条不该出现」。若照单全收，收起那一帧会先按普通胶囊量宽，紧接着再被歌词条
-    // 撑到 400，窗口分两步跳（2026-11-28 第三轮用户说的「抖动 / 显示不完整」）。
-    // 展开期间保留上一次的 true，收起时才能一次按歌词条宽度到位；真正的失效（音乐停了、
-    // 关了开关）发生在收起态，那时 expandedRef 为 false，照常处理。
-    if (!on && expandedRef.current) return
-    if (lyricModeRef.current === on) return
-    lyricModeRef.current = on
-    setLyricMode(on)
-    setLyricSnap(true)
-    if (lyricSnapTimer.current !== null) window.clearTimeout(lyricSnapTimer.current)
-    lyricSnapTimer.current = window.setTimeout(() => setLyricSnap(false), 300)
-    // 等 React 把类名刷进 DOM、布局稳定后再量一次最终宽度，直接上报；
-    // 不等 ResizeObserver 的 80ms 防抖去追过渡中间态（那时窗口已经晚了一截）
-    window.requestAnimationFrame(() => {
-      window.requestAnimationFrame(() => {
-        const el = islandRef.current
-        if (!el || expandedRef.current) return
-        window.island.setCollapsedWidth(Math.ceil(el.getBoundingClientRect().width), lyricModeRef.current)
-      })
-    })
-  }, [])
   const [page, setPage] = useState(0)
   // 组件首页（SPEC-island-widget-grid）：'grid' = 展开后的 iOS 组件网格；数字 = 对应功能页。
   // 收起再展开总是回到网格；点组件或翻页才进具体页。注意它与 page 是两层：
@@ -4754,16 +3077,7 @@ export default function App(): React.JSX.Element {
   const pageFadeRef = useRef<HTMLDivElement | null>(null)
   // 点组件时的屏幕矩形（缩放动画的起点）。view 变化后的 layout effect 消费一次后清空。
   const zoomFromRef = useRef<DOMRect | null>(null)
-  // 这次返回网格是不是从「歌词面板展开」的宽页离开（SPEC-lyric-marquee-view-transition）：
-  // 宽页与网格差太多，非等比缩放会拉宽压扁；这条路径改由岛本体收窄 + 网格淡入。
-  const zoomFromLyricRef = useRef(false)
-  // 尺寸补间的起点（视觉 px）与进行中标记：歌词面板开合、歌词页返回网格时，
-  // 让岛本身在旧/新尺寸之间平滑变形，而不是一帧跳过去（2026-11-28 用户「变宽很突兀」）。
-  const morphStartRef = useRef<{ w: number; h: number } | null>(null)
-  const islandMorphRef = useRef(false)
-  /** 取消当前形态补间（连续换挡时以现场尺寸为新起点） */
-  const islandMorphCancelRef = useRef<(() => void) | null>(null)
-  // 页面裁剪（US-032）：显示哪些页面 + 收起态组件开关；page 4 是「页面管理」面板本身。
+  // 页面裁剪（US-032）：显示哪些页面 + 收起态组件开关。
   // 偏好走主进程 prefs.json（IPC），localStorage 跨重启会丢（本机实测），所以初始先默认全开，
   // mount 后异步取回真实偏好再应用——与电量/网络快照同为「先默认后异步回填」的既有模式。
   const [pagesCustom, setPagesCustom] = useState<PagesCustom>(defaultPagesCustom)
@@ -4786,12 +3100,7 @@ export default function App(): React.JSX.Element {
       .prefsGet()
       .then((prefs) => {
         if (!alive) return
-        // 皮肤不受 pagesCustomDirty 影响（是另一份偏好），先无条件应用
-        if (typeof prefs.petSkin === 'string') setPetSkin(prefs.petSkin)
-        if (typeof prefs.petMode === 'string') setPetMode(prefs.petMode)
         if (prefs.clockFormat) setClockFormat(prefs.clockFormat)
-        if (typeof prefs.desktopLyricEnabled === 'boolean') setDesktopLyricEnabled(prefs.desktopLyricEnabled)
-        if (typeof prefs.collapsedLyric === 'boolean') setCollapsedLyricEnabled(prefs.collapsedLyric)
         setIslandTheme(applyIslandTheme(prefs.islandTheme))
         applyIslandClearInk(prefs.islandClearInk)
         // 尺寸是独立偏好项，不受 pagesCustomDirty 影响；用户改过就不再被启动回填覆盖
@@ -4838,16 +3147,6 @@ export default function App(): React.JSX.Element {
   // 光标移向菜单时也会触发 mouseleave。这两条平时都会收岛，菜单开着时必须暂缓，
   // 否则用户还没来得及点「暂时隐藏灵动岛」，岛就缩回去了（2026-11-25 用户报障）。
   const appMenuOpenRef = useRef(false)
-  // 面板开合要把岛尺寸从 340 布局 px 跳到 max-content（不可过渡），
-  // 需要在该次渲染后立刻量最终尺寸并同步窗口（见下面的 layout effect）。
-  const [lyricPanelOpen, setLyricPanelOpen] = useState(false)
-  const onLyricOpenChange = useCallback((open: boolean) => {
-    // 点「词」是同步回调，此刻岛还是旧尺寸：记下来当尺寸补间的起点。
-    // （MusicPanel 的 effect 还会补调一次，那次拿到的是新尺寸，但那时补间已经消费完这个 ref。）
-    const r = islandRef.current?.getBoundingClientRect()
-    if (r && r.width > 0 && r.height > 0) morphStartRef.current = { w: r.width, h: r.height }
-    setLyricPanelOpen((prev) => (prev === open ? prev : open))
-  }, [])
   // US-036 诊断探针：让 blur 回调读到最新 expanded（useEffect 闭包会过期）
   const expandedRef = useRef(false)
   expandedRef.current = expanded
@@ -4924,9 +3223,6 @@ export default function App(): React.JSX.Element {
         // 入场动画期间 transform 会缩放 rect，量出来偏小；这段的上报由展开/收起
         // 那条路径自己负责，动画结束后再补一次（见 entrance 那段）。
         if (entranceRef.current) return
-        // 尺寸补间期间：岛每帧都在变，追着上报会把窗口一路带着缩/长（缩小方向还会裁岛），
-        // 由 morphIslandSize 结束时一次性落尺寸。
-        if (islandMorphRef.current) return
         const r = el.getBoundingClientRect()
         const w = Math.ceil(r.width)
         const h = Math.ceil(r.height)
@@ -4939,8 +3235,7 @@ export default function App(): React.JSX.Element {
           // 走带 1px 死区的统一入口：这条 RO 上报是尺寸抖动的主要来源
           void reportExpandedSize(w, h)
         } else {
-          // 歌词条固定 400 视觉 px，比普通胶囊宽：带上标记让主进程放宽上限（SPEC-collapsed-lyric-bar）
-          window.island.setCollapsedWidth(w, lyricModeRef.current)
+          window.island.setCollapsedWidth(w)
         }
       }, 80)
     })
@@ -4952,31 +3247,6 @@ export default function App(): React.JSX.Element {
       ro.disconnect()
     }
   }, [reportExpandedSize])
-
-  /**
-   * 歌词条生效/失效的那一帧就把收起态窗口宽度改到位（2026-11-28 第四轮）。
-   *
-   * 症状：再打开「收起胶囊显示歌词」时，歌词条先按普通胶囊宽度（195）渲染一帧，下一帧才
-   * 撑到 400；窗口宽度还要等 ResizeObserver 的 80ms 防抖，右边被裁。
-   * `lyric-mode` 类名在本轮提交里已经落到 DOM（子组件用 layout effect 上报），这里紧接着
-   * 量最终宽度直接下发；主进程收起态是同步 setBounds，跨进程 1~2 帧窗口才跟上，期间把岛
-   * 钳在窗口内，宁可短暂收紧也不让右边被裁。
-   */
-  const lyricModeFirst = useRef(true)
-  useLayoutEffect(() => {
-    if (lyricModeFirst.current) {
-      lyricModeFirst.current = false
-      return
-    }
-    if (expandedRef.current) return
-    const el = islandRef.current
-    if (!el) return
-    // 注意：这里**不能**用 clampIslandToWindow。钳制会改写内联宽度，紧接着 ResizeObserver
-    // 与 onLyricMode 里的 rAF 上报量到的就是「被钳过的窄宽度」，反而把窗口按 140 报回去，
-    // 岛永远撑不到 400（2026-11-28 第四轮实测）。窗口由主进程同步 setBounds 跟上，
-    // 顶多一帧右侧被裁，比持续挤压更接近正确形态。
-    window.island.setCollapsedWidth(Math.ceil(el.getBoundingClientRect().width), lyricModeRef.current)
-  }, [lyricMode])
 
   // 时钟走字
   useEffect(() => {
@@ -5208,7 +3478,7 @@ export default function App(): React.JSX.Element {
   const firstExpandEffect = useRef(true)
   const reportCurrentSize = useCallback(() => {
     const el = islandRef.current
-    if (!el || islandMorphRef.current) return
+    if (!el) return
     const r = el.getBoundingClientRect()
     if (r.width <= 0 || r.height <= 0) return
     if (expandedRef.current) {
@@ -5218,7 +3488,7 @@ export default function App(): React.JSX.Element {
       intendedWinSize.current = { w, h }
       reportExpandedSize(w, h)
     } else {
-      window.island.setCollapsedWidth(Math.ceil(r.width), lyricModeRef.current)
+      window.island.setCollapsedWidth(Math.ceil(r.width))
     }
   }, [reportExpandedSize])
   useLayoutEffect(() => {
@@ -5228,78 +3498,26 @@ export default function App(): React.JSX.Element {
       return
     }
     const el = islandRef.current
-    /**
-     * 歌词态切换不做尺寸动画（2026-11-28 第三轮）。
-     * 歌词条 400 视觉 px 比展开态 255 宽，点开时宽度是**变窄**：入场插值只在
-     * `to.w > from.w && to.h > from.h` 时生效，宽度变窄直接跳过，岛停在 300 而窗口缩到 255，
-     * 右边被裁；收起时岛又瞬间变宽到 400、窗口还在补间里，同样被裁。用户要求这一处不要动画。
-     * 处理：临时关掉 `.island` 的尺寸过渡，按最终尺寸量一次上报，再让主进程一步 setBounds。
-     */
-    const lyricToggle = lyricModeRef.current
-    let snapTimer = 0
-    let releaseClamp: (() => void) | null = null
-    /** 这次展开上报尺寸的 Promise：歌词态切换要等主进程收到后才能一步 setBounds */
-    let reportPromise: Promise<unknown> | null = null
     if (el) {
       // 量目标尺寸而不是过渡起点：`.island` 有 220ms 的宽高过渡，切到 expanded 的
       // 这一刻量到的是旧的收起尺寸（39），会把窗口开到 114 高、面板底部被裁。
       const prev = el.style.transition
       el.style.transition = 'none'
       const r = el.getBoundingClientRect()
-      if (lyricToggle) {
-        // 保留 none 到这次尺寸变化落定（400ms 后恢复，届时没有样式变化，不会补播动画）
-        snapTimer = window.setTimeout(() => {
-          el.style.transition = prev
-        }, 400)
-      } else {
-        el.style.transition = prev
-      }
-      if (r.width > 0 && r.height > 0) {
-        if (expanded) {
-          const w = Math.ceil(r.width)
-          const h = Math.ceil(r.height)
-          if (viewRef.current === 'grid') gridSizeCache.current = { w, h }
-          intendedWinSize.current = { w, h }
-          reportPromise = reportExpandedSize(w, h)
-          if (lyricToggle) {
-            releaseClamp = clampIslandToWindow(el, w, h)
-          } else {
-            // SPEC-expand-clip：记下起点（此刻窗口＝收起态外框）与终点（面板外框）。
-            // 这里同步写一次内联宽高，本帧绘制前生效，不能等下面 effect 的 rAF 首帧
-            // （否则展开的第一帧岛已是全尺寸、比窗口大，被裁一下）。
-            entranceFromRef.current = { w: window.innerWidth, h: window.innerHeight }
-            entranceToRef.current = { w, h }
-            el.style.setProperty('--entrance-w', `${entranceFromRef.current.w}px`)
-            el.style.setProperty('--entrance-h', `${entranceFromRef.current.h}px`)
-          }
-        } else if (lyricToggle) {
-          // 收起：`collapsedWidth` 决定 computeBounds(false) 的宽度，必须跟着歌词条量到的 400 走
-          const w = Math.ceil(r.width)
-          window.island.setCollapsedWidth(w, true)
-          releaseClamp = clampIslandToWindow(el, w, 0)
-        }
-      }
-    }
-    if (lyricToggle) {
-      setEntrance(null)
-      // 从收起歌词条展开到普通页时，宽度是变窄（400 → 255），常规入场插值不生效，
-      // 只能走主进程的一步 setBounds。但这一步必须等「新尺寸」先到主进程：
-      // 否则会用上一页/初始的尺寸（实测 255×113），岛被 clamp 在窗口里近 1 秒，
-      // 用户看到的是「展开后只剩页面顶部一条」（2026-11-28 用户截图报障）。
-      // 收起方向没有这个问题（setCollapsedWidth 与 setExpanded 同信道、顺序稳定）。
-      let cancelled = false
-      if (expanded && reportPromise) {
-        void reportPromise.finally(() => {
-          if (!cancelled) window.island?.setExpanded(true, true)
-        })
-      } else {
-        window.island?.setExpanded(expanded, true)
-      }
-      return () => {
-        cancelled = true
-        window.clearTimeout(snapTimer)
-        releaseClamp?.()
-        if (el) el.style.transition = ''
+      el.style.transition = prev
+      if (expanded && r.width > 0 && r.height > 0) {
+        const w = Math.ceil(r.width)
+        const h = Math.ceil(r.height)
+        if (viewRef.current === 'grid') gridSizeCache.current = { w, h }
+        intendedWinSize.current = { w, h }
+        void reportExpandedSize(w, h)
+        // SPEC-expand-clip：记下起点（此刻窗口＝收起态外框）与终点（面板外框）。
+        // 这里同步写一次内联宽高，本帧绘制前生效，不能等下面 effect 的 rAF 首帧
+        // （否则展开的第一帧岛已是全尺寸、比窗口大，被裁一下）。
+        entranceFromRef.current = { w: window.innerWidth, h: window.innerHeight }
+        entranceToRef.current = { w, h }
+        el.style.setProperty('--entrance-w', `${entranceFromRef.current.w}px`)
+        el.style.setProperty('--entrance-h', `${entranceFromRef.current.h}px`)
       }
     }
     window.island?.setExpanded(expanded)
@@ -5343,142 +3561,7 @@ export default function App(): React.JSX.Element {
     }
   }, [expanded, reportCurrentSize])
 
-  /**
-   * 岛在两种尺寸之间做形状补间：歌词面板开合（220ms）、歌词页返回网格（320ms）。
-   *
-   * 窗口由主进程用同一条曲线的 16ms 小步补间跟过去。不再一次跳到「并集」——透明窗口
-   * 一次大跳变会在合成器里留一帧旧窗口重影（用户录屏里点「词」时看到的「两个岛」）。
-   * 岛的宽高这里逐帧自己写，并且每帧都夹在 `innerWidth/innerHeight` 以内：主进程补间
-   * 万一被抓屏之类的事情卡住半拍，岛就停在窗口边上等它，宁可慢一帧也不越出窗口被裁
-   * （e2e U1g 会逐帧检查这条）。变大时窗口领先（ms-20），变小时窗口滞后（ms+40），
-   * 多出来的透明区域看不见。
-   * start 是视觉 px；内联 width/height 要除以 zoom 0.75。
-   */
-  const morphIslandSize = useCallback(
-    (start: { w: number; h: number } | null, ms = 220): void => {
-      const el = islandRef.current
-      if (!el || !expandedRef.current || !start || start.w <= 0 || start.h <= 0) return
-      const cancelPrev = islandMorphCancelRef.current
-      if (cancelPrev) {
-        // 连续换挡：以当前实际尺寸作为新起点，视觉上不会弹回
-        cancelPrev()
-        const live = el.getBoundingClientRect()
-        if (live.width > 0 && live.height > 0) start = { w: live.width, h: live.height }
-      }
-      // 当前 CSS 已经是换挡后的目标：清掉内联宽高量出终点
-      el.style.transition = 'none'
-      el.style.width = ''
-      el.style.height = ''
-      const endR = el.getBoundingClientRect()
-      const end = { w: endR.width, h: endR.height }
-      if (end.w <= 0 || end.h <= 0) {
-        el.style.transition = ''
-        return
-      }
-      if (Math.abs(start.w - end.w) <= 1 && Math.abs(start.h - end.h) <= 1) {
-        el.style.transition = ''
-        return
-      }
-      // 高度只在「变矮」时补间。变高时内容已经按终态排版（controls 在终态底部），
-      // 钉在旧高度会把底部控件裁掉一截；所以变高时高度等窗口先长高再一步到位。
-      const animateHeight = end.h <= start.h + 1
-      const grow = end.w > start.w
-      const winMs = grow ? Math.max(120, ms - 20) : ms + 40
-      islandMorphRef.current = true
-      intendedWinSize.current = { w: Math.ceil(end.w), h: Math.ceil(end.h) }
-      // 先按起点尺寸钉住（窗口这时还是旧尺寸；若高度先跳到终点，会冒出窗口被裁一帧）
-      el.style.width = `${start.w / ZOOM}px`
-      el.style.height = `${start.h / ZOOM}px`
-      let cancelled = false
-      const cleanup = (report: boolean): void => {
-        if (cancelled) return
-        cancelled = true
-        islandMorphCancelRef.current = null
-        islandMorphRef.current = false
-        el.style.transition = ''
-        el.style.width = ''
-        el.style.height = ''
-        if (!report) return
-        const w = Math.ceil(end.w)
-        const h = Math.ceil(end.h)
-        if (viewRef.current === 'grid') gridSizeCache.current = { w, h }
-        intendedWinSize.current = { w, h }
-        // 主进程的 expandedSize 在 morphExpandedSize 里已经是这个值，这次上报会被 1px 死区吃掉；
-        // 窗口自己的补间还在跑（变小时比岛慢），不会被拽回。
-        void reportExpandedSize(w, h)
-      }
-      islandMorphCancelRef.current = () => cleanup(true)
-      // 窗口走小步补间（主进程同步应用，回执 1~2 帧）；拿到回执再起岛补间，避免窗口还没长高岛先变高
-      void Promise.resolve(window.island.morphExpandedSize(end.w, end.h, winMs)).then(
-        () => {
-          if (cancelled) return
-          if (!expandedRef.current) {
-            // 补间途中岛被收起了：交还给展开/收起链路
-            cleanup(false)
-            return
-          }
-          const t0 = performance.now()
-          const tick = (): void => {
-            if (cancelled) return
-            if (!expandedRef.current) {
-              cleanup(false)
-              return
-            }
-            const t = Math.min(1, (performance.now() - t0) / ms)
-            const e = morphEase(t)
-            const wantW = start.w + (end.w - start.w) * e
-            // 变矮时一起补高度；变高时等窗口高度到位再一步跳到终态
-            const wantH = animateHeight
-              ? start.h + (end.h - start.h) * e
-              : Math.min(end.h, Math.max(start.h, innerHeight - 0.5))
-            // 不越出窗口：窗口回执慢半拍时岛停在窗口边上等它（e2e U1g 逐帧查这条）
-            const w = Math.min(wantW, innerWidth - 0.5)
-            const h = Math.min(wantH, innerHeight - 0.5)
-            el.style.width = `${w / ZOOM}px`
-            el.style.height = `${h / ZOOM}px`
-            const waited = innerWidth >= end.w - 0.5 && (animateHeight || innerHeight >= end.h - 0.5)
-            if (t >= 1 && waited) {
-              cleanup(true)
-              return
-            }
-            // 窗口一直不跟（岛被隐藏 / 系统卡死）时不无限等
-            if (performance.now() - t0 > ms + 800) {
-              cleanup(true)
-              return
-            }
-            window.requestAnimationFrame(tick)
-          }
-          window.requestAnimationFrame(tick)
-        },
-        () => cleanup(true)
-      )
-    },
-    [reportExpandedSize]
-  )
-
-  /**
-   * 音乐页点「词」展开/收起歌词面板（2026-11-28 用户「点词面板变宽很突兀」）。
-   *
-   * 旧版是硬切：岛一帧内从 255×219 跳到 402×269，只把窗口同步过去。
-   * 现在点「词」的处理函数先同步把旧尺寸写进 morphStartRef，本 effect 在 DOM 已经换成
-   * 新尺寸的同一帧里把岛钉回旧尺寸，再补间到新尺寸（morphIslandSize）；
-   * 窗口先撑到并集，结束后才缩到最终尺寸。
-   */
-  const lyricPanelFirst = useRef(true)
-  useLayoutEffect(() => {
-    if (lyricPanelFirst.current) {
-      lyricPanelFirst.current = false
-      return
-    }
-    if (!expandedRef.current || viewRef.current !== 4) return
-    const start =
-      morphStartRef.current ??
-      (lastReportedSize.current ? { ...lastReportedSize.current } : null)
-    morphStartRef.current = null
-    morphIslandSize(start)
-  }, [lyricPanelOpen, morphIslandSize])
-
-  // 展开入场期间让岛的宽高跟着窗口长大（SPEC-expand-clip）。
+    // 展开入场期间让岛的宽高跟着窗口长大（SPEC-expand-clip）。
   // 为什么逐帧读窗口尺寸、而不是让 CSS 过渡按固定时长跑：窗口由主进程 setInterval 补间，
   // 主进程一旦被卡住（抓屏 desktopCapturer 实测阻塞 135~192ms 就是实例），窗口会停在原地，
   // 而 CSS 过渡照走 → 岛又比窗口大、又被裁。这里改成「窗口长到哪，岛就长到哪」：
@@ -5560,13 +3643,6 @@ export default function App(): React.JSX.Element {
         window.island.logDiag('render blur ignored; app menu open')
         return
       }
-      // 「点进度条」这一下不算「用户想收起」：桥接为了点击把播放器顶到前台，岛必然失焦。
-      // 窗口给到 2.5 秒（点击动作本身含 120ms 置前台 + 160ms + 100ms + 480ms 收尾，
-      // 再加 IPC 往返余量），只在按下过进度条时生效，过完这段时间点桌面仍然正常收起。
-      if (Date.now() < blurSuppressUntil) {
-        window.island.logDiag('render blur ignored; bar seek in flight')
-        return
-      }
       hoverRef.current = false
       window.island.logDiag('render blur -> collapse now')
       setExpanded(false)
@@ -5599,14 +3675,6 @@ export default function App(): React.JSX.Element {
     })
   }, [clearCollapseTimer])
 
-  // 开心事件：勾掉待办、拖文件进岛 → 岛仔开心 1.8s
-  const pulseHappy = useCallback(() => {
-    setMood('happy')
-    window.setTimeout(() => setMood('idle'), 1800)
-  }, [])
-
-  // 拖文件落进岛也表扬一下
-  const onDonePulse = pulseHappy
 
   // 待办完成度（展开态右上角 n/m 已完成 + 收起态「还剩 N」共用一份）
   const [todoStats, setTodoStats] = useState<{ done: number; total: number }>({ done: 0, total: 0 })
@@ -5650,17 +3718,15 @@ export default function App(): React.JSX.Element {
     async (t: Todo) => {
       await window.island.todosToggle(t.id)
       refreshTodoStats()
-      if (!t.done) onDonePulse()
     },
-    [onDonePulse, refreshTodoStats]
+    [refreshTodoStats]
   )
   const toggleGridSched = useCallback(
     async (it: ScheduleItem) => {
       await window.island.scheduleToggle(it.id)
       refreshTodoStats()
-      if (!it.done) onDonePulse()
     },
-    [onDonePulse, refreshTodoStats]
+    [refreshTodoStats]
   )
   /** 大卡列表：今日待办 + 今日日程，未完成在前（与待办页的排序口径一致） */
   const gridBoardItems = useMemo(() => {
@@ -5823,8 +3889,6 @@ export default function App(): React.JSX.Element {
   // 底部翻页器退出界面，导航统一为「网格 → 组件 → 返回」。
 
   // 当前页被裁掉时自动跳到第一个保留页（US-032）
-  // 2026-11-11 修：原来写 `if (p >= 4) return p`，那是「page 4 = 页面管理面板」时代的豁免——
-  // 页面管理搬走后 4 是音乐页，这行会让「用户裁掉音乐页」时仍然停在音乐页。现在音乐页也照常裁。
   useEffect(() => {
     setPage((p) => (enabledPages.includes(p) ? p : (enabledPages[0] ?? 0)))
     // 用户正在看的那一页被裁掉时，视图跟着换到第一个保留页；在网格上则不受影响
@@ -5836,13 +3900,7 @@ export default function App(): React.JSX.Element {
   // 现在岛只负责接收偏好广播，把勾选/顺序的变化同步过来（不用重启，也不用重新打开面板）。
   useEffect(() => {
     const off = window.island.onPrefsChanged((prefs) => {
-      // 皮肤：设置页改完立刻换脸，不走 dirty 判断（它是独立的偏好项）
-      if (typeof prefs.petSkin === 'string') setPetSkin(prefs.petSkin)
-      // 出现模式：切到独立小窗口后岛里那只立刻消失（宠物窗口由主进程开）
-      if (typeof prefs.petMode === 'string') setPetMode(prefs.petMode)
       if (prefs.clockFormat) setClockFormat(prefs.clockFormat)
-      if (typeof prefs.desktopLyricEnabled === 'boolean') setDesktopLyricEnabled(prefs.desktopLyricEnabled)
-      if (typeof prefs.collapsedLyric === 'boolean') setCollapsedLyricEnabled(prefs.collapsedLyric)
       setIslandTheme(applyIslandTheme(prefs.islandTheme))
       applyIslandClearInk(prefs.islandClearInk)
       // 尺寸表整表覆盖：广播来自已落盘的真实状态（包括「删掉某个键」这种变化）
@@ -6342,10 +4400,6 @@ export default function App(): React.JSX.Element {
     const w = Math.ceil(r.width)
     const h = Math.ceil(r.height)
     gridSizeCache.current = { w, h }
-    // 从展开的歌词面板返回：这一刻岛显示的是网格 CSS 尺寸（255 宽），但窗口还应该是
-    // 宽页的 402。若在这里立刻上报，窗口会先缩到 255 再被尺寸补间撑回 402，闪一帧裁切。
-    // 尺寸补间自己会先记下网格尺寸、结束后再落窗口（morphIslandSize / [view] effect）。
-    if (zoomFromLyricRef.current) return
     intendedWinSize.current = { w, h }
     void reportExpandedSize(w, h)
   }, [view, reportExpandedSize])
@@ -6376,22 +4430,11 @@ export default function App(): React.JSX.Element {
 
   // 功能页 → 组件网格：反方向，起点是当前页面内容区域
   const backToGrid = useCallback(() => {
-    const fromLyric = lyricPanelOpen
     zoomFromRef.current = pageFadeRef.current?.getBoundingClientRect() ?? null
-    zoomFromLyricRef.current = fromLyric
     const enterGrid = (): void => {
       beginNavSnap()
       setView('grid')
     }
-    if (fromLyric) {
-      // 宽页返回：窗口先不缩，等岛自己收窄到网格尺寸后再落窗口（morphIslandSize）。
-      // 这里只记下岛当前（宽页）的尺寸作为补间起点。
-      const r = islandRef.current?.getBoundingClientRect()
-      morphStartRef.current = r ? { w: r.width, h: r.height } : null
-      enterGrid()
-      return
-    }
-    morphStartRef.current = null
     const grid = gridSizeCache.current
     growWindowTo(grid)
     // 收缩方向要先收窗口、再切视图（2026-11-28，用户报「下黑边」）。
@@ -6405,7 +4448,7 @@ export default function App(): React.JSX.Element {
       return
     }
     enterGrid()
-  }, [beginNavSnap, growWindowTo, lyricPanelOpen, reportExpandedSize])
+  }, [beginNavSnap, growWindowTo, reportExpandedSize])
 
   /* ---------- 组件网格拖动换位（SPEC-widget-drag，2026-11-27） ----------
      用户原话「按着它的时候鼠标可以拖动」：**按下就能拖**，不需要先按住等 350ms。
@@ -6788,9 +4831,6 @@ export default function App(): React.JSX.Element {
     lastViewRef.current = view
     const from = zoomFromRef.current
     zoomFromRef.current = null
-    // 只有「从展开了歌词面板的宽页返回网格」才改等比缩放；其它路径保持原手感
-    const fromLyric = zoomFromLyricRef.current
-    zoomFromLyricRef.current = false
     if (!from || !expandedRef.current) return
     const el = view === 'grid' ? gridRef.current : pageFadeRef.current
     if (!el) return
@@ -6803,29 +4843,6 @@ export default function App(): React.JSX.Element {
     const dy = (from.top - to.top) / z
     const sx = from.width / to.width
     const sy = from.height / to.height
-    if (fromLyric) {
-      /**
-       * 歌词页（402×269）与网格（约 255×272）宽度差一倍：内容层再怎么缩放都会和
-       * 岛背景的尺寸跳变打架。这里让**岛本身**从歌词页尺寸收窄到网格尺寸（220ms，
-       * 窗口先撑到并集、结束后才缩），网格内容只做淡入，不再叠缩放。
-       */
-      const start = morphStartRef.current
-      morphStartRef.current = null
-      // 320ms：用户反馈 220ms 的收窄「基本没有什么动画」。除了拉长，还给网格一点
-      // 匀称的缩放进场（0.95→1，不变形；网格比岛窄，放大前也不会被岛裁），
-      // 让「内容」也动起来，而不只是外壳在收。
-      // 起手透明度不能太低（旧版 0.25）：歌词一帧内消失后，岛会先空一下再淡入，
-      // 看起来反而像闪了一下。0.45 起手，内容一直在，主要是尺寸在收。
-      morphIslandSize(start, 320)
-      const anim = el.animate(
-        [
-          { transform: 'scale(0.95)', opacity: 0.45 },
-          { transform: 'none', opacity: 1 }
-        ],
-        { duration: 320, easing: 'cubic-bezier(0.45, 0, 0.55, 1)' }
-      )
-      return () => anim.cancel()
-    }
     const anim = el.animate(
       [
         {
@@ -6838,7 +4855,7 @@ export default function App(): React.JSX.Element {
       { duration: 340, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
     )
     return () => anim.cancel()
-  }, [view, morphIslandSize])
+  }, [view])
 
   // 通知铃铛被点击 → 展开岛并直接落在通知页（page 2）。
   // 用户 2026-11-10 要求：点铃铛不必先展开到第一页再自己翻两下。
@@ -6944,14 +4961,9 @@ export default function App(): React.JSX.Element {
    * 单个状态组件（美化-03）：收起态胶囊与展开态头部共用这一份实现，避免两处 JSX 漂移。
    * 返回 null = 现在不该显示：未勾选（pagesCustom.collapsed[k] === false）或没有数据
    * （读不到电量 / 没有网络 / 今天没有未完成 / 没有未读通知），沿用收起态既有语义。
-   * 只有 'pet' 会返回岛仔本体，且由调用方决定放在哪一层——展开态必须放在信息行外层，不能进 .head-info。
    */
   const renderStatusItem = (k: CollapsedKey): React.JSX.Element | null => {
     if (!pagesCustom.collapsed[k]) return null
-    // 桌宠出门了（SPEC-deskpet-out / SPEC-deskpet-walk）：window 与 free 模式下
-    // 岛里都不画它，否则会同时出现两只。只影响渲染，不动 pagesCustom.collapsed.pet
-    // 的开关状态——切回 island 后用户原来「岛仔显不显示」的选择原样生效。
-    if (k === 'pet' && (petMode === 'window' || petMode === 'free')) return null
     switch (k) {
       case 'battery': {
         // 电量环（美化-01 起在默认顺序第一位）；读不到电量不渲染。
@@ -6983,8 +4995,6 @@ export default function App(): React.JSX.Element {
           </span>
         ) : null
       }
-      case 'pet':
-        return <Pet key="pet" skin={petSkin} mood={mood} size="tiny" />
       case 'clock':
         return (
           <span key="clock" className="collapsed-clock">
@@ -7076,9 +5086,7 @@ export default function App(): React.JSX.Element {
       <div
         className={`island ${expanded ? 'expanded' : 'collapsed'} ${
           expanded ? (view === 'grid' ? 'view-grid' : `page-${view}`) : ''
-        } ${!expanded && lyricMode ? 'lyric-mode' : ''} ${!expanded && lyricSnap ? 'lyric-snap' : ''} ${
-          navSnap ? 'nav-snap' : ''
-        } ${
+        } ${navSnap ? 'nav-snap' : ''} ${
           entrance ? `island-anim-${entrance}` : ''
         } ${entrance === 'open' ? 'island-entrance' : ''} ${canvasReady || shownBackdrop ? 'has-backdrop' : ''}`}
         // 亮背景加深系数（2026-11-25）：只有暗色玻璃主题用到，其它主题的 CSS 不引用这个变量
@@ -7100,7 +5108,6 @@ export default function App(): React.JSX.Element {
         onDrop={(e) => {
           onDropRoot(e)
           onDragLeaveRoot()
-          if (!shelfDraggingRef.current && e.dataTransfer.files.length) pulseHappy()
         }}
         onClick={() => {
           // 展开态点面板空白处（非控件）回到第一页而非直接收起？——收起语义保留：点空白收起
@@ -7153,8 +5160,7 @@ export default function App(): React.JSX.Element {
           <>
           {view === 'grid' ? (
             /* 组件首页（SPEC-island-widget-grid）：iOS 主屏式组件网格。
-               五张卡等大（2026-11-27 SPEC-widget-drag：音乐不再是横跨两列的宽卡，
-               否则拖到中间会挤出一个空洞）；按「页面管理」的显隐与顺序排列。
+               五张卡等大；按「页面管理」的显隐与顺序排列。
                点任一组件 → 记下它的矩形，交给 view 变化后的 layout effect 做放大动画。
                按住拖动即可换位（见上面的 onWidgetPointer*）。 */
             <div className="widget-grid" ref={gridRef}>
@@ -7180,7 +5186,7 @@ export default function App(): React.JSX.Element {
                         网格头部不放岛仔；待办剩余数字也不放——下面的待办组件卡已经有完成度，
                         再放一个就是重复（2026-11-24 用户截图反馈）。 */}
                     {pagesCustom.order
-                      .filter((k) => k !== 'pet' && k !== 'todo')
+                      .filter((k) => k !== 'todo')
                       .map((k) => renderStatusItem(k))}
                   </span>
                 )}
@@ -7204,12 +5210,10 @@ export default function App(): React.JSX.Element {
                             : '没有新消息'
                           : i === 3
                             ? '今天与以后'
-                            : i === 4
-                              ? '播放控制'
-                              : '记下想法'
+                            : '记下想法'
                   // 「透明玻璃」主题的说明行：数字已经单独放在右上，这里只留单位/范围，避免重复
                   const sub =
-                    i === 0 ? '已完成' : i === 1 ? '文件收纳' : i === 2 ? '条未读' : i === 3 ? '今天与以后' : i === 4 ? '播放控制' : '灵感'
+                    i === 0 ? '已完成' : i === 1 ? '文件收纳' : i === 2 ? '条未读' : i === 3 ? '今天与以后' : '灵感'
                   // 尺寸（SPEC-widget-sizes）：只有待办本轮开放中/大；其余五卡恒为小卡。
                   const size = sizeOfPage(widgetSizes, i)
                   const wide = i === 0 && size !== 'sm'
@@ -7415,10 +5419,7 @@ export default function App(): React.JSX.Element {
                   <span className="panel-badge-icon">{PAGE_META[page].icon()}</span>
                 </span>
                 <span className="panel-title">{PAGE_META[page].label}</span>
-                {pagesCustom.collapsed.pet && <span className="head-pet">{renderStatusItem('pet')}</span>}
                 <span className="panel-head-spacer" />
-                {/* 音源胶囊只在音乐页出现（SPEC-music-source-picker A 方案） */}
-                {page === 4 && <MusicSourceChip />}
                 {/* 完成度：美化-04 起左边加一个小圆环（Apple Watch 同心环的单环版），
                     右边仍是纯数字「n/m」。数字节点的类名与文本格式保持原样不动——
                     e2e-todo-today / e2e-collapsed-todo 都对 `.todo-stat .todo-count` 的文本做精确比对。 */}
@@ -7446,7 +5447,7 @@ export default function App(): React.JSX.Element {
                   岛仔不参与排序，放在第一行；其余组件按 order 在这一行居中。 */}
               <span className="head-status">
                 <span className="head-info">
-                  {pagesCustom.order.filter((k) => k !== 'pet').map((k) => renderStatusItem(k))}
+                  {pagesCustom.order.map((k) => renderStatusItem(k))}
                 </span>
               </span>
             </div>
@@ -7464,7 +5465,7 @@ export default function App(): React.JSX.Element {
                 } ${pageReady ? 'page-ready' : ''}`}
               >
                 {page === 0 ? (
-                  <TodoPanel onDonePulse={onDonePulse} onStats={onTodoStats} refreshTick={dataTick} />
+                  <TodoPanel onStats={onTodoStats} refreshTick={dataTick} />
                 ) : page === 1 ? (
                   <ShelfPanel
                     onDragStateChange={(d) => {
@@ -7479,11 +5480,6 @@ export default function App(): React.JSX.Element {
                   />
                 ) : page === 3 ? (
                   <SchedulePanel refreshTick={dataTick} />
-                ) : page === 4 ? (
-                  <MusicPanel
-                    onLyricOpenChange={onLyricOpenChange}
-                    desktopLyricEnabled={desktopLyricEnabled}
-                  />
                 ) : (
                   <NotePanel onCount={setNoteCount} refreshTick={dataTick} />
                 )}
@@ -7515,19 +5511,9 @@ export default function App(): React.JSX.Element {
         ) : (
           <>
             {/* 收起态组件按「页面管理」（US-032 / 美化-02）的开关显隐、按 order 排列。
-                order 恒含全部 6 项（normalizeOrder 会补齐），关掉的只是不渲染，位置信息保留。
-                渲染实现抽到 renderStatusItem（美化-03），与展开态头部共用同一份。
-                播放音乐时整条换成歌词条（SPEC-collapsed-lyric-bar），没歌词就原样显示这些组件。 */}
-            <CollapsedStatusRow
-              enabled={collapsedLyricEnabled}
-              order={pagesCustom.order}
-              renderItem={renderStatusItem}
-              onLyricMode={onLyricMode}
-              petEnabled={pagesCustom.collapsed.pet}
-              petSkin={petSkin}
-              petMode={petMode}
-              mood={mood}
-            />
+                order 恒含全部 5 项（normalizeOrder 会补齐），关掉的只是不渲染，位置信息保留。
+                渲染实现抽到 renderStatusItem（美化-03），与展开态头部共用同一份。 */}
+            <CollapsedStatusRow order={pagesCustom.order} renderItem={renderStatusItem} />
 
           </>
         )}

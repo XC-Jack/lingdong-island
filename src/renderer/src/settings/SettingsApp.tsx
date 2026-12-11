@@ -4,7 +4,6 @@ import type {
   AvoidMode,
   BrowserChoice,
   ClockFormat,
-  NeteaseCdpMode,
   ScheduleRemindEvery,
   SettingsSection,
   ShortcutKey,
@@ -23,8 +22,6 @@ import PageManagerSection, {
   normalizePagesCustom,
   type PagesCustom
 } from './PageManagerSection'
-import DeskPetSection from './DeskPetSection'
-import SpaceSection from './SpaceSection'
 import ThemeSection from './ThemeSection'
 
 /**
@@ -81,31 +78,6 @@ const NAV: { key: SettingsSection; label: string; icon: () => ReactElement }[] =
       <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.3">
         <rect x="2" y="3" width="12" height="10" rx="1.6" />
         <path d="M6 3v10" strokeLinecap="round" />
-      </svg>
-    )
-  },
-  {
-    key: 'space',
-    label: '空间',
-    icon: () => (
-      <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.3">
-        <rect x="2" y="3.6" width="12" height="8.8" rx="1.8" />
-        <path d="M2 9.2h12" strokeLinecap="round" />
-        <circle cx="5" cy="11" r="0.8" fill="currentColor" stroke="none" />
-      </svg>
-    )
-  },
-  {
-    key: 'pet',
-    label: '桌宠',
-    icon: () => (
-      <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.3">
-        <path
-          d="M8 3.4c2.6 0 4.2 1.9 4.2 4.4 0 .5.1.9.2 1.4.4 1.7-.6 3.1-1.8 3.4-1.4.4-3.8.4-5.2 0-1.2-.3-2.2-1.7-1.8-3.4.1-.5.2-.9.2-1.4 0-2.5 1.6-4.4 4.2-4.4Z"
-          strokeLinejoin="round"
-        />
-        <circle cx="6.5" cy="7.6" r="1.05" fill="currentColor" stroke="none" />
-        <circle cx="9.5" cy="7.6" r="1.05" fill="currentColor" stroke="none" />
       </svg>
     )
   },
@@ -214,26 +186,6 @@ const AVOID_META: Record<AvoidMode, { label: string; desc: string }> = {
 }
 
 /**
- * 网易云后台控制三档（SPEC-netease-cdp-mode，用户 2026-11-18 要求「再加一个自动和半自动的」）。
- * 自动＝现状（发现端口缺失就重启）；半自动＝只保留音乐页的「点此开启」入口；关闭＝连入口也不显示。
- */
-const CDP_MODES: NeteaseCdpMode[] = ['auto', 'manual', 'off']
-const CDP_MODE_META: Record<NeteaseCdpMode, { label: string; desc: string }> = {
-  auto: {
-    label: '自动',
-    desc: '发现网易云没开后台控制端口时，自动重启它一次（约 4 秒），之后最小化也能拖进度。'
-  },
-  manual: {
-    label: '半自动',
-    desc: '不自动重启，只在音乐页显示「点此开启后台精确控制」入口，你点了才重启。'
-  },
-  off: {
-    label: '关闭',
-    desc: '不自动重启，也不显示入口；灵动岛不会碰网易云。'
-  }
-}
-
-/**
  * 时钟显示三档（SPEC-clock-date-format，用户 2026-11-18「时间显示里面可以显示日期月份，
  * 可以在设置里面选择挡位」）。顺序按用户要求：日期 → 星期 → 时间。
  */
@@ -284,23 +236,14 @@ export default function SettingsApp(): ReactElement {
   const [autoStart, setAutoStart] = useState<boolean | null>(null)
   // 全屏避让策略（SPEC-avoid-mode-and-latency）：默认与主进程一致 = maximized
   const [avoidMode, setAvoidMode] = useState<AvoidMode>('maximized')
-  // 用户点过就不再接受启动回填（与桌宠分区同一个防覆盖思路）
+  // 用户点过就不再接受启动回填
   const avoidDirty = useRef(false)
-  // 网易云后台控制档位（SPEC-netease-cdp-mode）：默认与主进程一致 = auto
-  const [cdpMode, setCdpMode] = useState<NeteaseCdpMode>('auto')
-  const cdpModeDirty = useRef(false)
   // 时钟显示档位（SPEC-clock-date-format）：默认与主进程一致 = time
   const [clockFormat, setClockFormat] = useState<ClockFormat>('time')
   const clockFormatDirty = useRef(false)
   // 日程重复提醒间隔（SPEC-schedule-repeat-remind）：默认与主进程一致 = 每 10 分钟
   const [remindEvery, setRemindEvery] = useState<ScheduleRemindEvery>(DEFAULT_SCHEDULE_REMIND_EVERY)
   const remindEveryDirty = useRef(false)
-  // 「词」第二下召唤桌面歌词（SPEC-desktop-lyric-setting）：默认开
-  const [desktopLyric, setDesktopLyric] = useState(true)
-  const desktopLyricDirty = useRef(false)
-  // 收起态歌词条（SPEC-collapsed-lyric-bar）：默认开
-  const [collapsedLyric, setCollapsedLyric] = useState(true)
-  const collapsedLyricDirty = useRef(false)
   // 通知总开关（SPEC-preview-feedback-2）：默认开；关掉后所有应用通知都不进岛
   const [notifyInIsland, setNotifyInIsland] = useState(true)
   const notifyInIslandDirty = useRef(false)
@@ -331,13 +274,10 @@ export default function SettingsApp(): ReactElement {
       .then((prefs) => {
         if (!alive) return
         if (!avoidDirty.current && prefs.avoidMode) setAvoidMode(prefs.avoidMode)
-        if (!cdpModeDirty.current) setCdpMode(prefs.neteaseCdpMode ?? 'auto')
         if (!clockFormatDirty.current) setClockFormat(prefs.clockFormat ?? 'time')
         if (!remindEveryDirty.current) {
           setRemindEvery(prefs.scheduleRemindEvery ?? DEFAULT_SCHEDULE_REMIND_EVERY)
         }
-        if (!desktopLyricDirty.current) setDesktopLyric(prefs.desktopLyricEnabled ?? true)
-        if (!collapsedLyricDirty.current) setCollapsedLyric(prefs.collapsedLyric ?? true)
         if (!notifyInIslandDirty.current) setNotifyInIsland(prefs.notifyInIsland !== false)
         if (!shortcutDirty.current) setShortcutMap(prefs.shortcuts ?? {})
         if (pagesCustomDirty.current) return
@@ -354,13 +294,10 @@ export default function SettingsApp(): ReactElement {
       const v = normalizePagesCustom(prefs.pagesCustom)
       if (v) setPagesCustom(v)
       if (!avoidDirty.current && prefs.avoidMode) setAvoidMode(prefs.avoidMode)
-      if (!cdpModeDirty.current) setCdpMode(prefs.neteaseCdpMode ?? 'auto')
       if (!clockFormatDirty.current) setClockFormat(prefs.clockFormat ?? 'time')
       if (!remindEveryDirty.current) {
         setRemindEvery(prefs.scheduleRemindEvery ?? DEFAULT_SCHEDULE_REMIND_EVERY)
       }
-      if (!desktopLyricDirty.current) setDesktopLyric(prefs.desktopLyricEnabled ?? true)
-      if (!collapsedLyricDirty.current) setCollapsedLyric(prefs.collapsedLyric ?? true)
       if (!notifyInIslandDirty.current) setNotifyInIsland(prefs.notifyInIsland !== false)
       if (!shortcutDirty.current) setShortcutMap(prefs.shortcuts ?? {})
     })
@@ -535,15 +472,6 @@ export default function SettingsApp(): ReactElement {
     })
   }
 
-  /** 网易云后台控制档位：立即生效 + 写主进程（主进程经 onPrefsWritten 热更新） */
-  const pickCdpMode = (m: NeteaseCdpMode): void => {
-    cdpModeDirty.current = true
-    setCdpMode(m)
-    window.island.prefsSet({ neteaseCdpMode: m }).catch(() => {
-      /* 写失败下次还是旧值，不打扰用户 */
-    })
-  }
-
   /** 时钟显示档位：立即生效 + 写主进程（岛经 prefs:changed 广播当场换格式） */
   const pickClockFormat = (f: ClockFormat): void => {
     clockFormatDirty.current = true
@@ -573,26 +501,6 @@ export default function SettingsApp(): ReactElement {
     window.setTimeout(() => {
       notifyInIslandDirty.current = false
     }, 400)
-  }
-
-  /** 「词」第二下召唤桌面歌词：乐观切换 + 写主进程（岛经 prefs:changed 当场生效） */
-  const toggleDesktopLyric = (): void => {
-    const next = !desktopLyric
-    desktopLyricDirty.current = true
-    setDesktopLyric(next)
-    window.island.prefsSet({ desktopLyricEnabled: next }).catch(() => {
-      /* 写失败下次还是旧值，不打扰用户 */
-    })
-  }
-
-  /** 收起态歌词条：乐观切换 + 写主进程（岛经 prefs:changed 当场生效） */
-  const toggleCollapsedLyric = (): void => {
-    const next = !collapsedLyric
-    collapsedLyricDirty.current = true
-    setCollapsedLyric(next)
-    window.island.prefsSet({ collapsedLyric: next }).catch(() => {
-      /* 写失败下次还是旧值，不打扰用户 */
-    })
   }
 
   /** 页面管理改动：立即生效 + 写主进程，不等「保存」 */
@@ -1069,56 +977,6 @@ export default function SettingsApp(): ReactElement {
                   </button>
                 ))}
               </div>
-              {/* 音乐与歌词合并为一张卡（SPEC-preview-feedback-3 用户反馈：分成三块太碎） */}
-              <div className="set-card">
-                <div className="pet-set-head">音乐</div>
-                {CDP_MODES.map((m) => (
-                  <button
-                    key={m}
-                    type="button"
-                    className={`pet-set-mode ${cdpMode === m ? 'on' : ''}`}
-                    data-cdp-mode={m}
-                    aria-pressed={cdpMode === m}
-                    onClick={() => pickCdpMode(m)}
-                  >
-                    <span className="pet-set-mode-text">
-                      <span className="pet-set-mode-name">{CDP_MODE_META[m].label}</span>
-                      <span className="pet-set-mode-desc">{CDP_MODE_META[m].desc}</span>
-                    </span>
-                    <span className="pet-set-radio" aria-hidden="true" />
-                  </button>
-                ))}
-                <Row
-                  label="点「词」第二下打开桌面歌词"
-                  hint="关掉后，「词」只在岛内开合歌词面板，不会去开网易云的桌面歌词。"
-                >
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={desktopLyric}
-                    aria-label="点词第二下打开桌面歌词"
-                    className={`set-switch ${desktopLyric ? 'on' : ''}`}
-                    onClick={toggleDesktopLyric}
-                  >
-                    <span className="set-knob" />
-                  </button>
-                </Row>
-                <Row
-                  label="收起胶囊显示歌词"
-                  hint="播放音乐时，收起态胶囊显示当前一句歌词（封面 + 歌词 + 节奏图标）。开启后会常驻音乐检测，约占 100 MB 内存；关掉则恢复按需启动。"
-                >
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={collapsedLyric}
-                    aria-label="收起胶囊显示歌词"
-                    className={`set-switch ${collapsedLyric ? 'on' : ''}`}
-                    onClick={toggleCollapsedLyric}
-                  >
-                    <span className="set-knob" />
-                  </button>
-                </Row>
-              </div>
             </section>
           ) : section === 'shortcuts' ? (
             <section className="set-page">
@@ -1191,13 +1049,6 @@ export default function SettingsApp(): ReactElement {
               <div className="set-card set-card-plain">
                 <PageManagerSection pagesCustom={pagesCustom} onChange={changePages} />
               </div>
-            </section>
-          ) : section === 'space' ? (
-            <SpaceSection />
-          ) : section === 'pet' ? (
-            <section className="set-page">
-              <h2 className="set-page-title">桌宠</h2>
-              <DeskPetSection />
             </section>
           ) : section === 'about' ? (
             <section className="set-page">
