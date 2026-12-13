@@ -278,42 +278,47 @@ export default function FocusSection(): ReactElement {
         ))}
 
         {reminders.length < MAX_REMINDERS ? (
-          <div className="focus-add">
-            {['起身活动', '护眼休息'].map((name) => (
+          <div className="set-row">
+            <div className="set-row-text">
+              <div className="set-label">添加提醒</div>
+              <div className="set-hint">
+                {draft.length > 0 && usedNames.has(draft) ? '已有同名提醒' : '选预设，或填一个名称'}
+              </div>
+            </div>
+            <div className="set-row-ctl focus-reminder-ctl focus-add-ctl">
+              {['起身活动', '护眼休息'].map((name) => (
+                <button
+                  key={name}
+                  type="button"
+                  className="focus-chip"
+                  data-reminder-preset={name}
+                  disabled={usedNames.has(name)}
+                  onClick={() => addReminder(name)}
+                >
+                  ＋ {name}
+                </button>
+              ))}
+              <input
+                className="focus-input"
+                value={draftName}
+                maxLength={20}
+                placeholder="自定义名称，例如 吃药"
+                data-reminder-name
+                onChange={(e) => setDraftName(e.target.value)}
+              />
               <button
-                key={name}
                 type="button"
-                className="focus-chip"
-                data-reminder-preset={name}
-                disabled={usedNames.has(name)}
-                onClick={() => addReminder(name)}
+                className="focus-btn"
+                data-reminder-add
+                disabled={!canAddDraft}
+                onClick={() => {
+                  addReminder(draft)
+                  setDraftName('')
+                }}
               >
-                ＋ {name}
+                添加
               </button>
-            ))}
-            <input
-              className="focus-input"
-              value={draftName}
-              maxLength={20}
-              placeholder="自定义名称，例如 吃药"
-              data-reminder-name
-              onChange={(e) => setDraftName(e.target.value)}
-            />
-            <button
-              type="button"
-              className="focus-btn"
-              data-reminder-add
-              disabled={!canAddDraft}
-              onClick={() => {
-                addReminder(draft)
-                setDraftName('')
-              }}
-            >
-              添加
-            </button>
-            {draft.length > 0 && usedNames.has(draft) ? (
-              <span className="focus-add-hint">已有同名提醒</span>
-            ) : null}
+            </div>
           </div>
         ) : (
           <div className="pet-set-tip">最多 {MAX_REMINDERS} 条；要换内容先移除一条。</div>

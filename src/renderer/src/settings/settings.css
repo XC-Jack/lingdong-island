@@ -1762,14 +1762,14 @@ div.pm-row[draggable='true'] {
   color: #f2f3f5;
   background: rgba(255, 255, 255, 0.08);
 }
-.focus-add {
-  display: flex;
-  align-items: center;
+/* 添加区与上面的行同构：左边标题、右边控件。
+   宽度钉成与「已完成 + 间隔 + 开关 + ×」那一列一致（约 261px），
+   放不下就换行；每行左对齐到同一列，输入框撑满剩余宽度，
+   右缘仍与开关列对齐（2026-12-13 用户反馈：添加位置要对齐）。 */
+.focus-add-ctl {
+  flex: 0 0 261px;
   flex-wrap: wrap;
-  gap: 8px;
-  padding-top: 12px;
-  margin-top: 4px;
-  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  justify-content: flex-start;
 }
 .focus-chip {
   padding: 5px 10px;
@@ -1790,7 +1790,9 @@ div.pm-row[draggable='true'] {
   cursor: default;
 }
 .focus-input {
-  width: 190px;
+  flex: 1 1 150px;
+  width: auto;
+  min-width: 0;
   max-width: 100%;
   padding: 5px 8px;
   border: 1px solid rgba(255, 255, 255, 0.1);
@@ -1803,8 +1805,4 @@ div.pm-row[draggable='true'] {
 .focus-input:focus {
   outline: none;
   border-color: rgba(125, 216, 125, 0.45);
-}
-.focus-add-hint {
-  font-size: 11.5px;
-  color: rgba(242, 243, 245, 0.45);
 }
