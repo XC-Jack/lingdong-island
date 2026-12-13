@@ -133,8 +133,12 @@ async function main() {
     // [3] 喝水：打开、改间隔、记一杯
     await s.evaluate("document.querySelector('[data-water-switch]').click()")
     await sleep(300)
-    await s.evaluate("document.querySelector('[data-water-interval=\"30\"]').click()")
-    await sleep(300)
+    // 间隔是步进器（‹ 60 分钟 ›）：点「‹」降到白名单最小值 30
+    for (let i = 0; i < 5; i++) {
+      if ((await focusState(c)).water.intervalMin === 30) break
+      await s.evaluate("document.querySelector('[data-interval-prev=\"water\"]')?.click()")
+      await sleep(200)
+    }
     // 杯数是当天累计的，不能断言「>=1」——隔离目录跨脚本复用，上一轮的杯子会掩盖本轮失败
     const beforeDrink = await focusState(c)
     await s.evaluate("document.querySelector('[data-water-drink]').click()")

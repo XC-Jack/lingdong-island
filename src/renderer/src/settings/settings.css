@@ -1707,16 +1707,91 @@ div.pm-row[draggable='true'] {
   cursor: default;
 }
 
-/* 其它提醒（SPEC-habit-reminders）：行间细分割、可换行，避免名称变长后挤爆卡片 */
-.focus-reminder + .focus-reminder {
-  border-top: 1px solid rgba(255, 255, 255, 0.06);
-}
+/* 定时提醒（SPEC-habit-reminders）：一行式布局，间隔用步进器，避免原生下拉框的白底弹出层 */
 .focus-reminder-ctl {
   flex-wrap: wrap;
   justify-content: flex-end;
 }
-.focus-select,
+.focus-interval {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 8px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.04);
+}
+.focus-interval-btn {
+  width: 22px;
+  height: 26px;
+  border: none;
+  background: transparent;
+  color: rgba(242, 243, 245, 0.7);
+  font-family: inherit;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+.focus-interval-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.08);
+  color: #f2f3f5;
+}
+.focus-interval-btn:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+.focus-interval-val {
+  min-width: 58px;
+  text-align: center;
+  font-size: 11.5px;
+  color: #f2f3f5;
+  font-variant-numeric: tabular-nums;
+}
+.focus-remove {
+  width: 26px;
+  height: 26px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: rgba(242, 243, 245, 0.45);
+  font-family: inherit;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+.focus-remove:hover {
+  color: #f2f3f5;
+  background: rgba(255, 255, 255, 0.08);
+}
+.focus-add {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 12px;
+  margin-top: 4px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+.focus-chip {
+  padding: 5px 10px;
+  border: 1px dashed rgba(255, 255, 255, 0.18);
+  border-radius: 8px;
+  font-family: inherit;
+  font-size: 11.5px;
+  color: rgba(242, 243, 245, 0.75);
+  background: transparent;
+  cursor: pointer;
+}
+.focus-chip:hover:not(:disabled) {
+  border-color: rgba(125, 216, 125, 0.45);
+  color: #b9ecb9;
+}
+.focus-chip:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
 .focus-input {
+  width: 190px;
+  max-width: 100%;
   padding: 5px 8px;
   border: 1px solid rgba(255, 255, 255, 0.1);
   border-radius: 8px;
@@ -1725,12 +1800,11 @@ div.pm-row[draggable='true'] {
   color: #f2f3f5;
   background: rgba(255, 255, 255, 0.055);
 }
-.focus-input {
-  width: 210px;
-  max-width: 100%;
-}
-.focus-select:focus,
 .focus-input:focus {
   outline: none;
   border-color: rgba(125, 216, 125, 0.45);
+}
+.focus-add-hint {
+  font-size: 11.5px;
+  color: rgba(242, 243, 245, 0.45);
 }

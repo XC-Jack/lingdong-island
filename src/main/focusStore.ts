@@ -452,9 +452,12 @@ export function setupFocusStore(opts?: { onTrayChange?: () => void }): void {
 
   ipcMain.handle('focus:reminder-add', (_e, name: unknown, interval: unknown) => {
     if (reminders.length >= MAX_REMINDERS) return getFocusState()
+    const label = normalizeName(name)
+    // 同名（含「喝水」）不允许重复加，避免列表里出现两条一模一样的提醒
+    if (label === '喝水' || reminders.some((r) => r.name === label)) return getFocusState()
     reminders.push({
       id: randomUUID(),
-      name: normalizeName(name),
+      name: label,
       intervalMin: normalizeInterval(interval),
       enabled: true,
       // 新增即开启，从此刻计时；否则第一次 tick 也会补上，这里写清楚更直观

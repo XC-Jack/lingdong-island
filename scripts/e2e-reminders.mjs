@@ -183,7 +183,26 @@ async function main() {
   assert(first.name === '起身活动' && first.intervalMin === 30 && first.enabled === true, 'A: 字段不对')
   assert(Math.abs(first.lastRemindedAt - Date.now()) < 10_000, 'A: 新增未从此刻计时')
   assert(st.water.cups === 5, 'A: 新增提醒影响了喝水杯数')
-  console.log('[A] 新增 + 旧数据兼容: ok')
+  // 同名不允许重复加（含「喝水」）
+  st = JSON.parse(
+    val(
+      await ctx.c.evaluate(
+        `window.island.focusReminderAdd('起身活动', 45).then(x=>JSON.stringify(x))`,
+        true
+      )
+    )
+  )
+  assert(st.reminders.length === 1, 'A: 同名提醒被重复添加')
+  st = JSON.parse(
+    val(
+      await ctx.c.evaluate(
+        `window.island.focusReminderAdd('喝水', 60).then(x=>JSON.stringify(x))`,
+        true
+      )
+    )
+  )
+  assert(st.reminders.length === 1, 'A: 与「喝水」同名的提醒被添加')
+  console.log('[A] 新增 + 旧数据兼容 + 同名去重: ok')
 
   await ctx.c.evaluate(`window.island.focusReminderAdd('护眼休息', 45)`, true)
   await ctx.c.evaluate(`window.island.focusReminderAdd('吃药', 60)`, true)

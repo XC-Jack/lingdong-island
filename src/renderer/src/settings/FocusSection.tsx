@@ -4,11 +4,12 @@ import type { FocusDuration, FocusReminder, FocusState, WaterInterval } from '..
 import { FOCUS_DURATIONS, MAX_REMINDERS, WATER_INTERVALS } from '../../../shared/types'
 
 /**
- * 设置窗口「专注·喝水」分区（SPEC-focus-water）。
+ * 设置窗口「专注·喝水」分区（SPEC-focus-water / SPEC-habit-reminders）。
  *
- * 计时与喝水提醒的真相都在主进程 `focusStore.ts`：这里只负责发命令和画状态。
+ * 计时与提醒的真相都在主进程 `focusStore.ts`：这里只负责发命令和画状态。
  * 主进程每秒推一次 `focus:changed`，所以倒计时能走秒；暂停时推的是冻结的剩余时间。
- * 不放在岛里是用户 2026-12-13 的选择：入口与状态在设置页 + 托盘菜单，岛布局不动。
+ * 2026-12-13 第二轮反馈后把「喝水」和「其它提醒」合成同一个「定时提醒」卡片：
+ * 两类提醒共用一行式布局与间隔步进器，避免两套控件观感不一致。
  */
 
 function fmt(ms: number): string {
@@ -16,6 +17,44 @@ function fmt(ms: number): string {
   const mm = String(Math.floor(total / 60)).padStart(2, '0')
   const ss = String(total % 60).padStart(2, '0')
   return `${mm}:${ss}`
+}
+
+/** 间隔步进器：在 30/45/60/90/120 里前后切换，不弹原生下拉框 */
+function IntervalPicker(props: {
+  value: WaterInterval
+  label: string
+  onChange: (v: WaterInterval) => void
+  nextData?: string
+  prevData?: string
+}): ReactElement {
+  const idx = WATER_INTERVALS.indexOf(props.value)
+  return (
+    <div className="focus-interval" role="group" aria-label={props.label}>
+      <button
+        type="button"
+        className="focus-interval-btn"
+        aria-label={`缩短${props.label}`}
+        data-interval-prev={props.prevData}
+        disabled={idx <= 0}
+        onClick={() => props.onChange(WATER_INTERVALS[Math.max(0, idx - 1)])}
+      >
+        ‹
+      </button>
+      <span className="focus-interval-val">{props.value} 分钟</span>
+      <button
+        type="button"
+        className="focus-interval-btn"
+        aria-label={`延长${props.label}`}
+        data-interval-next={props.nextData}
+        disabled={idx >= WATER_INTERVALS.length - 1}
+        onClick={() =>
+          props.onChange(WATER_INTERVALS[Math.min(WATER_INTERVALS.length - 1, idx + 1)])
+        }
+      >
+        ›
+      </button>
+    </div>
+  )
 }
 
 export default function FocusSection(): ReactElement {
@@ -63,14 +102,16 @@ export default function FocusSection(): ReactElement {
       .then(setState)
       .catch(() => {})
   }
-
   const addReminder = (name: string): void => {
     window.island
       .focusReminderAdd(name, 60)
       .then(setState)
       .catch(() => {})
   }
-  const updateReminder = (r: FocusReminder, patch: { enabled?: boolean; intervalMin?: WaterInterval }): void => {
+  const updateReminder = (
+    r: FocusReminder,
+    patch: { enabled?: boolean; intervalMin?: WaterInterval }
+  ): void => {
     window.island
       .focusReminderUpdate(r.id, patch)
       .then(setState)
@@ -94,6 +135,9 @@ export default function FocusSection(): ReactElement {
   const paused = session !== null && session.endsAt === null
   const water = state?.water ?? null
   const reminders = state?.reminders ?? []
+  const usedNames = new Set(['喝水', ...reminders.map((r) => r.name)])
+  const draft = draftName.trim()
+  const canAddDraft = draft.length > 0 && !usedNames.has(draft) && reminders.length < MAX_REMINDERS
 
   return (
     <div className="focus-set">
@@ -146,175 +190,131 @@ export default function FocusSection(): ReactElement {
         </div>
       </div>
 
-      {/* ---------- 喝水 ---------- */}
+      {/* ---------- 定时提醒：喝水 + 其它（SPEC-habit-reminders） ---------- */}
       <div className="set-card focus-card">
-        <div className="pet-set-head">喝水</div>
-        <div className="set-row">
-          <div className="set-row-text">
-            <div className="set-label">喝水提醒</div>
-            <div className="set-hint">默认关闭；打开后按间隔提醒，只在 08:00–22:00 弹。</div>
-          </div>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={water?.enabled === true}
-            aria-label="喝水提醒"
-            data-water-switch
-            className={`set-switch ${water?.enabled ? 'on' : ''}`}
-            disabled={!water}
-            onClick={() => water && setWater(!water.enabled, water.intervalMin)}
-          >
-            <span className="set-knob" />
-          </button>
+        <div className="pet-set-head">定时提醒</div>
+        <div className="set-hint">
+          只在 08:00–22:00 提醒；点通知等于「已完成」并重新计时，间隔可点两侧箭头调整。
         </div>
+
+        {/* 喝水固定项：保留杯数与「喝了一杯」，不参与删除 */}
         <div className="set-row">
           <div className="set-row-text">
-            <div className="set-label">提醒间隔</div>
-            <div className="set-hint">从上一次提醒或「喝了一杯」开始计时，不叠加。</div>
-          </div>
-          <div className="focus-opts" role="radiogroup" aria-label="喝水提醒间隔">
-            {WATER_INTERVALS.map((m) => (
-              <button
-                key={m}
-                type="button"
-                role="radio"
-                aria-checked={water?.intervalMin === m}
-                data-water-interval={m}
-                className={`focus-opt ${water?.intervalMin === m ? 'on' : ''}`}
-                disabled={!water}
-                onClick={() => water && setWater(water.enabled, m)}
-              >
-                {m} 分钟
-              </button>
-            ))}
-          </div>
-        </div>
-        <div className="set-row">
-          <div className="set-row-text">
-            <div className="set-label">
+            <div className="set-label">喝水</div>
+            <div className="set-hint">
               今天已喝 <span data-water-cups>{water?.cups ?? 0}</span> 杯
             </div>
-            <div className="set-hint">跨天自动归零；点一下记一杯，并把下次提醒重新计时。</div>
           </div>
-          <button type="button" className="focus-btn" data-water-drink onClick={drink} disabled={!water}>
-            喝了一杯
-          </button>
+          <div className="set-row-ctl focus-reminder-ctl">
+            <button type="button" className="focus-btn ghost" data-water-drink onClick={drink} disabled={!water}>
+              喝了一杯
+            </button>
+            <IntervalPicker
+              value={water?.intervalMin ?? 60}
+              label="喝水提醒间隔"
+              nextData="water"
+              prevData="water"
+              onChange={(m) => water && setWater(water.enabled, m)}
+            />
+            <button
+              type="button"
+              role="switch"
+              aria-checked={water?.enabled === true}
+              aria-label="喝水提醒"
+              data-water-switch
+              className={`set-switch ${water?.enabled ? 'on' : ''}`}
+              disabled={!water}
+              onClick={() => water && setWater(!water.enabled, water.intervalMin)}
+            >
+              <span className="set-knob" />
+            </button>
+          </div>
         </div>
-      </div>
 
-      {/* ---------- 其它提醒（SPEC-habit-reminders） ---------- */}
-      <div className="set-card focus-card">
-        <div className="pet-set-head">其它提醒</div>
-        <div className="set-hint">
-          最多 {MAX_REMINDERS} 条；只在 08:00–22:00 提醒，点通知等于「已完成」并重新计时。
-        </div>
         {reminders.map((r) => (
-          <div className="focus-reminder" key={r.id} data-reminder-id={r.id}>
-            <div className="set-row">
-              <div className="set-row-text">
-                <div className="set-label">{r.name}</div>
-                <div className="set-hint">{r.enabled ? `每 ${r.intervalMin} 分钟提醒` : '已关闭'}</div>
-              </div>
-              <div className="set-row-ctl focus-reminder-ctl">
-                <button
-                  type="button"
-                  className="focus-btn ghost"
-                  data-reminder-done
-                  onClick={() => doneReminder(r)}
-                >
-                  已完成
-                </button>
-                <select
-                  className="focus-select"
-                  value={r.intervalMin}
-                  aria-label={`${r.name}提醒间隔`}
-                  data-reminder-interval
-                  onChange={(e) =>
-                    updateReminder(r, { intervalMin: Number(e.target.value) as WaterInterval })
-                  }
-                >
-                  {WATER_INTERVALS.map((m) => (
-                    <option key={m} value={m}>
-                      {m} 分钟
-                    </option>
-                  ))}
-                </select>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={r.enabled}
-                  aria-label={`${r.name}提醒`}
-                  data-reminder-switch
-                  className={`set-switch ${r.enabled ? 'on' : ''}`}
-                  onClick={() => updateReminder(r, { enabled: !r.enabled })}
-                >
-                  <span className="set-knob" />
-                </button>
-                <button
-                  type="button"
-                  className="focus-btn ghost"
-                  data-reminder-remove
-                  onClick={() => removeReminder(r)}
-                >
-                  移除
-                </button>
-              </div>
+          <div className="set-row" key={r.id} data-reminder-id={r.id}>
+            <div className="set-row-text">
+              <div className="set-label">{r.name}</div>
+              <div className="set-hint">{r.enabled ? '启用中' : '已关闭'}</div>
+            </div>
+            <div className="set-row-ctl focus-reminder-ctl">
+              <button
+                type="button"
+                className="focus-btn ghost"
+                data-reminder-done
+                onClick={() => doneReminder(r)}
+              >
+                已完成
+              </button>
+              <IntervalPicker
+                value={r.intervalMin}
+                label={`${r.name}提醒间隔`}
+                nextData="reminder"
+                onChange={(m) => updateReminder(r, { intervalMin: m })}
+              />
+              <button
+                type="button"
+                role="switch"
+                aria-checked={r.enabled}
+                aria-label={`${r.name}提醒`}
+                data-reminder-switch
+                className={`set-switch ${r.enabled ? 'on' : ''}`}
+                onClick={() => updateReminder(r, { enabled: !r.enabled })}
+              >
+                <span className="set-knob" />
+              </button>
+              <button
+                type="button"
+                className="focus-remove"
+                aria-label={`移除${r.name}`}
+                title={`移除${r.name}`}
+                data-reminder-remove
+                onClick={() => removeReminder(r)}
+              >
+                ×
+              </button>
             </div>
           </div>
         ))}
+
         {reminders.length < MAX_REMINDERS ? (
-          <>
-            <div className="set-row">
-              <div className="set-row-text">
-                <div className="set-label">添加提醒</div>
-                <div className="set-hint">预设直接添加；新提醒默认开启、每 60 分钟，可再改间隔。</div>
-              </div>
-              <div className="set-row-ctl focus-reminder-ctl">
-                <button
-                  type="button"
-                  className="focus-btn"
-                  data-reminder-preset="起身活动"
-                  onClick={() => addReminder('起身活动')}
-                >
-                  起身活动
-                </button>
-                <button
-                  type="button"
-                  className="focus-btn"
-                  data-reminder-preset="护眼休息"
-                  onClick={() => addReminder('护眼休息')}
-                >
-                  护眼休息
-                </button>
-              </div>
-            </div>
-            <div className="set-row">
-              <div className="set-row-text">
-                <input
-                  className="focus-input"
-                  value={draftName}
-                  maxLength={20}
-                  placeholder="自定义名称，例如 吃药"
-                  data-reminder-name
-                  onChange={(e) => setDraftName(e.target.value)}
-                />
-              </div>
-              <div className="set-row-ctl">
-                <button
-                  type="button"
-                  className="focus-btn"
-                  data-reminder-add
-                  disabled={!draftName.trim()}
-                  onClick={() => {
-                    addReminder(draftName)
-                    setDraftName('')
-                  }}
-                >
-                  添加
-                </button>
-              </div>
-            </div>
-          </>
+          <div className="focus-add">
+            {['起身活动', '护眼休息'].map((name) => (
+              <button
+                key={name}
+                type="button"
+                className="focus-chip"
+                data-reminder-preset={name}
+                disabled={usedNames.has(name)}
+                onClick={() => addReminder(name)}
+              >
+                ＋ {name}
+              </button>
+            ))}
+            <input
+              className="focus-input"
+              value={draftName}
+              maxLength={20}
+              placeholder="自定义名称，例如 吃药"
+              data-reminder-name
+              onChange={(e) => setDraftName(e.target.value)}
+            />
+            <button
+              type="button"
+              className="focus-btn"
+              data-reminder-add
+              disabled={!canAddDraft}
+              onClick={() => {
+                addReminder(draft)
+                setDraftName('')
+              }}
+            >
+              添加
+            </button>
+            {draft.length > 0 && usedNames.has(draft) ? (
+              <span className="focus-add-hint">已有同名提醒</span>
+            ) : null}
+          </div>
         ) : (
           <div className="pet-set-tip">最多 {MAX_REMINDERS} 条；要换内容先移除一条。</div>
         )}
