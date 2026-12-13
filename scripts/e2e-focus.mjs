@@ -114,11 +114,11 @@ async function main() {
 
     await s.evaluate("document.querySelector('[data-focus-resume]').click()")
     await sleep(600)
-    const resumed = await focusState(c, 'window.island.focusGetState()')
+    const resumed = await focusState(c)
     if (!resumed.session || resumed.session.endsAt === null) throw new Error('继续后没有恢复 endsAt')
     // 继续后必须真的接着递减，不能只证明 endsAt 被恢复了
     await sleep(1500)
-    const resumedLater = await focusState(c, 'window.island.focusGetState()')
+    const resumedLater = await focusState(c)
     if (!(resumedLater.remainingMs < resumed.remainingMs)) {
       throw new Error(`继续后剩余时间没有递减：${resumed.remainingMs} → ${resumedLater.remainingMs}`)
     }
@@ -126,7 +126,7 @@ async function main() {
 
     await s.evaluate("document.querySelector('[data-focus-cancel]').click()")
     await waitForOn(s, "!!document.querySelector('[data-focus-start=\"45\"]')", '放弃后回到开始态')
-    const cancelled = await focusState(c, 'window.island.focusGetState()')
+    const cancelled = await focusState(c)
     if (cancelled.session !== null) throw new Error('放弃后会话还在')
     console.log('[5] 放弃: ok')
 
@@ -136,10 +136,10 @@ async function main() {
     await s.evaluate("document.querySelector('[data-water-interval=\"30\"]').click()")
     await sleep(300)
     // 杯数是当天累计的，不能断言「>=1」——隔离目录跨脚本复用，上一轮的杯子会掩盖本轮失败
-    const beforeDrink = await focusState(c, 'window.island.focusGetState()')
+    const beforeDrink = await focusState(c)
     await s.evaluate("document.querySelector('[data-water-drink]').click()")
     await sleep(400)
-    const water = await focusState(c, 'window.island.focusGetState()')
+    const water = await focusState(c)
     const cups = val(await s.evaluate("document.querySelector('[data-water-cups]').textContent"))
     const expectedCups = Math.min(99, beforeDrink.water.cups + 1)
     console.log('[6] 喝水:', JSON.stringify({ enabled: water.water.enabled, interval: water.water.intervalMin, before: beforeDrink.water.cups, cups }))

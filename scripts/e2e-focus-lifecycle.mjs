@@ -252,7 +252,8 @@ async function main() {
     session: {
       durationMin: 25,
       startedAt: nowG,
-      endsAt: nowG + 3500,
+      // 10 秒：冷启动超过结束时间会被 load() 当过期会话清掉，窗口太短会让 G 随机失败
+      endsAt: nowG + 10_000,
       remainingMs: null
     },
     water: baseWater()
