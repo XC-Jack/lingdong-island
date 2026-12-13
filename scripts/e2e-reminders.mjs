@@ -1,6 +1,7 @@
 // 其它定时提醒 e2e（SPEC-habit-reminders）：CDP + 隔离数据目录
 // 覆盖：新增/上限 3 条/改间隔/重置/移除、喝水不受影响、
-//       窗内到点推进、窗外不推进、关到开重新计时、旧数据兼容。
+//       窗内到点推进、窗外不推进、关到开重新计时、旧数据兼容、
+//       喝水移除/加回（杯数保留、加回从此刻计时）。
 // 真实通知点击无法脚本化（Notification 点击事件不在 DOM 里），只验证同一个 reset 路径。
 import { spawn, USER_DATA } from './isolate-userdata.mjs'
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -169,6 +170,7 @@ async function main() {
   let st = await stateOf(ctx.c)
   assert(Array.isArray(st.reminders) && st.reminders.length === 0, 'A: 空提醒应为数组')
   assert(st.water.cups === 5, 'A: 旧喝水杯数丢失')
+  assert(st.water.present === true, 'A: 旧数据缺 present 时应按仍在列表里')
 
   st = JSON.parse(
     val(
@@ -298,8 +300,38 @@ async function main() {
     st.reminders[0].lastRemindedAt > Date.now() - 10_000,
     'H: 从关到开没有重新计时'
   )
-  await stop(ctx)
   console.log('[H] 关到开重新计时: ok')
+
+  // I. 喝水可移除：只隐藏这一行，杯数与其它提醒保留
+  st = JSON.parse(
+    val(
+      await ctx.c.evaluate(
+        `window.island.focusWaterSetPresent(false).then(x=>JSON.stringify(x))`,
+        true
+      )
+    )
+  )
+  assert(st.water.present === false && st.water.enabled === false, 'I: 移除喝水失败')
+  assert(st.water.cups === 5, 'I: 移除喝水丢了杯数')
+  assert(st.reminders.length === 1, 'I: 移除喝水影响了其它提醒')
+  assert(readFocus().water.present === false, 'I: present 没写回文件')
+  console.log('[I] 移除喝水保留杯数: ok')
+
+  // J. 从添加区加回：默认开启并从此刻计时，杯数还在
+  st = JSON.parse(
+    val(
+      await ctx.c.evaluate(
+        `window.island.focusWaterSetPresent(true).then(x=>JSON.stringify(x))`,
+        true
+      )
+    )
+  )
+  assert(st.water.present === true && st.water.enabled === true, 'J: 加回喝水失败')
+  assert(st.water.cups === 5, 'J: 加回喝水丢了杯数')
+  assert(Math.abs(st.water.lastRemindedAt - Date.now()) < 10_000, 'J: 加回没有从此刻计时')
+  assert(readFocus().water.present === true, 'J: 加回状态没写回文件')
+  await stop(ctx)
+  console.log('[J] 加回喝水并从此刻计时: ok')
 
   console.log('e2e-reminders PASS')
 }

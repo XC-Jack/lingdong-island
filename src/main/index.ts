@@ -232,7 +232,7 @@ function buildAppMenu(): Menu {
     { label: quickCaptureMenuLabel(), click: () => quickCapture() },
     // 专注与喝水（SPEC-focus-water）：状态 + 直接操作（子菜单见 focusMenuItems）
     ...focusMenuItems(),
-    ...(focus.water.enabled
+    ...(focus.water.present && focus.water.enabled
       ? [{ label: `今天喝水 ${focus.water.cups} 杯`, click: () => openSettings('focus') }]
       : []),
     { type: 'separator' },

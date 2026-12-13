@@ -614,6 +614,12 @@ export interface FocusSession {
 }
 
 export interface FocusWaterState {
+  /**
+   * 喝水这一行是否在列表里（SPEC-habit-reminders 2026-12-13 修订：喝水与其它提醒
+   * 同构，可移除、可从添加区加回；移除只隐藏这一行，杯数与会话数据都保留）。
+   * 旧数据没有这个字段时按 true 处理。
+   */
+  present: boolean
   enabled: boolean
   intervalMin: WaterInterval
   /** 今天已喝杯数（跨天由主进程归零） */

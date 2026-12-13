@@ -55,6 +55,7 @@ function dayKey(d = new Date()): string {
 
 function defaultWater(): FocusWaterState {
   return {
+    present: true,
     enabled: false,
     intervalMin: DEFAULT_WATER_INTERVAL,
     cups: 0,
@@ -87,6 +88,8 @@ function normalizeWater(raw: unknown): FocusWaterState {
     : 0
   const sameDay = src.day === today
   return {
+    // 旧数据没有 present 字段：默认仍在列表里
+    present: src.present !== false,
     enabled: src.enabled === true,
     intervalMin: normalizeInterval(src.intervalMin),
     cups: sameDay ? cups : 0,
@@ -273,7 +276,7 @@ function currentHour(): number {
 
 /** 喝水到点检查：只在 08:00–22:00 提醒，上次提醒/喝一杯之后重新计时 */
 function checkWater(): void {
-  if (!water.enabled) return
+  if (!water.present || !water.enabled) return
   const hour = currentHour()
   if (hour < 8 || hour >= 22) return
   if (water.lastRemindedAt === null) {
@@ -428,6 +431,7 @@ export function setupFocusStore(opts?: { onTrayChange?: () => void }): void {
 
   ipcMain.handle('focus:drink', () => {
     ensureDay()
+    if (!water.present) return getFocusState()
     water.cups = Math.min(99, water.cups + 1)
     water.lastRemindedAt = Date.now()
     save()
@@ -444,6 +448,25 @@ export function setupFocusStore(opts?: { onTrayChange?: () => void }): void {
       // 每次重新打开都从此刻计时：否则关了一上午再打开，会按旧的 lastRemindedAt
       // 立刻弹一条（独立验收提出的待确认行为，2026-12-13 定为从打开时刻重新算）
       water.lastRemindedAt = Date.now()
+    }
+    save()
+    emit(true)
+    return getFocusState()
+  })
+
+  // 喝水行的移除 / 加回（2026-12-13 用户要求：喝水与其它提醒同构，末尾也要有 ×）。
+  // 只改 present，不动杯子数；加回时默认开启并从此刻计时。
+  ipcMain.handle('focus:water-set-present', (_e, present: unknown) => {
+    ensureDay()
+    const want = present === true
+    if (want && !water.present) {
+      water.present = true
+      water.enabled = true
+      water.lastRemindedAt = Date.now()
+      water.day = dayKey()
+    } else if (!want && water.present) {
+      water.present = false
+      water.enabled = false
     }
     save()
     emit(true)

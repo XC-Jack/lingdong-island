@@ -403,6 +403,10 @@ const api = {
   focusSetWater(enabled: boolean, interval: WaterInterval): Promise<FocusState> {
     return ipcRenderer.invoke('focus:set-water', enabled, interval)
   },
+  /** 喝水行是否在列表里：false = 移除（保留杯数），true = 加回（默认开启并重新计时） */
+  focusWaterSetPresent(present: boolean): Promise<FocusState> {
+    return ipcRenderer.invoke('focus:water-set-present', present)
+  },
   /** 其它定时提醒（SPEC-habit-reminders）：增 / 改 / 删 / 标记完成，返回最新状态 */
   focusReminderAdd(name: string, interval: WaterInterval): Promise<FocusState> {
     return ipcRenderer.invoke('focus:reminder-add', name, interval)
