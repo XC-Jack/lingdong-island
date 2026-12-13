@@ -1,6 +1,7 @@
 // 专注·喝水 e2e（SPEC-focus-water）：CDP 驱动真实窗口 + 主进程 IPC
 // 覆盖：设置分区渲染、开始/暂停/继续/放弃、喝水开关/间隔/记一杯、重启前状态落盘在内存里一致
-import { spawn } from './isolate-userdata.mjs'
+import { spawn, USER_DATA } from './isolate-userdata.mjs'
+import { rmSync } from 'node:fs'
 import { join } from 'node:path'
 
 const ROOT = join(import.meta.dirname, '..')
@@ -29,6 +30,9 @@ const focusState = async (c) =>
   JSON.parse(val(await c.evaluate('window.island.focusGetState().then(x=>JSON.stringify(x))', true)))
 
 async function main() {
+  // 隔离目录跨脚本复用：先清掉 focus.json，杯数与会话都从干净状态开始（否则 99 杯用例
+  // 会让下一轮的「记一杯 +1」断言失败）
+  rmSync(join(USER_DATA, 'focus.json'), { force: true })
   const exe = join(ROOT, 'node_modules', 'electron', 'dist', 'electron.exe')
   const env = {
     ...process.env,
@@ -110,11 +114,11 @@ async function main() {
 
     await s.evaluate("document.querySelector('[data-focus-resume]').click()")
     await sleep(600)
-    const resumed = await focusState(c, 'window.island.focusGetState()')
+    const resumed = await focusState(c)
     if (!resumed.session || resumed.session.endsAt === null) throw new Error('继续后没有恢复 endsAt')
     // 继续后必须真的接着递减，不能只证明 endsAt 被恢复了
     await sleep(1500)
-    const resumedLater = await focusState(c, 'window.island.focusGetState()')
+    const resumedLater = await focusState(c)
     if (!(resumedLater.remainingMs < resumed.remainingMs)) {
       throw new Error(`继续后剩余时间没有递减：${resumed.remainingMs} → ${resumedLater.remainingMs}`)
     }
@@ -122,7 +126,7 @@ async function main() {
 
     await s.evaluate("document.querySelector('[data-focus-cancel]').click()")
     await waitForOn(s, "!!document.querySelector('[data-focus-start=\"45\"]')", '放弃后回到开始态')
-    const cancelled = await focusState(c, 'window.island.focusGetState()')
+    const cancelled = await focusState(c)
     if (cancelled.session !== null) throw new Error('放弃后会话还在')
     console.log('[5] 放弃: ok')
 
@@ -132,10 +136,10 @@ async function main() {
     await s.evaluate("document.querySelector('[data-water-interval=\"30\"]').click()")
     await sleep(300)
     // 杯数是当天累计的，不能断言「>=1」——隔离目录跨脚本复用，上一轮的杯子会掩盖本轮失败
-    const beforeDrink = await focusState(c, 'window.island.focusGetState()')
+    const beforeDrink = await focusState(c)
     await s.evaluate("document.querySelector('[data-water-drink]').click()")
     await sleep(400)
-    const water = await focusState(c, 'window.island.focusGetState()')
+    const water = await focusState(c)
     const cups = val(await s.evaluate("document.querySelector('[data-water-cups]').textContent"))
     const expectedCups = Math.min(99, beforeDrink.water.cups + 1)
     console.log('[6] 喝水:', JSON.stringify({ enabled: water.water.enabled, interval: water.water.intervalMin, before: beforeDrink.water.cups, cups }))
@@ -143,6 +147,18 @@ async function main() {
     if (water.water.cups !== expectedCups || Number(cups) !== expectedCups) {
       throw new Error(`记一杯没有 +1：${beforeDrink.water.cups} → ${water.water.cups}，界面 ${cups}`)
     }
+
+    // [7] 杯数上限 99：继续记到上限后不再增加
+    const capped = JSON.parse(
+      val(await c.evaluate(`(async()=>{
+        for (let i = 0; i < 120; i++) await window.island.focusDrink()
+        const atCap = (await window.island.focusGetState()).water.cups
+        const again = (await window.island.focusDrink()).water.cups
+        return JSON.stringify({ atCap, again })
+      })()`, true))
+    )
+    console.log('[7] 99 杯上限:', JSON.stringify(capped))
+    if (capped.atCap !== 99 || capped.again !== 99) throw new Error(`杯数上限不对：${JSON.stringify(capped)}`)
 
     // 收尾：关掉提醒，避免隔离目录里留下开启状态影响下次
     await c.evaluate("window.island.focusSetWater(false, 60)")

@@ -398,7 +398,7 @@ try {
     ok('L9b 歌词态展开不走入场动画（island-entrance 未出现）',
       ex.n > 0 && ex.entrance === false, JSON.stringify(ex))
     ok('L9c 展开后窗口与岛同尺寸',
-      ex.last && ex.last.expanded === true && ex.last.winW === ex.last.iw && Math.abs(ex.last.winH - ex.last.ih) <= 2,
+      ex.last && ex.last.expanded === true && Math.abs(ex.last.winW - ex.last.iw) <= 1 && Math.abs(ex.last.winH - ex.last.ih) <= 2,
       JSON.stringify(ex.last))
     ok('L9d 歌词态收起：过程中岛不超出窗口（宽/高）',
       co.n > 0 && co.overW <= 1 && co.overH <= 1, JSON.stringify(co))

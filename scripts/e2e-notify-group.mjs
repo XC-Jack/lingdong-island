@@ -160,9 +160,14 @@ try {
     const fb = sec.querySelector(':scope > .notify-body .notify-icon-fallback')
     return { found: true, hasImg: !!img, hasFb: !!fb, nw: img ? img.naturalWidth : 0, src: img ? (img.getAttribute('src') || '') : '' }
   })()`)
-  ok('G11 Windows安全中心通知显示真图标(非占位方块/非紫字)',
-    g11.found && g11.hasImg && !g11.hasFb && g11.nw > 0 && g11.src.startsWith('ldapp:'),
-    g11.found ? `img=${g11.hasImg} 占位=${g11.hasFb} naturalWidth=${g11.nw} src=${g11.src.split(':')[0]}` : '(库里暂无该通知，跳过判定)')
+  // 系统库里没有这条通知时无法判定，按跳过处理，不计失败（2026-12-13：本机安全中心暂无该通知）
+  if (!g11.found) {
+    console.log('  - G11 跳过：库里暂无 Windows 安全中心「启用病毒防护」通知')
+  } else {
+    ok('G11 Windows安全中心通知显示真图标(非占位方块/非紫字)',
+      g11.hasImg && !g11.hasFb && g11.nw > 0 && g11.src.startsWith('ldapp:'),
+      `img=${g11.hasImg} 占位=${g11.hasFb} naturalWidth=${g11.nw} src=${g11.src.split(':')[0]}`)
+  }
 
   // G8 展开状态保留：重拉后展开的组仍展开（leaf > 0）
   await cdpEval(`window.island.notifyRefresh().then(()=>true)`)

@@ -62,7 +62,8 @@ async function boot() {
   delete env.ELECTRON_RUN_AS_NODE
   child = spawn(exe, ['.', `--remote-debugging-port=${CDP_PORT}`], { cwd: ROOT, env, stdio: 'ignore' })
   const wsUrl = await connect()
-  await sleep(1200)
+  // 3 秒：CDP 能连上时渲染层往往还没拿到第一次 status 快照，1.2 秒会读到 has:false（2026-12-13 实测）
+  await sleep(3000)
   return wsUrl
 }
 async function stop() {
