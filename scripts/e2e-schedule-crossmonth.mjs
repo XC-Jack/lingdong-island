@@ -25,7 +25,11 @@ if (hadSched) copyFileSync(SCHED, BAK)
 
 const now = new Date()
 const y = now.getFullYear(), m = now.getMonth() // 0-based
-const mk = (yy, mm, dd) => `${yy}-${String(mm + 1).padStart(2, '0')}-${String(dd).padStart(2, '0')}`
+// 用 Date 构造再取本地年月日：12 月算下月时 mm=12 会溢出，直接拼字符串会得到 2026-13-10（2026-12-13 实测）
+const mk = (yy, mm, dd) => {
+  const d = new Date(yy, mm, dd)
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
 const prevMonth = mk(y, m - 1, 15)
 const nextMonth = mk(y, m + 1, 10)
 const today = mk(y, m, now.getDate())

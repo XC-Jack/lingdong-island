@@ -223,8 +223,10 @@ try {
           eyes:document.querySelectorAll('.pet-eye').length,
           paths:e.querySelectorAll('path').length})})()`
     ))
+    // 125% 缩放下 path 皮肤高度会多出 0.5px 级别的小数，按 1px 容差判定「不动布局」
+    const [capW, capH] = (capsuleBox ?? '').split('x').map(Number)
     ok('D5a 换肤后 .collapsed-pet 的占位与胶囊皮肤完全一致（换脸不动布局）',
-      geo.w === capsuleBox?.split('x')[0] && geo.h === capsuleBox?.split('x')[1],
+      Math.abs(Number(geo.w) - capW) <= 1 && Math.abs(Number(geo.h) - capH) <= 1,
       `胶囊 ${capsuleBox} → 黄豆 ${geo.w}x${geo.h}`)
     ok('D5b 换肤后 .pet-eye 恰好 2 个（眨眼动画与 e2e-m2 都依赖这个数）',
       geo.eyes === 2, `实际 ${JSON.stringify(geo)}`)

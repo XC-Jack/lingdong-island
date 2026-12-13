@@ -78,9 +78,9 @@ async function settle(wsUrl, expression, ms = 400) {
   return cdp(wsUrl, expression)
 }
 
-/** 通过真实鼠标事件路径收起：派发原生 mouseout 触发 React 的 onMouseLeave（合成 mouseleave 无效，实测踩坑） */
+/** 收起：SPEC-island-stay-expanded 起展开态鼠标移开不再收起，改为发 Esc（与岛内真实快捷键同一路径） */
 async function collapse(wsUrl) {
-  await cdp(wsUrl, `document.querySelector('.island').dispatchEvent(new MouseEvent('mouseout', {bubbles:true})); 1`)
+  await cdp(wsUrl, `window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); 1`)
   await sleep(AUTO_COLLAPSE_MS + 250)
 }
 

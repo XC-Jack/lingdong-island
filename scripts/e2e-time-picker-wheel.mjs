@@ -133,7 +133,8 @@ const main = async () => {
 
     // —— W1 时列一格 24px ——
     const w1 = await wheel(0, 100)
-    assert(w1.top === 24, 'W1 一次滚轮应走 24px，实际 ' + w1.top)
+    // 125% 缩放下 scrollTop 会取整到 24.53 之类的值，按 1px 容差判定
+    assert(Math.abs(w1.top - 24) < 1, 'W1 一次滚轮应走 24px，实际 ' + w1.top)
     assert(w1.canceled === true, 'W1 滚轮应被接管（preventDefault）')
     const w1b = await cdp(
       wsUrl,
@@ -143,7 +144,8 @@ const main = async () => {
         return col.scrollTop
       })()`
     )
-    assert(w1b === 48, 'W1 第二次滚轮应到 48px，实际 ' + w1b)
+    // 第二次只验证「又走了一格」：累计值会被 0.53px 的取整误差叠成 49.07，直接比增量更稳
+    assert(Math.abs(w1b - w1.top - 24) < 1, 'W1 第二次滚轮应再走 24px，实际 ' + (w1b - w1.top))
     console.log('[1] W1 通过：时列一格 = 24px')
 
     // —— W2 连续滚到 10 并点中 ——
@@ -168,7 +170,7 @@ const main = async () => {
 
     // —— W3 分列一格 24px ——
     const w3 = await wheel(1, 100)
-    assert(w3.top === 24, 'W3 分列一次滚轮应走 24px，实际 ' + w3.top)
+    assert(Math.abs(w3.top - 24) < 1, 'W3 分列一次滚轮应走 24px，实际 ' + w3.top)
     console.log('[3] W3 通过：分列一格 = 24px')
 
     // —— W4 顶部/底部不越界 ——
