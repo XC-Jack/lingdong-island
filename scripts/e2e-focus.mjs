@@ -112,7 +112,13 @@ async function main() {
     await sleep(600)
     const resumed = await focusState(c, 'window.island.focusGetState()')
     if (!resumed.session || resumed.session.endsAt === null) throw new Error('继续后没有恢复 endsAt')
-    console.log('[4] 继续:', JSON.stringify({ left: resumed.remainingMs }))
+    // 继续后必须真的接着递减，不能只证明 endsAt 被恢复了
+    await sleep(1500)
+    const resumedLater = await focusState(c, 'window.island.focusGetState()')
+    if (!(resumedLater.remainingMs < resumed.remainingMs)) {
+      throw new Error(`继续后剩余时间没有递减：${resumed.remainingMs} → ${resumedLater.remainingMs}`)
+    }
+    console.log('[4] 继续:', JSON.stringify({ left: resumed.remainingMs, later: resumedLater.remainingMs }))
 
     await s.evaluate("document.querySelector('[data-focus-cancel]').click()")
     await waitForOn(s, "!!document.querySelector('[data-focus-start=\"45\"]')", '放弃后回到开始态')
@@ -125,12 +131,18 @@ async function main() {
     await sleep(300)
     await s.evaluate("document.querySelector('[data-water-interval=\"30\"]').click()")
     await sleep(300)
+    // 杯数是当天累计的，不能断言「>=1」——隔离目录跨脚本复用，上一轮的杯子会掩盖本轮失败
+    const beforeDrink = await focusState(c, 'window.island.focusGetState()')
     await s.evaluate("document.querySelector('[data-water-drink]').click()")
     await sleep(400)
     const water = await focusState(c, 'window.island.focusGetState()')
     const cups = val(await s.evaluate("document.querySelector('[data-water-cups]').textContent"))
-    console.log('[6] 喝水:', JSON.stringify({ enabled: water.water.enabled, interval: water.water.intervalMin, cups }))
-    if (!water.water.enabled || water.water.intervalMin !== 30 || Number(cups) < 1) throw new Error('喝水状态不对')
+    const expectedCups = Math.min(99, beforeDrink.water.cups + 1)
+    console.log('[6] 喝水:', JSON.stringify({ enabled: water.water.enabled, interval: water.water.intervalMin, before: beforeDrink.water.cups, cups }))
+    if (!water.water.enabled || water.water.intervalMin !== 30) throw new Error('喝水开关/间隔不对')
+    if (water.water.cups !== expectedCups || Number(cups) !== expectedCups) {
+      throw new Error(`记一杯没有 +1：${beforeDrink.water.cups} → ${water.water.cups}，界面 ${cups}`)
+    }
 
     // 收尾：关掉提醒，避免隔离目录里留下开启状态影响下次
     await c.evaluate("window.island.focusSetWater(false, 60)")
