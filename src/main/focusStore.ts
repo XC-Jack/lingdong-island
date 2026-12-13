@@ -38,6 +38,8 @@ let timer: ReturnType<typeof setInterval> | null = null
 let onTrayChange: (() => void) | null = null
 /** 上一次通过托盘可见的剩余分钟，用来判断要不要刷新 */
 let lastTrayMinute = -1
+/** 运行中按 5 秒粒度刷新托盘，避免菜单标签里的秒数落后一整分钟 */
+let lastTraySecondBucket = -1
 /** 上次广播给渲染层的秒数，避免同一秒重复发 */
 let lastEmitedSecond = -1
 
@@ -121,6 +123,8 @@ function load(): void {
     const raw = JSON.parse(readFileSync(filePath(), 'utf8')) as Partial<FocusFile>
     session = normalizeSession(raw.session)
     water = normalizeWater(raw.water)
+    // 归一化会清掉过期会话、跨天杯数；立刻写回，文件里不再留着已被逻辑丢弃的旧状态
+    save()
   } catch {
     session = null
     water = defaultWater()
@@ -157,9 +161,16 @@ function emit(force = false): void {
   for (const win of BrowserWindow.getAllWindows()) {
     if (!win.isDestroyed()) win.webContents.send('focus:changed', state)
   }
-  const minute = session ? Math.ceil(remainingNow() / 60_000) : -1
-  if (minute !== lastTrayMinute) {
+  const left = session ? remainingNow() : 0
+  const minute = session ? Math.ceil(left / 60_000) : -1
+  const bucket = session && session.endsAt !== null ? Math.floor(left / 5000) : -1
+  // force=true（开始/暂停/继续/放弃/结束/喝水变化）必须无条件刷新：
+  // 旧实现只比较分钟数，而无会话时 minute 恰好和初始值 -1 相同，于是放弃或自然结束后
+  // 托盘一直停留在「专注中/已暂停」的旧快照上，喝水行也不会出现（独立验收发现）。
+  // 运行中还按 5 秒粒度刷新一次，mm:ss 不会最多旧 59 秒；暂停时剩余时间冻结，不必刷。
+  if (force || minute !== lastTrayMinute || bucket !== lastTraySecondBucket) {
     lastTrayMinute = minute
+    lastTraySecondBucket = bucket
     onTrayChange?.()
   }
 }
