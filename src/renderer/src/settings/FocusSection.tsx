@@ -19,6 +19,24 @@ function fmt(ms: number): string {
   return `${mm}:${ss}`
 }
 
+/**
+ * 提醒行副标题：把「点已完成 / 点通知」的效果显性化。
+ * 之前只显示「启用中」，重置计时后界面毫无变化，用户以为按钮没反应（2026-12-13 反馈）。
+ */
+function reminderHint(r: FocusReminder, now: number): string {
+  if (!r.enabled) return '已关闭'
+  if (r.lastRemindedAt === null) return '等待计时'
+  // now 每 5 秒才刷新一次，刚点完「已完成」时 now 可能比 lastRemindedAt 旧几秒，
+  // 不夹一下会显示「约 91 分钟」这种超过间隔的怪数字
+  const left = Math.min(
+    r.intervalMin * 60_000,
+    r.lastRemindedAt + r.intervalMin * 60_000 - now
+  )
+  if (left > 0) return `距下次约 ${Math.ceil(left / 60_000)} 分钟`
+  const hour = new Date(now).getHours()
+  return hour >= 8 && hour < 22 ? '即将提醒' : '08:00 后提醒'
+}
+
 /** 间隔步进器：在 30/45/60/90/120 里前后切换，不弹原生下拉框 */
 function IntervalPicker(props: {
   value: WaterInterval
@@ -60,6 +78,19 @@ function IntervalPicker(props: {
 export default function FocusSection(): ReactElement {
   const [state, setState] = useState<FocusState | null>(null)
   const [draftName, setDraftName] = useState('')
+  // 点「已完成」后短暂显示确认文案：即使离上次提醒不到一分钟，也让点击有明确反馈
+  const [doneFlashId, setDoneFlashId] = useState<string | null>(null)
+  // 设置页打开期间让「距下次约 X 分钟」跟着走：主进程不按秒推提醒状态
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    if (!doneFlashId) return
+    const t = setTimeout(() => setDoneFlashId(null), 1600)
+    return () => clearTimeout(t)
+  }, [doneFlashId])
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 5000)
+    return () => clearInterval(t)
+  }, [])
 
   useEffect(() => {
     let alive = true
@@ -134,6 +165,7 @@ export default function FocusSection(): ReactElement {
       .focusReminderReset(r.id)
       .then(setState)
       .catch(() => {})
+    setDoneFlashId(r.id)
   }
 
   const session = state?.session ?? null
@@ -263,7 +295,9 @@ export default function FocusSection(): ReactElement {
           <div className="set-row" key={r.id} data-reminder-id={r.id}>
             <div className="set-row-text">
               <div className="set-label">{r.name}</div>
-              <div className="set-hint">{r.enabled ? '启用中' : '已关闭'}</div>
+              <div className="set-hint" data-reminder-hint>
+                {doneFlashId === r.id ? '已重新计时' : reminderHint(r, now)}
+              </div>
             </div>
             <div className="set-row-ctl focus-reminder-ctl">
               <button
