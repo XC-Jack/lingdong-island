@@ -24,6 +24,7 @@ import PageManagerSection, {
   type PagesCustom
 } from './PageManagerSection'
 import DeskPetSection from './DeskPetSection'
+import FocusSection from './FocusSection'
 import SpaceSection from './SpaceSection'
 import ThemeSection from './ThemeSection'
 
@@ -1252,9 +1253,7 @@ export default function SettingsApp(): ReactElement {
           ) : (
             <section className="set-page">
               <h2 className="set-page-title">专注·喝水</h2>
-              <div className="set-card">
-                <div className="set-placeholder">这一项还没开始做，以后放专注计时和喝水提醒。</div>
-              </div>
+              <FocusSection />
             </section>
           )}
         </main>

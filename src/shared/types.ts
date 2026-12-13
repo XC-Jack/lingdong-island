@@ -592,6 +592,45 @@ export const SCHEDULE_REMIND_EVERY: ScheduleRemindEvery[] = [0, 5, 10, 15, 30]
 /** 缺失 / 非法值回落值（主进程与设置页共用） */
 export const DEFAULT_SCHEDULE_REMIND_EVERY: ScheduleRemindEvery = 10
 
+/* ---------- 专注计时与喝水提醒（SPEC-focus-water，2026-12-13） ---------- */
+
+/** 专注时长档位（分钟），只允许这几档，主进程按白名单校验 */
+export const FOCUS_DURATIONS = [25, 45, 60] as const
+export type FocusDuration = (typeof FOCUS_DURATIONS)[number]
+
+/** 喝水提醒间隔（分钟），默认 60；主进程按白名单校验 */
+export const WATER_INTERVALS = [30, 45, 60, 90, 120] as const
+export type WaterInterval = (typeof WATER_INTERVALS)[number]
+export const DEFAULT_WATER_INTERVAL: WaterInterval = 60
+
+/** 进行中的一次专注；endsAt 与 remainingMs 二选一：运行中只有 endsAt，暂停时只有 remainingMs */
+export interface FocusSession {
+  durationMin: FocusDuration
+  startedAt: number
+  /** 运行中：结束时间戳；暂停：null */
+  endsAt: number | null
+  /** 暂停中：剩余毫秒；运行中：null */
+  remainingMs: number | null
+}
+
+export interface FocusWaterState {
+  enabled: boolean
+  intervalMin: WaterInterval
+  /** 今天已喝杯数（跨天由主进程归零） */
+  cups: number
+  /** cups 所属的本地日期 'YYYY-MM-DD' */
+  day: string
+  /** 上次提醒 / 记录一杯的毫秒时间戳；null = 还没开始计时 */
+  lastRemindedAt: number | null
+}
+
+export interface FocusState {
+  session: FocusSession | null
+  /** 当前剩余毫秒：运行中现算、暂停时原值、无会话为 0（渲染层直接用它画倒计时） */
+  remainingMs: number
+  water: FocusWaterState
+}
+
 /**
  * 岛的主题（SPEC-island-themes）。
  * glass-light=亮色乳白玻璃（默认，用户 2026-11-24 选定）／glass-dark=暗色玻璃

@@ -1,4 +1,5 @@
 import { app, BrowserWindow, desktopCapturer, dialog, globalShortcut, ipcMain, Menu, nativeImage, screen, shell, Tray } from 'electron'
+import type { MenuItemConstructorOptions } from 'electron'
 import {
   hideIslandManually,
   initFullscreenWatch,
@@ -15,6 +16,14 @@ import { setupStatus, stopStatus } from './statusStore'
 import { setupShelfStore } from './shelfStore'
 import { setupNotifyStore, stopNotifyStore } from './notifyStore'
 import { setupScheduleStore, stopScheduleStore } from './scheduleStore'
+import {
+  cancelFocus,
+  getFocusState,
+  pauseFocus,
+  resumeFocus,
+  setupFocusStore,
+  startFocus
+} from './focusStore'
 import { setupExportStore } from './exportStore'
 import { setupImportStore } from './importStore'
 import { setupPrefsStore, getPrefs, patchPrefs, onPrefsWritten, normalizeAccelerator } from './prefsStore'
@@ -32,7 +41,7 @@ import { setIslandWindow } from './islandWindowRef'
 import { setupLocalFileProtocol } from './localFileProtocol'
 import { startupLog, startupLogSync } from './startupLog'
 import { setupUpdater } from './updater'
-import { SHORTCUT_PAGES } from '../shared/types'
+import { FOCUS_DURATIONS, SHORTCUT_PAGES } from '../shared/types'
 import type { ShelfOpenResult, ShelfRevealResult, ShortcutKey, ShortcutMap } from '../shared/types'
 
 /**
@@ -141,6 +150,68 @@ function quitApp(): void {
 }
 
 /**
+ * 专注的托盘菜单项（SPEC-focus-water）。
+ *
+ * 2026-12-13 用户反馈「右键点『开始专注』没有反应」：此前这一行只是打开设置页，
+ * 设置窗已经开着、又停在专注分区时，点完看起来什么都没发生。现在改成子菜单，
+ * 点父项立刻弹出可执行的动作——开始 25/45/60 分钟，或对进行中的会话暂停/继续/放弃。
+ * 状态仍在标签里（专注中 · 还剩 mm:ss），打开设置页保留为子菜单最后一项。
+ */
+function focusMenuItems(): MenuItemConstructorOptions[] {
+  const { session, remainingMs } = getFocusState()
+  const openSettingsItem: MenuItemConstructorOptions = {
+    label: '打开专注设置…',
+    click: () => openSettings('focus')
+  }
+  if (!session) {
+    return [
+      {
+        label: '开始专注',
+        submenu: FOCUS_DURATIONS.map((m) => ({
+          label: `${m} 分钟`,
+          click: () => {
+            startFocus(m)
+          }
+        }))
+      },
+      openSettingsItem
+    ]
+  }
+  const total = Math.ceil(remainingMs / 1000)
+  const mm = String(Math.floor(total / 60)).padStart(2, '0')
+  const ss = String(total % 60).padStart(2, '0')
+  const running = session.endsAt !== null
+  return [
+    {
+      label: running ? `专注中 · 还剩 ${mm}:${ss}` : `专注已暂停 · 还剩 ${mm}:${ss}`,
+      submenu: [
+        running
+          ? {
+              label: '暂停',
+              click: () => {
+                pauseFocus()
+              }
+            }
+          : {
+              label: '继续',
+              click: () => {
+                resumeFocus()
+              }
+            },
+        {
+          label: '放弃',
+          click: () => {
+            cancelFocus()
+          }
+        },
+        { type: 'separator' },
+        openSettingsItem
+      ]
+    }
+  ]
+}
+
+/**
  * 岛内右键 / 托盘右键共用的菜单。设置（SPEC-settings-shell）+ 手动隐藏（US-041）+ 退出。
  * 导出数据（US-029）2026-11-11 起搬到设置窗口「常规 → 导出数据」，这里不再提供入口。
  *
@@ -153,6 +224,7 @@ function quitApp(): void {
 function buildAppMenu(): Menu {
   // US-041：手动隐藏后岛不可见，菜单只在托盘右键可达——此时显示「显示灵动岛」
   const hiddenByUser = isIslandManuallyHidden()
+  const focus = getFocusState()
   // 只有 window / free 才算「出去了」。不能写成 !== 'island'：
   // 老用户 prefs 里没有 petMode（undefined）时那会误判成已出岛，显示「收回」。
   const pm = getPrefs().petMode
@@ -164,6 +236,11 @@ function buildAppMenu(): Menu {
     // 组合键可在 设置 → 快捷键 里改（SPEC-page-shortcuts），标签跟着当前值走；
     // 页面管理里关了随手记时不再显示组合（快捷键此刻也不会注册）。
     { label: quickCaptureMenuLabel(), click: () => quickCapture() },
+    // 专注与喝水（SPEC-focus-water）：状态 + 直接操作（子菜单见 focusMenuItems）
+    ...focusMenuItems(),
+    ...(focus.water.enabled
+      ? [{ label: `今天喝水 ${focus.water.cups} 杯`, click: () => openSettings('focus') }]
+      : []),
     { type: 'separator' },
     // 切 petMode 就够：petWindow.ts 里的 onPrefsWritten 会去开/关窗口，
     // 岛里的岛仔由 App.tsx 跟随 petMode 自行隐藏。这里不直接调 openPetWindow，
@@ -797,6 +874,8 @@ app.whenReady().then(() => {
   setupShelfStore()
   setupNotifyStore()
   setupScheduleStore()
+  // 专注计时与喝水提醒（SPEC-focus-water）：状态变化时重建托盘菜单，让剩余时间跟着走
+  setupFocusStore({ onTrayChange: () => refreshTrayMenu() })
   setupExportStore()
   setupImportStore()
   setupPrefsStore()

@@ -1,7 +1,7 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
-import type { AppInfo, AvoidMode, BrowserChoice, CleanupItemDef, CleanupItemScan, CleanupRunResult, CleanupScope, CleanupTargetId, ClearInk, ClockFormat, IslandTheme, LyricQuery, LyricResult, MusicCommand, MusicState, NeteaseCdpMode, PetMode, PetOutMode, PetSkinId, PetWindowPos, AdminCleanupId, AdminCleanupRunResult, AdminCleanupScanResult, ResidueBackup, ResidueCleanResult, ResidueScanResult, ScheduleRepeat, SettingsSection, ShortcutKey, ShortcutMap, ShelfItem, ShelfOpenResult, ShelfRevealResult, SoftwareResidueScanResult, ResidueCleanupRunResult, ResidueUndoResult, ResidueCleanupBackup, ResidueDiscardBackupResult, Note, Todo, UpdateState, WidgetSizes } from '../shared/types'
+import type { AppInfo, AvoidMode, BrowserChoice, CleanupItemDef, CleanupItemScan, CleanupRunResult, CleanupScope, CleanupTargetId, ClearInk, ClockFormat, FocusDuration, FocusState, IslandTheme, LyricQuery, LyricResult, MusicCommand, MusicState, NeteaseCdpMode, PetMode, PetOutMode, PetSkinId, PetWindowPos, WaterInterval, AdminCleanupId, AdminCleanupRunResult, AdminCleanupScanResult, ResidueBackup, ResidueCleanResult, ResidueScanResult, ScheduleRepeat, SettingsSection, ShortcutKey, ShortcutMap, ShelfItem, ShelfOpenResult, ShelfRevealResult, SoftwareResidueScanResult, ResidueCleanupRunResult, ResidueUndoResult, ResidueCleanupBackup, ResidueDiscardBackupResult, Note, Todo, UpdateState, WidgetSizes } from '../shared/types'
 
-export type { Note, Todo, ShelfItem, ShelfOpenResult, ShelfRevealResult, SettingsSection, ShortcutKey, ShortcutMap, AppInfo, MusicState, MusicCommand, LyricQuery, LyricResult, UpdateState, BrowserChoice, CleanupItemDef, CleanupItemScan, CleanupRunResult, CleanupScope, CleanupTargetId, ResidueScanResult, ResidueCleanResult, ResidueBackup, SoftwareResidueScanResult, ResidueCleanupRunResult, ResidueUndoResult, ResidueCleanupBackup, ResidueDiscardBackupResult, AdminCleanupScanResult, AdminCleanupRunResult, AdminCleanupId }
+export type { Note, Todo, ShelfItem, ShelfOpenResult, ShelfRevealResult, SettingsSection, ShortcutKey, ShortcutMap, AppInfo, MusicState, MusicCommand, LyricQuery, LyricResult, UpdateState, BrowserChoice, CleanupItemDef, CleanupItemScan, CleanupRunResult, CleanupScope, CleanupTargetId, ResidueScanResult, ResidueCleanResult, ResidueBackup, SoftwareResidueScanResult, ResidueCleanupRunResult, ResidueUndoResult, ResidueCleanupBackup, ResidueDiscardBackupResult, AdminCleanupScanResult, AdminCleanupRunResult, AdminCleanupId, FocusState }
 
 /** Wi-Fi / 网线状态（收起态 US-005，与主进程 statusStore 保持一致） */
 export interface WifiSnapshot {
@@ -377,6 +377,39 @@ const api = {
    */
   setShortcut(key: ShortcutKey, accelerator: string | null): Promise<ShortcutResult> {
     return ipcRenderer.invoke('island:set-shortcut', key, accelerator)
+  },
+  /** 专注 / 喝水状态（SPEC-focus-water）：设置页打开时拉一次，之后靠 onFocusChanged 更新 */
+  focusGetState(): Promise<FocusState> {
+    return ipcRenderer.invoke('focus:get-state')
+  },
+  /** 开始一轮专注；minutes 只接受 25 / 45 / 60，非法值主进程原样返回当前状态 */
+  focusStart(minutes: FocusDuration): Promise<FocusState> {
+    return ipcRenderer.invoke('focus:start', minutes)
+  },
+  focusPause(): Promise<FocusState> {
+    return ipcRenderer.invoke('focus:pause')
+  },
+  focusResume(): Promise<FocusState> {
+    return ipcRenderer.invoke('focus:resume')
+  },
+  focusCancel(): Promise<FocusState> {
+    return ipcRenderer.invoke('focus:cancel')
+  },
+  /** 喝了一杯：今天杯数 +1，并把下次喝水提醒重新计时 */
+  focusDrink(): Promise<FocusState> {
+    return ipcRenderer.invoke('focus:drink')
+  },
+  /** 喝水开关与间隔；interval 只接受 30 / 45 / 60 / 90 / 120，非法值回落 60 */
+  focusSetWater(enabled: boolean, interval: WaterInterval): Promise<FocusState> {
+    return ipcRenderer.invoke('focus:set-water', enabled, interval)
+  },
+  /** 专注状态变化（每秒随倒计时推送）；返回取消订阅函数 */
+  onFocusChanged(cb: (s: FocusState) => void): () => void {
+    const h = (_e: Electron.IpcRendererEvent, s: FocusState): void => cb(s)
+    ipcRenderer.on('focus:changed', h)
+    return () => {
+      ipcRenderer.removeListener('focus:changed', h)
+    }
   },
   /**
    * 桌宠独立小窗口的拖动（SPEC-deskpet-out）。
