@@ -1,4 +1,5 @@
 import { app, BrowserWindow, desktopCapturer, dialog, globalShortcut, ipcMain, Menu, nativeImage, screen, shell, Tray } from 'electron'
+import type { MenuItemConstructorOptions } from 'electron'
 import {
   hideIslandManually,
   initFullscreenWatch,
@@ -15,7 +16,14 @@ import { setupStatus, stopStatus } from './statusStore'
 import { setupShelfStore } from './shelfStore'
 import { setupNotifyStore, stopNotifyStore } from './notifyStore'
 import { setupScheduleStore, stopScheduleStore } from './scheduleStore'
-import { getFocusState, setupFocusStore } from './focusStore'
+import {
+  cancelFocus,
+  getFocusState,
+  pauseFocus,
+  resumeFocus,
+  setupFocusStore,
+  startFocus
+} from './focusStore'
 import { setupExportStore } from './exportStore'
 import { setupImportStore } from './importStore'
 import { setupPrefsStore, getPrefs, patchPrefs, onPrefsWritten, normalizeAccelerator } from './prefsStore'
@@ -33,7 +41,7 @@ import { setIslandWindow } from './islandWindowRef'
 import { setupLocalFileProtocol } from './localFileProtocol'
 import { startupLog, startupLogSync } from './startupLog'
 import { setupUpdater } from './updater'
-import { SHORTCUT_PAGES } from '../shared/types'
+import { FOCUS_DURATIONS, SHORTCUT_PAGES } from '../shared/types'
 import type { ShelfOpenResult, ShelfRevealResult, ShortcutKey, ShortcutMap } from '../shared/types'
 
 /**
@@ -142,6 +150,68 @@ function quitApp(): void {
 }
 
 /**
+ * 专注的托盘菜单项（SPEC-focus-water）。
+ *
+ * 2026-12-13 用户反馈「右键点『开始专注』没有反应」：此前这一行只是打开设置页，
+ * 设置窗已经开着、又停在专注分区时，点完看起来什么都没发生。现在改成子菜单，
+ * 点父项立刻弹出可执行的动作——开始 25/45/60 分钟，或对进行中的会话暂停/继续/放弃。
+ * 状态仍在标签里（专注中 · 还剩 mm:ss），打开设置页保留为子菜单最后一项。
+ */
+function focusMenuItems(): MenuItemConstructorOptions[] {
+  const { session, remainingMs } = getFocusState()
+  const openSettingsItem: MenuItemConstructorOptions = {
+    label: '打开专注设置…',
+    click: () => openSettings('focus')
+  }
+  if (!session) {
+    return [
+      {
+        label: '开始专注',
+        submenu: FOCUS_DURATIONS.map((m) => ({
+          label: `${m} 分钟`,
+          click: () => {
+            startFocus(m)
+          }
+        }))
+      },
+      openSettingsItem
+    ]
+  }
+  const total = Math.ceil(remainingMs / 1000)
+  const mm = String(Math.floor(total / 60)).padStart(2, '0')
+  const ss = String(total % 60).padStart(2, '0')
+  const running = session.endsAt !== null
+  return [
+    {
+      label: running ? `专注中 · 还剩 ${mm}:${ss}` : `专注已暂停 · 还剩 ${mm}:${ss}`,
+      submenu: [
+        running
+          ? {
+              label: '暂停',
+              click: () => {
+                pauseFocus()
+              }
+            }
+          : {
+              label: '继续',
+              click: () => {
+                resumeFocus()
+              }
+            },
+        {
+          label: '放弃',
+          click: () => {
+            cancelFocus()
+          }
+        },
+        { type: 'separator' },
+        openSettingsItem
+      ]
+    }
+  ]
+}
+
+/**
  * 岛内右键 / 托盘右键共用的菜单。设置（SPEC-settings-shell）+ 手动隐藏（US-041）+ 退出。
  * 导出数据（US-029）2026-11-11 起搬到设置窗口「常规 → 导出数据」，这里不再提供入口。
  *
@@ -151,16 +221,6 @@ function quitApp(): void {
  * 一个开关比一次点击更省事，也不用去菜单里找哪个是当前状态。
  * 2026-11-14（SPEC-deskpet-walk）：free 也是「出去了」，一样显示收回。
  */
-/** 专注状态的一行菜单文案（SPEC-focus-water）：剩余时间按分钟:秒显示，暂停时明确标出 */
-function focusMenuLabel(): string {
-  const { session, remainingMs } = getFocusState()
-  if (!session) return '开始专注…'
-  const total = Math.ceil(remainingMs / 1000)
-  const mm = String(Math.floor(total / 60)).padStart(2, '0')
-  const ss = String(total % 60).padStart(2, '0')
-  return session.endsAt !== null ? `专注中 · 还剩 ${mm}:${ss}` : `专注已暂停 · 还剩 ${mm}:${ss}`
-}
-
 function buildAppMenu(): Menu {
   // US-041：手动隐藏后岛不可见，菜单只在托盘右键可达——此时显示「显示灵动岛」
   const hiddenByUser = isIslandManuallyHidden()
@@ -176,8 +236,8 @@ function buildAppMenu(): Menu {
     // 组合键可在 设置 → 快捷键 里改（SPEC-page-shortcuts），标签跟着当前值走；
     // 页面管理里关了随手记时不再显示组合（快捷键此刻也不会注册）。
     { label: quickCaptureMenuLabel(), click: () => quickCapture() },
-    // 专注与喝水（SPEC-focus-water）：只做状态显示与入口，具体操作在设置页
-    { label: focusMenuLabel(), click: () => openSettings('focus') },
+    // 专注与喝水（SPEC-focus-water）：状态 + 直接操作（子菜单见 focusMenuItems）
+    ...focusMenuItems(),
     ...(focus.water.enabled
       ? [{ label: `今天喝水 ${focus.water.cups} 杯`, click: () => openSettings('focus') }]
       : []),

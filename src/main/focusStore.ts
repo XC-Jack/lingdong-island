@@ -230,6 +230,63 @@ function tick(): void {
   checkWater()
 }
 
+/**
+ * 开始一轮专注。设置页 IPC 与托盘菜单共用这一条路径：
+ * 托盘点「开始专注 → 25 分钟」时不再绕回设置页，点完立刻有状态。
+ */
+export function startFocus(durationMin: FocusDuration): FocusState {
+  const now = Date.now()
+  session = {
+    durationMin,
+    startedAt: now,
+    endsAt: now + durationMin * 60_000,
+    remainingMs: null
+  }
+  lastTrayMinute = -1
+  save()
+  emit(true)
+  return getFocusState()
+}
+
+export function pauseFocus(): FocusState {
+  if (session && session.endsAt !== null) {
+    const left = Math.max(0, session.endsAt - Date.now())
+    if (left <= 0) {
+      finishFocus()
+    } else {
+      session = { ...session, endsAt: null, remainingMs: left }
+      lastTrayMinute = -1
+      save()
+      emit(true)
+    }
+  }
+  return getFocusState()
+}
+
+export function resumeFocus(): FocusState {
+  if (session && session.endsAt === null && session.remainingMs !== null) {
+    session = {
+      ...session,
+      endsAt: Date.now() + Math.max(1000, session.remainingMs),
+      remainingMs: null
+    }
+    lastTrayMinute = -1
+    save()
+    emit(true)
+  }
+  return getFocusState()
+}
+
+export function cancelFocus(): FocusState {
+  if (session) {
+    session = null
+    lastTrayMinute = -1
+    save()
+    emit(true)
+  }
+  return getFocusState()
+}
+
 export function setupFocusStore(opts?: { onTrayChange?: () => void }): void {
   load()
   onTrayChange = opts?.onTrayChange ?? null
@@ -247,57 +304,14 @@ export function setupFocusStore(opts?: { onTrayChange?: () => void }): void {
   ipcMain.handle('focus:start', (_e, minutes: unknown) => {
     const durationMin = normalizeDuration(minutes)
     if (durationMin === null) return getFocusState()
-    const now = Date.now()
-    session = {
-      durationMin,
-      startedAt: now,
-      endsAt: now + durationMin * 60_000,
-      remainingMs: null
-    }
-    lastTrayMinute = -1
-    save()
-    emit(true)
-    return getFocusState()
+    return startFocus(durationMin)
   })
 
-  ipcMain.handle('focus:pause', () => {
-    if (session && session.endsAt !== null) {
-      const left = Math.max(0, session.endsAt - Date.now())
-      if (left <= 0) {
-        finishFocus()
-      } else {
-        session = { ...session, endsAt: null, remainingMs: left }
-        lastTrayMinute = -1
-        save()
-        emit(true)
-      }
-    }
-    return getFocusState()
-  })
+  ipcMain.handle('focus:pause', () => pauseFocus())
 
-  ipcMain.handle('focus:resume', () => {
-    if (session && session.endsAt === null && session.remainingMs !== null) {
-      session = {
-        ...session,
-        endsAt: Date.now() + Math.max(1000, session.remainingMs),
-        remainingMs: null
-      }
-      lastTrayMinute = -1
-      save()
-      emit(true)
-    }
-    return getFocusState()
-  })
+  ipcMain.handle('focus:resume', () => resumeFocus())
 
-  ipcMain.handle('focus:cancel', () => {
-    if (session) {
-      session = null
-      lastTrayMinute = -1
-      save()
-      emit(true)
-    }
-    return getFocusState()
-  })
+  ipcMain.handle('focus:cancel', () => cancelFocus())
 
   ipcMain.handle('focus:drink', () => {
     ensureDay()
