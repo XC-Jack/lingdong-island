@@ -624,11 +624,31 @@ export interface FocusWaterState {
   lastRemindedAt: number | null
 }
 
+/** 「其它提醒」最多条数（SPEC-habit-reminders）；喝水单独一套，不占名额 */
+export const MAX_REMINDERS = 3
+
+/**
+ * 一条间隔提醒（起身活动 / 护眼休息 / 自定义）。
+ * 与喝水共用间隔白名单，但各自计时；`lastRemindedAt` 为 null = 还没开始计时。
+ */
+export interface FocusReminder {
+  id: string
+  name: string
+  intervalMin: WaterInterval
+  enabled: boolean
+  /** 上次提醒的毫秒时间戳；null = 尚未开始计时 */
+  lastRemindedAt: number | null
+  /** lastRemindedAt 所属的本地日期 'YYYY-MM-DD'，用于跨天重置 */
+  day: string
+}
+
 export interface FocusState {
   session: FocusSession | null
   /** 当前剩余毫秒：运行中现算、暂停时原值、无会话为 0（渲染层直接用它画倒计时） */
   remainingMs: number
   water: FocusWaterState
+  /** 其它定时提醒（最多 MAX_REMINDERS 条） */
+  reminders: FocusReminder[]
 }
 
 /**

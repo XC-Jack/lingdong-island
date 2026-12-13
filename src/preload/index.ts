@@ -403,6 +403,22 @@ const api = {
   focusSetWater(enabled: boolean, interval: WaterInterval): Promise<FocusState> {
     return ipcRenderer.invoke('focus:set-water', enabled, interval)
   },
+  /** 其它定时提醒（SPEC-habit-reminders）：增 / 改 / 删 / 标记完成，返回最新状态 */
+  focusReminderAdd(name: string, interval: WaterInterval): Promise<FocusState> {
+    return ipcRenderer.invoke('focus:reminder-add', name, interval)
+  },
+  focusReminderUpdate(
+    id: string,
+    patch: { name?: string; intervalMin?: WaterInterval; enabled?: boolean }
+  ): Promise<FocusState> {
+    return ipcRenderer.invoke('focus:reminder-update', id, patch)
+  },
+  focusReminderRemove(id: string): Promise<FocusState> {
+    return ipcRenderer.invoke('focus:reminder-remove', id)
+  },
+  focusReminderReset(id: string): Promise<FocusState> {
+    return ipcRenderer.invoke('focus:reminder-reset', id)
+  },
   /** 专注状态变化（每秒随倒计时推送）；返回取消订阅函数 */
   onFocusChanged(cb: (s: FocusState) => void): () => void {
     const h = (_e: Electron.IpcRendererEvent, s: FocusState): void => cb(s)

@@ -1706,3 +1706,31 @@ div.pm-row[draggable='true'] {
   opacity: 0.4;
   cursor: default;
 }
+
+/* 其它提醒（SPEC-habit-reminders）：行间细分割、可换行，避免名称变长后挤爆卡片 */
+.focus-reminder + .focus-reminder {
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+.focus-reminder-ctl {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.focus-select,
+.focus-input {
+  padding: 5px 8px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 8px;
+  font-family: inherit;
+  font-size: 11.5px;
+  color: #f2f3f5;
+  background: rgba(255, 255, 255, 0.055);
+}
+.focus-input {
+  width: 210px;
+  max-width: 100%;
+}
+.focus-select:focus,
+.focus-input:focus {
+  outline: none;
+  border-color: rgba(125, 216, 125, 0.45);
+}

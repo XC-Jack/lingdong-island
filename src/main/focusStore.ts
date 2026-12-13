@@ -1,8 +1,10 @@
 import { app, BrowserWindow, ipcMain, Notification } from 'electron'
+import { randomUUID } from 'node:crypto'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type {
   FocusDuration,
+  FocusReminder,
   FocusSession,
   FocusState,
   FocusWaterState,
@@ -11,6 +13,7 @@ import type {
 import {
   DEFAULT_WATER_INTERVAL,
   FOCUS_DURATIONS,
+  MAX_REMINDERS,
   WATER_INTERVALS
 } from '../shared/types'
 
@@ -29,10 +32,12 @@ import {
 interface FocusFile {
   session: FocusSession | null
   water: FocusWaterState
+  reminders: FocusReminder[]
 }
 
 let session: FocusSession | null = null
 let water: FocusWaterState = defaultWater()
+let reminders: FocusReminder[] = []
 let timer: ReturnType<typeof setInterval> | null = null
 /** 托盘刷新回调：由 index.ts 注入；只在「分钟数变化」或状态变化时调用，避免每秒重建菜单 */
 let onTrayChange: (() => void) | null = null
@@ -93,6 +98,40 @@ function normalizeWater(raw: unknown): FocusWaterState {
   }
 }
 
+/** 提醒名称：trim 后 1–20 字，空名回落「提醒」 */
+function normalizeName(v: unknown): string {
+  const s = typeof v === 'string' ? v.trim().slice(0, 20) : ''
+  return s || '提醒'
+}
+
+function normalizeReminders(raw: unknown): FocusReminder[] {
+  if (!Array.isArray(raw)) return []
+  const today = dayKey()
+  const out: FocusReminder[] = []
+  const ids = new Set<string>()
+  for (const item of raw) {
+    if (out.length >= MAX_REMINDERS) break
+    if (!item || typeof item !== 'object') continue
+    const src = item as Record<string, unknown>
+    const id = typeof src.id === 'string' ? src.id.trim().slice(0, 40) : ''
+    if (!id || ids.has(id)) continue
+    ids.add(id)
+    const sameDay = src.day === today
+    out.push({
+      id,
+      name: normalizeName(src.name),
+      intervalMin: normalizeInterval(src.intervalMin),
+      enabled: src.enabled === true,
+      lastRemindedAt:
+        sameDay && typeof src.lastRemindedAt === 'number' && Number.isFinite(src.lastRemindedAt)
+          ? src.lastRemindedAt
+          : null,
+      day: today
+    })
+  }
+  return out
+}
+
 function normalizeSession(raw: unknown): FocusSession | null {
   if (!raw || typeof raw !== 'object') return null
   const src = raw as Record<string, unknown>
@@ -121,18 +160,20 @@ function load(): void {
     const raw = JSON.parse(readFileSync(filePath(), 'utf8')) as Partial<FocusFile>
     session = normalizeSession(raw.session)
     water = normalizeWater(raw.water)
+    reminders = normalizeReminders(raw.reminders)
     // 归一化会清掉过期会话、跨天杯数；立刻写回，文件里不再留着已被逻辑丢弃的旧状态
     save()
   } catch {
     session = null
     water = defaultWater()
+    reminders = []
   }
 }
 
 function save(): void {
   try {
     mkdirSync(app.getPath('userData'), { recursive: true })
-    const data: FocusFile = { session, water }
+    const data: FocusFile = { session, water, reminders }
     writeFileSync(filePath(), JSON.stringify(data, null, 2), 'utf8')
   } catch {
     /* 写失败不影响当前会话，下次状态变化再试 */
@@ -147,7 +188,12 @@ function remainingNow(): number {
 
 /** 供托盘与 IPC 读取的快照（剩余时间按当前时刻现算） */
 export function getFocusState(): FocusState {
-  return { session, remainingMs: remainingNow(), water: { ...water } }
+  return {
+    session,
+    remainingMs: remainingNow(),
+    water: { ...water },
+    reminders: reminders.map((r) => ({ ...r }))
+  }
 }
 
 /** 通知设置窗口与托盘状态；同一秒内重复调用会被合并 */
@@ -171,24 +217,38 @@ function emit(force = false): void {
   }
 }
 
-function notify(title: string, body: string): void {
+function notify(title: string, body: string, onClick?: () => void): void {
   // e2e 专用：只验证状态与落盘，不弹真实通知（生产不设）
   if (process.env.ISLAND_NO_FOCUS_NOTIFY === '1') return
   try {
-    if (Notification.isSupported()) new Notification({ title, body }).show()
+    if (Notification.isSupported()) {
+      const n = new Notification({ title, body })
+      if (onClick) n.on('click', onClick)
+      n.show()
+    }
   } catch {
     /* 通知失败不影响计时 */
   }
 }
 
-/** 跨天：杯数与提醒计时归零（日期按本地时区） */
+/** 跨天：杯数与各提醒计时归零（日期按本地时区） */
 function ensureDay(): boolean {
   const today = dayKey()
-  if (water.day === today) return false
-  water.day = today
-  water.cups = 0
-  water.lastRemindedAt = null
-  return true
+  let changed = false
+  if (water.day !== today) {
+    water.day = today
+    water.cups = 0
+    water.lastRemindedAt = null
+    changed = true
+  }
+  for (const r of reminders) {
+    if (r.day !== today) {
+      r.day = today
+      r.lastRemindedAt = null
+      changed = true
+    }
+  }
+  return changed
 }
 
 function finishFocus(): void {
@@ -229,6 +289,42 @@ function checkWater(): void {
   emit(true)
 }
 
+/** 其它提醒到点检查：与喝水同一时间窗；点通知即视为完成并重新计时 */
+function checkReminders(): void {
+  const hour = currentHour()
+  if (hour < 8 || hour >= 22) return
+  let changed = false
+  for (const r of reminders) {
+    if (!r.enabled) continue
+    if (r.lastRemindedAt === null) {
+      r.lastRemindedAt = Date.now()
+      changed = true
+      continue
+    }
+    if (Date.now() - r.lastRemindedAt < r.intervalMin * 60_000) continue
+    r.lastRemindedAt = Date.now()
+    changed = true
+    const id = r.id
+    notify(r.name, `距离上次已经 ${r.intervalMin} 分钟，该${r.name}了。`, () => resetReminder(id))
+  }
+  if (changed) {
+    save()
+    emit(true)
+  }
+}
+
+/** 把一条提醒重新计时（点通知、或界面上的「已完成」） */
+function resetReminder(id: string): FocusState {
+  const r = reminders.find((x) => x.id === id)
+  if (r) {
+    r.lastRemindedAt = Date.now()
+    r.day = dayKey()
+    save()
+    emit(true)
+  }
+  return getFocusState()
+}
+
 function tick(): void {
   let changed = ensureDay()
   if (session && session.endsAt !== null) {
@@ -244,6 +340,7 @@ function tick(): void {
     emit(true)
   }
   checkWater()
+  checkReminders()
 }
 
 /**
@@ -352,6 +449,53 @@ export function setupFocusStore(opts?: { onTrayChange?: () => void }): void {
     emit(true)
     return getFocusState()
   })
+
+  ipcMain.handle('focus:reminder-add', (_e, name: unknown, interval: unknown) => {
+    if (reminders.length >= MAX_REMINDERS) return getFocusState()
+    reminders.push({
+      id: randomUUID(),
+      name: normalizeName(name),
+      intervalMin: normalizeInterval(interval),
+      enabled: true,
+      // 新增即开启，从此刻计时；否则第一次 tick 也会补上，这里写清楚更直观
+      lastRemindedAt: Date.now(),
+      day: dayKey()
+    })
+    save()
+    emit(true)
+    return getFocusState()
+  })
+
+  ipcMain.handle('focus:reminder-update', (_e, id: unknown, patch: unknown) => {
+    const r = typeof id === 'string' ? reminders.find((x) => x.id === id) : undefined
+    if (!r || !patch || typeof patch !== 'object') return getFocusState()
+    const p = patch as Record<string, unknown>
+    if (typeof p.name === 'string') r.name = normalizeName(p.name)
+    if (p.intervalMin !== undefined) r.intervalMin = normalizeInterval(p.intervalMin)
+    if (typeof p.enabled === 'boolean') {
+      const wasEnabled = r.enabled
+      r.enabled = p.enabled
+      // 从关到开：从此刻重新计时，和喝水同一口径
+      if (r.enabled && !wasEnabled) {
+        r.lastRemindedAt = Date.now()
+        r.day = dayKey()
+      }
+    }
+    save()
+    emit(true)
+    return getFocusState()
+  })
+
+  ipcMain.handle('focus:reminder-remove', (_e, id: unknown) => {
+    if (typeof id === 'string') reminders = reminders.filter((x) => x.id !== id)
+    save()
+    emit(true)
+    return getFocusState()
+  })
+
+  ipcMain.handle('focus:reminder-reset', (_e, id: unknown) =>
+    resetReminder(typeof id === 'string' ? id : '')
+  )
 
   // 启动时如果已有会话，把托盘分钟数初始化，第一次 tick 前菜单就能显示正确文案
   lastTrayMinute = session ? Math.ceil(remainingNow() / 60_000) : -1

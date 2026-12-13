@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { ReactElement } from 'react'
-import type { FocusDuration, FocusState, WaterInterval } from '../../../shared/types'
-import { FOCUS_DURATIONS, WATER_INTERVALS } from '../../../shared/types'
+import type { FocusDuration, FocusReminder, FocusState, WaterInterval } from '../../../shared/types'
+import { FOCUS_DURATIONS, MAX_REMINDERS, WATER_INTERVALS } from '../../../shared/types'
 
 /**
  * 设置窗口「专注·喝水」分区（SPEC-focus-water）。
@@ -20,6 +20,7 @@ function fmt(ms: number): string {
 
 export default function FocusSection(): ReactElement {
   const [state, setState] = useState<FocusState | null>(null)
+  const [draftName, setDraftName] = useState('')
 
   useEffect(() => {
     let alive = true
@@ -63,10 +64,36 @@ export default function FocusSection(): ReactElement {
       .catch(() => {})
   }
 
+  const addReminder = (name: string): void => {
+    window.island
+      .focusReminderAdd(name, 60)
+      .then(setState)
+      .catch(() => {})
+  }
+  const updateReminder = (r: FocusReminder, patch: { enabled?: boolean; intervalMin?: WaterInterval }): void => {
+    window.island
+      .focusReminderUpdate(r.id, patch)
+      .then(setState)
+      .catch(() => {})
+  }
+  const removeReminder = (r: FocusReminder): void => {
+    window.island
+      .focusReminderRemove(r.id)
+      .then(setState)
+      .catch(() => {})
+  }
+  const doneReminder = (r: FocusReminder): void => {
+    window.island
+      .focusReminderReset(r.id)
+      .then(setState)
+      .catch(() => {})
+  }
+
   const session = state?.session ?? null
   const running = session !== null && session.endsAt !== null
   const paused = session !== null && session.endsAt === null
   const water = state?.water ?? null
+  const reminders = state?.reminders ?? []
 
   return (
     <div className="focus-set">
@@ -173,6 +200,124 @@ export default function FocusSection(): ReactElement {
             喝了一杯
           </button>
         </div>
+      </div>
+
+      {/* ---------- 其它提醒（SPEC-habit-reminders） ---------- */}
+      <div className="set-card focus-card">
+        <div className="pet-set-head">其它提醒</div>
+        <div className="set-hint">
+          最多 {MAX_REMINDERS} 条；只在 08:00–22:00 提醒，点通知等于「已完成」并重新计时。
+        </div>
+        {reminders.map((r) => (
+          <div className="focus-reminder" key={r.id} data-reminder-id={r.id}>
+            <div className="set-row">
+              <div className="set-row-text">
+                <div className="set-label">{r.name}</div>
+                <div className="set-hint">{r.enabled ? `每 ${r.intervalMin} 分钟提醒` : '已关闭'}</div>
+              </div>
+              <div className="set-row-ctl focus-reminder-ctl">
+                <button
+                  type="button"
+                  className="focus-btn ghost"
+                  data-reminder-done
+                  onClick={() => doneReminder(r)}
+                >
+                  已完成
+                </button>
+                <select
+                  className="focus-select"
+                  value={r.intervalMin}
+                  aria-label={`${r.name}提醒间隔`}
+                  data-reminder-interval
+                  onChange={(e) =>
+                    updateReminder(r, { intervalMin: Number(e.target.value) as WaterInterval })
+                  }
+                >
+                  {WATER_INTERVALS.map((m) => (
+                    <option key={m} value={m}>
+                      {m} 分钟
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={r.enabled}
+                  aria-label={`${r.name}提醒`}
+                  data-reminder-switch
+                  className={`set-switch ${r.enabled ? 'on' : ''}`}
+                  onClick={() => updateReminder(r, { enabled: !r.enabled })}
+                >
+                  <span className="set-knob" />
+                </button>
+                <button
+                  type="button"
+                  className="focus-btn ghost"
+                  data-reminder-remove
+                  onClick={() => removeReminder(r)}
+                >
+                  移除
+                </button>
+              </div>
+            </div>
+          </div>
+        ))}
+        {reminders.length < MAX_REMINDERS ? (
+          <>
+            <div className="set-row">
+              <div className="set-row-text">
+                <div className="set-label">添加提醒</div>
+                <div className="set-hint">预设直接添加；新提醒默认开启、每 60 分钟，可再改间隔。</div>
+              </div>
+              <div className="set-row-ctl focus-reminder-ctl">
+                <button
+                  type="button"
+                  className="focus-btn"
+                  data-reminder-preset="起身活动"
+                  onClick={() => addReminder('起身活动')}
+                >
+                  起身活动
+                </button>
+                <button
+                  type="button"
+                  className="focus-btn"
+                  data-reminder-preset="护眼休息"
+                  onClick={() => addReminder('护眼休息')}
+                >
+                  护眼休息
+                </button>
+              </div>
+            </div>
+            <div className="set-row">
+              <div className="set-row-text">
+                <input
+                  className="focus-input"
+                  value={draftName}
+                  maxLength={20}
+                  placeholder="自定义名称，例如 吃药"
+                  data-reminder-name
+                  onChange={(e) => setDraftName(e.target.value)}
+                />
+              </div>
+              <div className="set-row-ctl">
+                <button
+                  type="button"
+                  className="focus-btn"
+                  data-reminder-add
+                  disabled={!draftName.trim()}
+                  onClick={() => {
+                    addReminder(draftName)
+                    setDraftName('')
+                  }}
+                >
+                  添加
+                </button>
+              </div>
+            </div>
+          </>
+        ) : (
+          <div className="pet-set-tip">最多 {MAX_REMINDERS} 条；要换内容先移除一条。</div>
+        )}
       </div>
     </div>
   )
