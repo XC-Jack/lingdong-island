@@ -201,11 +201,20 @@ function finishFocus(): void {
   emit(true)
 }
 
+/**
+ * 当前小时。e2e 用 `ISLAND_WATER_HOUR_OVERRIDE` 固定小时来覆盖 08:00–22:00 的两个分支
+ * （测试不能改系统时间）；非法值回落系统时间。与 ISLAND_FOCUS_TICK_MS 同属测试钩子。
+ */
+function currentHour(): number {
+  const raw = Number(process.env.ISLAND_WATER_HOUR_OVERRIDE)
+  if (Number.isInteger(raw) && raw >= 0 && raw <= 23) return raw
+  return new Date().getHours()
+}
+
 /** 喝水到点检查：只在 08:00–22:00 提醒，上次提醒/喝一杯之后重新计时 */
 function checkWater(): void {
   if (!water.enabled) return
-  const now = new Date()
-  const hour = now.getHours()
+  const hour = currentHour()
   if (hour < 8 || hour >= 22) return
   if (water.lastRemindedAt === null) {
     // 刚打开开关：从此刻开始计时，避免一开就弹
@@ -334,7 +343,9 @@ export function setupFocusStore(opts?: { onTrayChange?: () => void }): void {
     const wasEnabled = water.enabled
     water.enabled = enabled === true
     water.intervalMin = normalizeInterval(interval)
-    if (water.enabled && !wasEnabled && water.lastRemindedAt === null) {
+    if (water.enabled && !wasEnabled) {
+      // 每次重新打开都从此刻计时：否则关了一上午再打开，会按旧的 lastRemindedAt
+      // 立刻弹一条（独立验收提出的待确认行为，2026-12-13 定为从打开时刻重新算）
       water.lastRemindedAt = Date.now()
     }
     save()

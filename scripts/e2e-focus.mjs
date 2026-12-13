@@ -1,6 +1,7 @@
 // 专注·喝水 e2e（SPEC-focus-water）：CDP 驱动真实窗口 + 主进程 IPC
 // 覆盖：设置分区渲染、开始/暂停/继续/放弃、喝水开关/间隔/记一杯、重启前状态落盘在内存里一致
-import { spawn } from './isolate-userdata.mjs'
+import { spawn, USER_DATA } from './isolate-userdata.mjs'
+import { rmSync } from 'node:fs'
 import { join } from 'node:path'
 
 const ROOT = join(import.meta.dirname, '..')
@@ -29,6 +30,9 @@ const focusState = async (c) =>
   JSON.parse(val(await c.evaluate('window.island.focusGetState().then(x=>JSON.stringify(x))', true)))
 
 async function main() {
+  // 隔离目录跨脚本复用：先清掉 focus.json，杯数与会话都从干净状态开始（否则 99 杯用例
+  // 会让下一轮的「记一杯 +1」断言失败）
+  rmSync(join(USER_DATA, 'focus.json'), { force: true })
   const exe = join(ROOT, 'node_modules', 'electron', 'dist', 'electron.exe')
   const env = {
     ...process.env,
@@ -143,6 +147,18 @@ async function main() {
     if (water.water.cups !== expectedCups || Number(cups) !== expectedCups) {
       throw new Error(`记一杯没有 +1：${beforeDrink.water.cups} → ${water.water.cups}，界面 ${cups}`)
     }
+
+    // [7] 杯数上限 99：继续记到上限后不再增加
+    const capped = JSON.parse(
+      val(await c.evaluate(`(async()=>{
+        for (let i = 0; i < 120; i++) await window.island.focusDrink()
+        const atCap = (await window.island.focusGetState()).water.cups
+        const again = (await window.island.focusDrink()).water.cups
+        return JSON.stringify({ atCap, again })
+      })()`, true))
+    )
+    console.log('[7] 99 杯上限:', JSON.stringify(capped))
+    if (capped.atCap !== 99 || capped.again !== 99) throw new Error(`杯数上限不对：${JSON.stringify(capped)}`)
 
     // 收尾：关掉提醒，避免隔离目录里留下开启状态影响下次
     await c.evaluate("window.island.focusSetWater(false, 60)")
