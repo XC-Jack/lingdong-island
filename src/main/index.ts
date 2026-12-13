@@ -15,6 +15,7 @@ import { setupStatus, stopStatus } from './statusStore'
 import { setupShelfStore } from './shelfStore'
 import { setupNotifyStore, stopNotifyStore } from './notifyStore'
 import { setupScheduleStore, stopScheduleStore } from './scheduleStore'
+import { getFocusState, setupFocusStore } from './focusStore'
 import { setupExportStore } from './exportStore'
 import { setupImportStore } from './importStore'
 import { setupPrefsStore, getPrefs, patchPrefs, onPrefsWritten, normalizeAccelerator } from './prefsStore'
@@ -150,9 +151,20 @@ function quitApp(): void {
  * 一个开关比一次点击更省事，也不用去菜单里找哪个是当前状态。
  * 2026-11-14（SPEC-deskpet-walk）：free 也是「出去了」，一样显示收回。
  */
+/** 专注状态的一行菜单文案（SPEC-focus-water）：剩余时间按分钟:秒显示，暂停时明确标出 */
+function focusMenuLabel(): string {
+  const { session, remainingMs } = getFocusState()
+  if (!session) return '开始专注…'
+  const total = Math.ceil(remainingMs / 1000)
+  const mm = String(Math.floor(total / 60)).padStart(2, '0')
+  const ss = String(total % 60).padStart(2, '0')
+  return session.endsAt !== null ? `专注中 · 还剩 ${mm}:${ss}` : `专注已暂停 · 还剩 ${mm}:${ss}`
+}
+
 function buildAppMenu(): Menu {
   // US-041：手动隐藏后岛不可见，菜单只在托盘右键可达——此时显示「显示灵动岛」
   const hiddenByUser = isIslandManuallyHidden()
+  const focus = getFocusState()
   // 只有 window / free 才算「出去了」。不能写成 !== 'island'：
   // 老用户 prefs 里没有 petMode（undefined）时那会误判成已出岛，显示「收回」。
   const pm = getPrefs().petMode
@@ -164,6 +176,11 @@ function buildAppMenu(): Menu {
     // 组合键可在 设置 → 快捷键 里改（SPEC-page-shortcuts），标签跟着当前值走；
     // 页面管理里关了随手记时不再显示组合（快捷键此刻也不会注册）。
     { label: quickCaptureMenuLabel(), click: () => quickCapture() },
+    // 专注与喝水（SPEC-focus-water）：只做状态显示与入口，具体操作在设置页
+    { label: focusMenuLabel(), click: () => openSettings('focus') },
+    ...(focus.water.enabled
+      ? [{ label: `今天喝水 ${focus.water.cups} 杯`, click: () => openSettings('focus') }]
+      : []),
     { type: 'separator' },
     // 切 petMode 就够：petWindow.ts 里的 onPrefsWritten 会去开/关窗口，
     // 岛里的岛仔由 App.tsx 跟随 petMode 自行隐藏。这里不直接调 openPetWindow，
@@ -797,6 +814,8 @@ app.whenReady().then(() => {
   setupShelfStore()
   setupNotifyStore()
   setupScheduleStore()
+  // 专注计时与喝水提醒（SPEC-focus-water）：状态变化时重建托盘菜单，让剩余时间跟着走
+  setupFocusStore({ onTrayChange: () => refreshTrayMenu() })
   setupExportStore()
   setupImportStore()
   setupPrefsStore()
