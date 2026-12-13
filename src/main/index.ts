@@ -155,14 +155,12 @@ function quitApp(): void {
  * 2026-12-13 用户反馈「右键点『开始专注』没有反应」：此前这一行只是打开设置页，
  * 设置窗已经开着、又停在专注分区时，点完看起来什么都没发生。现在改成子菜单，
  * 点父项立刻弹出可执行的动作——开始 25/45/60 分钟，或对进行中的会话暂停/继续/放弃。
- * 状态仍在标签里（专注中 · 还剩 mm:ss），打开设置页保留为子菜单最后一项。
+ * 状态仍在标签里（专注中 · 还剩 mm:ss）。
+ * 2026-12-13 用户反馈托盘里打开设置页的入口太多，子菜单不再保留「打开专注设置…」，
+ * 设置统一从「设置…」进入。
  */
 function focusMenuItems(): MenuItemConstructorOptions[] {
   const { session, remainingMs } = getFocusState()
-  const openSettingsItem: MenuItemConstructorOptions = {
-    label: '打开专注设置…',
-    click: () => openSettings('focus')
-  }
   if (!session) {
     return [
       {
@@ -173,8 +171,7 @@ function focusMenuItems(): MenuItemConstructorOptions[] {
             startFocus(m)
           }
         }))
-      },
-      openSettingsItem
+      }
     ]
   }
   const total = Math.ceil(remainingMs / 1000)
@@ -203,9 +200,7 @@ function focusMenuItems(): MenuItemConstructorOptions[] {
           click: () => {
             cancelFocus()
           }
-        },
-        { type: 'separator' },
-        openSettingsItem
+        }
       ]
     }
   ]
@@ -231,7 +226,6 @@ function buildAppMenu(): Menu {
   const petOut = pm === 'window' || pm === 'free'
   return Menu.buildFromTemplate([
     { label: '设置…', click: () => openSettings('general') },
-    { label: '页面管理…', click: () => openSettings('pages') },
     // 点一下等同按快捷键：快捷键被占用或用户不知道组合时的兜底入口。
     // 组合键可在 设置 → 快捷键 里改（SPEC-page-shortcuts），标签跟着当前值走；
     // 页面管理里关了随手记时不再显示组合（快捷键此刻也不会注册）。
