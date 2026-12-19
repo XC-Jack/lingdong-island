@@ -7127,27 +7127,27 @@ export default function App(): React.JSX.Element {
           }
         }}
       >
-        {/* 真透视底图（SPEC-island-themes 第二轮）：截图 + 同款 veil，两层都在 z-index:-1，
+        {/* 真透视底图（SPEC-island-themes 第二轮）：截图 + 同款 veil，底图 z-index:-2、veil z-index:-1，
             压在岛体背景之上、内容之下（见 styles.css 的 .island-backdrop 段）。
             没有底图时这两层不存在，岛体自己就是静态的 veil。 */}
         {/* 持续流画布常驻挂载（SPEC-backdrop-live-stream）：mono 和首帧未到时只是隐藏。
             保留最后一帧，切主题/从 mono 回玻璃时不会先退回静态兜底。
-            流不可用时才退回快照背景图（!canvasReady && shownBackdrop）。 */}
+            流不可用时才退回快照背景图（!canvasReady && shownBackdrop）；兜底 div 也放在 veil 之前。 */}
         <canvas
           ref={liveCanvasRef}
           className="island-backdrop"
           aria-hidden="true"
           style={{ visibility: canvasReady && islandTheme !== 'mono' ? 'visible' : 'hidden' }}
         />
-        {islandTheme !== 'mono' && (canvasReady || shownBackdrop) && (
-          <div className="island-veil" aria-hidden="true" />
-        )}
         {islandTheme !== 'mono' && !canvasReady && shownBackdrop && (
           <div
             className="island-backdrop"
             style={{ backgroundImage: `url(${shownBackdrop})` }}
             aria-hidden="true"
           />
+        )}
+        {islandTheme !== 'mono' && (canvasReady || shownBackdrop) && (
+          <div className="island-veil" aria-hidden="true" />
         )}
         {expanded ? (
           <>
