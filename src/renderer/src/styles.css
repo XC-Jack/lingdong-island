@@ -526,15 +526,16 @@ body {
      1) .island-backdrop：截图层，外扩 32px 再 blur，把截图的硬边甩到岛外被圆角裁掉；
      2) .island-veil：和岛体同款的乳白 veil，压亮度、保文字对比度；
      3) 正常流内容。
-   两层都用 z-index:-1 + 父级 isolation:isolate，落在「岛体背景之上、内容之下」，
-   不用给几百个子元素挨个排层级。只有亮色玻璃主题会挂这两层（见 App.tsx 的抓取循环）。 */
+   两层分层用 z-index 固定：底图 -2、veil -1，靠父级 isolation:isolate 落在「岛体背景之上、内容之下」，
+   不依赖 DOM 顺序（快照兜底 div 曾因排在 veil 之后、同为 -1 而把 veil 盖住）。
+   不用给几百个子元素挨个排层级。只有非 mono 主题会挂这两层（见 App.tsx 的抓取循环）。 */
 .island-backdrop,
 .island-veil {
   position: absolute;
-  z-index: -1;
   pointer-events: none;
 }
 .island-backdrop {
+  z-index: -2;
   inset: -32px;
   background-size: cover;
   background-position: center;
@@ -545,6 +546,7 @@ body {
   animation: backdrop-in 240ms ease-out both;
 }
 .island-veil {
+  z-index: -1;
   inset: 0;
   background: var(--island-veil);
 }
