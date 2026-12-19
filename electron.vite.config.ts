@@ -15,8 +15,9 @@ export default defineConfig({
         '@renderer': resolve('src/renderer/src')
       }
     },
-    // 四入口：index.html 是岛，settings.html 是独立设置窗口（SPEC-settings-shell），
-    // pet.html 是桌宠独立小窗口（SPEC-deskpet-out），quick.html 是快速记一条小窗（SPEC-quick-capture）。
+    // 五入口：index.html 是岛，settings.html 是独立设置窗口（SPEC-settings-shell），
+    // pet.html 是桌宠独立小窗口（SPEC-deskpet-out），quick.html 是快速记一条小窗（SPEC-quick-capture），
+    // alert.html 是闹钟式提醒小窗（SPEC-focus-alarm-alert）。
     // 产物都落在 out/renderer/ 下，package.json 的 build.files 用 "out/**" 已覆盖，无需另配。
     build: {
       rollupOptions: {
@@ -24,7 +25,8 @@ export default defineConfig({
           index: resolve('src/renderer/index.html'),
           settings: resolve('src/renderer/settings.html'),
           pet: resolve('src/renderer/pet.html'),
-          quick: resolve('src/renderer/quick.html')
+          quick: resolve('src/renderer/quick.html'),
+          alert: resolve('src/renderer/alert.html')
         },
         output: {
           // 两个入口共用 React：不显式分组时，Rollup 会把共享包按「第一个引用它的模块」命名，

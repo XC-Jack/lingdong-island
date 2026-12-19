@@ -3,6 +3,8 @@ import { randomUUID } from 'node:crypto'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type {
+  FocusAlert,
+  FocusAlertKind,
   FocusDuration,
   FocusReminder,
   FocusSession,
@@ -38,9 +40,13 @@ interface FocusFile {
 let session: FocusSession | null = null
 let water: FocusWaterState = defaultWater()
 let reminders: FocusReminder[] = []
+/** 待确认的闹钟式提醒（SPEC-focus-alarm-alert）：只在内存，不落盘 */
+let alerts: FocusAlert[] = []
 let timer: ReturnType<typeof setInterval> | null = null
 /** 托盘刷新回调：由 index.ts 注入；只在「分钟数变化」或状态变化时调用，避免每秒重建菜单 */
 let onTrayChange: (() => void) | null = null
+/** 提醒队列变化回调：由 index.ts 注入，用来显示 / 隐藏置顶提醒窗 */
+let onAlertsChange: ((alerts: FocusAlert[]) => void) | null = null
 /** 上一次通过托盘可见的剩余分钟，用来判断要不要刷新 */
 let lastTrayMinute = -1
 /** 上次广播给渲染层的秒数，避免同一秒重复发 */
@@ -195,8 +201,47 @@ export function getFocusState(): FocusState {
     session,
     remainingMs: remainingNow(),
     water: { ...water },
-    reminders: reminders.map((r) => ({ ...r }))
+    reminders: reminders.map((r) => ({ ...r })),
+    alerts: alerts.map((a) => ({ ...a }))
   }
+}
+
+/** 通知主进程里的提醒窗显示 / 隐藏（队列为空时隐藏） */
+function syncAlerts(): void {
+  onAlertsChange?.(alerts.map((a) => ({ ...a })))
+}
+
+/**
+ * 把一条提醒放进待确认队列（闹钟式提醒，SPEC-focus-alarm-alert）。
+ * 同一来源已在响铃时不重复入队；标题 / 正文沿用原有系统通知的文案。
+ */
+function pushAlert(
+  kind: FocusAlertKind,
+  title: string,
+  body: string,
+  actionLabel: string,
+  reminderId: string | null = null
+): void {
+  if (alerts.some((a) => a.kind === kind && a.reminderId === reminderId)) return
+  alerts.push({
+    id: randomUUID(),
+    kind,
+    title,
+    body,
+    actionLabel,
+    reminderId,
+    createdAt: Date.now()
+  })
+  syncAlerts()
+}
+
+/** 按条件移出待确认提醒（停用 / 移除 / 已完成 / 点系统通知时用），返回是否有变化 */
+function clearAlerts(pred: (a: FocusAlert) => boolean): boolean {
+  const before = alerts.length
+  alerts = alerts.filter((a) => !pred(a))
+  const changed = alerts.length !== before
+  if (changed) syncAlerts()
+  return changed
 }
 
 /** 通知设置窗口与托盘状态；同一秒内重复调用会被合并 */
@@ -260,7 +305,10 @@ function finishFocus(): void {
   session = null
   lastTrayMinute = -1
   save()
-  notify('专注结束', `你完成了 ${done} 分钟专注，休息一下。`)
+  const body = `你完成了 ${done} 分钟专注，休息一下。`
+  notify('专注结束', body)
+  // 闹钟式提醒（SPEC-focus-alarm-alert）：系统通知之外再弹置顶提醒窗并循环响铃，点「知道了」才停
+  pushAlert('focus', '专注结束', body, '知道了')
   emit(true)
 }
 
@@ -288,7 +336,9 @@ function checkWater(): void {
   if (Date.now() - water.lastRemindedAt < water.intervalMin * 60_000) return
   water.lastRemindedAt = Date.now()
   save()
-  notify('该喝水了', `距离上次喝水已经 ${water.intervalMin} 分钟，起来接杯水吧。`)
+  const body = `距离上次喝水已经 ${water.intervalMin} 分钟，起来接杯水吧。`
+  notify('该喝水了', body)
+  pushAlert('water', '该喝水了', body, '已完成')
   emit(true)
 }
 
@@ -308,7 +358,9 @@ function checkReminders(): void {
     r.lastRemindedAt = Date.now()
     changed = true
     const id = r.id
-    notify(r.name, `距离上次已经 ${r.intervalMin} 分钟，该${r.name}了。`, () => resetReminder(id))
+    const body = `距离上次已经 ${r.intervalMin} 分钟，该${r.name}了。`
+    notify(r.name, body, () => resetReminder(id))
+    pushAlert('reminder', r.name, body, '已完成', id)
   }
   if (changed) {
     save()
@@ -316,15 +368,40 @@ function checkReminders(): void {
   }
 }
 
-/** 把一条提醒重新计时（点通知、或界面上的「已完成」） */
+/** 把一条提醒重新计时（点通知、或界面上的「已完成」）；同时消掉它正在响铃的提醒 */
 function resetReminder(id: string): FocusState {
   const r = reminders.find((x) => x.id === id)
   if (r) {
     r.lastRemindedAt = Date.now()
     r.day = dayKey()
     save()
-    emit(true)
   }
+  const cleared = clearAlerts((a) => a.kind === 'reminder' && a.reminderId === id)
+  if (r || cleared) emit(true)
+  return getFocusState()
+}
+
+/** 点提醒窗按钮：移出该条队列；喝水算喝了一杯，其它提醒重新计时，专注只消掉提醒 */
+export function ackAlert(id: string): FocusState {
+  const target = alerts.find((a) => a.id === id)
+  if (!target) return getFocusState()
+  alerts = alerts.filter((a) => a.id !== id)
+  ensureDay()
+  if (target.kind === 'water') {
+    water.cups = Math.min(99, water.cups + 1)
+    water.lastRemindedAt = Date.now()
+    water.day = dayKey()
+    save()
+  } else if (target.kind === 'reminder' && target.reminderId) {
+    const r = reminders.find((x) => x.id === target.reminderId)
+    if (r) {
+      r.lastRemindedAt = Date.now()
+      r.day = dayKey()
+      save()
+    }
+  }
+  syncAlerts()
+  emit(true)
   return getFocusState()
 }
 
@@ -403,9 +480,15 @@ export function cancelFocus(): FocusState {
   return getFocusState()
 }
 
-export function setupFocusStore(opts?: { onTrayChange?: () => void }): void {
+export function setupFocusStore(opts?: {
+  onTrayChange?: () => void
+  onAlertsChange?: (alerts: FocusAlert[]) => void
+}): void {
   load()
+  // 提醒队列只在内存（SPEC-focus-alarm-alert）：启动时不恢复旧响铃
+  alerts = []
   onTrayChange = opts?.onTrayChange ?? null
+  onAlertsChange = opts?.onAlertsChange ?? null
   const tickMs = Number(process.env.ISLAND_FOCUS_TICK_MS) || 1000
   timer = setInterval(tick, tickMs)
 
@@ -434,6 +517,8 @@ export function setupFocusStore(opts?: { onTrayChange?: () => void }): void {
     if (!water.present) return getFocusState()
     water.cups = Math.min(99, water.cups + 1)
     water.lastRemindedAt = Date.now()
+    // 在设置页点「喝了一杯」等于把这次喝水提醒完成掉，顺手消掉正在响铃的喝水提醒
+    clearAlerts((a) => a.kind === 'water')
     save()
     emit(true)
     return getFocusState()
@@ -449,6 +534,7 @@ export function setupFocusStore(opts?: { onTrayChange?: () => void }): void {
       // 立刻弹一条（独立验收提出的待确认行为，2026-12-13 定为从打开时刻重新算）
       water.lastRemindedAt = Date.now()
     }
+    if (!water.enabled) clearAlerts((a) => a.kind === 'water')
     save()
     emit(true)
     return getFocusState()
@@ -467,6 +553,7 @@ export function setupFocusStore(opts?: { onTrayChange?: () => void }): void {
     } else if (!want && water.present) {
       water.present = false
       water.enabled = false
+      clearAlerts((a) => a.kind === 'water')
     }
     save()
     emit(true)
@@ -506,6 +593,8 @@ export function setupFocusStore(opts?: { onTrayChange?: () => void }): void {
         r.lastRemindedAt = Date.now()
         r.day = dayKey()
       }
+      // 关掉提醒：它正在响铃的提醒也一起消掉，否则窗口会一直响一条已停用的提醒
+      if (!r.enabled) clearAlerts((a) => a.kind === 'reminder' && a.reminderId === r.id)
     }
     save()
     emit(true)
@@ -513,7 +602,10 @@ export function setupFocusStore(opts?: { onTrayChange?: () => void }): void {
   })
 
   ipcMain.handle('focus:reminder-remove', (_e, id: unknown) => {
-    if (typeof id === 'string') reminders = reminders.filter((x) => x.id !== id)
+    if (typeof id === 'string') {
+      reminders = reminders.filter((x) => x.id !== id)
+      clearAlerts((a) => a.kind === 'reminder' && a.reminderId === id)
+    }
     save()
     emit(true)
     return getFocusState()
@@ -521,6 +613,11 @@ export function setupFocusStore(opts?: { onTrayChange?: () => void }): void {
 
   ipcMain.handle('focus:reminder-reset', (_e, id: unknown) =>
     resetReminder(typeof id === 'string' ? id : '')
+  )
+
+  // 提醒窗主按钮（SPEC-focus-alarm-alert）：知道了 / 已完成
+  ipcMain.handle('focus:alert-ack', (_e, id: unknown) =>
+    ackAlert(typeof id === 'string' ? id : '')
   )
 
   // 启动时如果已有会话，把托盘分钟数初始化，第一次 tick 前菜单就能显示正确文案
