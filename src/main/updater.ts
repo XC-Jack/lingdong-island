@@ -3,10 +3,16 @@ import { autoUpdater, CancellationToken } from 'electron-updater'
 import type { UpdateInfo, ProgressInfo } from 'electron-updater'
 import { spawn } from 'node:child_process'
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { BrowserChoice, UpdateState } from '../shared/types'
 import { runPowerShell } from './runPs'
+import {
+  clearResumeDownload,
+  getUpdateCacheDir,
+  readResumePercent,
+  resumableDownload,
+  setDownloadTargetVersion
+} from './resumableDownload'
 import { openSettings } from './settingsWindow'
 import { startupLog } from './startupLog'
 
@@ -243,14 +249,10 @@ export function getUpdateStage(): UpdateState['stage'] {
  * 路径规则见其 AppAdapter.getAppCacheDir：Windows 是 %LOCALAPPDATA%\<app.name>-updater，
  * 半截文件在 pending\temp-*.exe；取消时 electron-updater 只清理最终文件、不清临时文件，
  * 所以这里自己删，保证用户说的「取消之后没有残留」。
+ * 断点续传的半截文件在 resume\（由 resumableDownload 维护，暂停时保留、取消时清掉）。
  */
-function updateCacheDir(): string {
-  const base = process.env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local')
-  return join(base, `${app.name}-updater`)
-}
-
 function pendingDownloadDir(): string {
-  return join(updateCacheDir(), 'pending')
+  return join(getUpdateCacheDir(), 'pending')
 }
 
 function clearPendingDownload(): void {
@@ -453,34 +455,39 @@ async function download(): Promise<void> {
   activeToken = token
   cancelMode = null
   /*
-   * 差分下载需要缓存里的上一版 installer.exe 才能拼出新安装包。
-   * 没有它时 electron-updater 仍会先拉两份 .blockmap（国内网络经常卡几十秒到几分钟），
-   * 再以 ENOENT 失败回退全量——纯浪费。手动安装/首次使用的机器都没有这个文件，
-   * 所以先判断，缺了就直接全量。
+   * 始终走全量 + 可续传下载（SPEC-update-resume-download）：
+   * 差分下载要拉两份 .blockmap 且绕开续传器，加速器/国内网络下更容易失败后从 0 重来。
+   * 已有完整缓存时仍由 electron-updater 直接复用，不会重复下载。
    */
-  const canDifferential = existsSync(join(updateCacheDir(), 'installer.exe'))
-  autoUpdater.disableDifferentialDownload = !canDifferential
-  startupLog(`update: download ${version} (${canDifferential ? 'differential' : 'full, no cached installer'})`)
-  setState({ stage: 'downloading', percent: 0, message: undefined })
+  autoUpdater.disableDifferentialDownload = true
+  setDownloadTargetVersion(version)
+  const startPercent = readResumePercent(version)
+  startupLog(
+    `update: download ${version} (full, resumable${startPercent > 0 ? `, resume at ${startPercent}%` : ''})`
+  )
+  setState({ stage: 'downloading', percent: startPercent, message: undefined })
   try {
     await autoUpdater.downloadUpdate(token)
   } catch (e) {
     // 取消不会派发 error 事件，只在 downloadUpdate 的 Promise 上以 CancellationError 结束
     if (token.cancelled) {
       if (cancelMode === 'pause') {
-        startupLog(`update: download paused at ${state.percent ?? 0}%`)
+        startupLog(`update: download paused at ${state.percent ?? 0}%, resume data kept`)
         clearPendingDownload()
-        setState({ stage: 'paused', version, message: '已暂停，继续会从头下载' })
+        setState({ stage: 'paused', version, message: '已暂停，继续会接着下载' })
       } else if (cancelMode === 'cancel') {
         startupLog('update: download cancelled by user')
         clearPendingDownload()
+        clearResumeDownload()
         setState({ stage: 'available', version, percent: undefined, message: undefined })
       } else {
-        // 非用户操作（如退出前清理）打断：回到可下载状态
+        // 非用户操作（如退出前清理）打断：回到可下载状态，断点留着下次接着下
+        clearPendingDownload()
         setState({ stage: 'available', version, percent: undefined, message: undefined })
       }
       return
     }
+    // 失败时保留 resume 断点，点「重试」会从已下载部分续传
     fail(e)
     clearPendingDownload()
   } finally {
@@ -489,7 +496,7 @@ async function download(): Promise<void> {
   }
 }
 
-/** 暂停下载：取消当前传输并清掉临时文件，状态停在 paused，之后可重新下载 */
+/** 暂停下载：只中断当前传输并保留断点，状态停在 paused，继续时从断点续传 */
 function pauseDownload(): void {
   if (state.stage !== 'downloading' || activeToken === null || cancelMode !== null) return
   cancelMode = 'pause'
@@ -507,6 +514,7 @@ function cancelDownload(): void {
   const version = state.version
   if (state.stage === 'paused' || activeToken === null) {
     clearPendingDownload()
+    clearResumeDownload()
     setState({ stage: 'available', version, percent: undefined, message: undefined })
     startupLog('update: download cancelled from paused')
     return
@@ -695,6 +703,18 @@ export function setupUpdater(): void {
     warn: (...args: unknown[]) => startupLog(`[updater] warn ${args.join(' ')}`),
     error: (...args: unknown[]) => startupLog(`[updater] error ${args.join(' ')}`),
     debug: (...args: unknown[]) => startupLog(`[updater] debug ${args.join(' ')}`)
+  }
+
+  // 换成支持 Range 断点续传的下载器（SPEC-update-resume-download）；
+  // 失败时退回 electron-updater 自带实现只会从 0 重下，所以这里必须有。
+  const internal = autoUpdater as unknown as {
+    httpExecutor?: { download?: typeof resumableDownload }
+  }
+  if (internal.httpExecutor) {
+    internal.httpExecutor.download = resumableDownload
+    startupLog('update: resumable downloader installed')
+  } else {
+    startupLog('update: httpExecutor unavailable, built-in downloader will be used')
   }
 
   attachEvents()
