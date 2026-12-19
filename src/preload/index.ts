@@ -260,7 +260,7 @@ const api = {
   updateDownload(): Promise<UpdateState> {
     return ipcRenderer.invoke('update:download')
   },
-  /** 暂停下载（清掉半截文件，继续会从头下载） */
+  /** 暂停下载（保留已下载部分，继续会从断点续传） */
   updatePause(): Promise<UpdateState> {
     return ipcRenderer.invoke('update:pause')
   },

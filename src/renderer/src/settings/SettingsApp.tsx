@@ -717,7 +717,7 @@ export default function SettingsApp(): ReactElement {
       case 'downloading':
         return `正在下载 ${update.percent ?? 0}%（可暂停或取消）`
       case 'paused':
-        return `已暂停${update.percent ? `在 ${update.percent}%` : ''}，继续会从头下载`
+        return `已暂停${update.percent ? `在 ${update.percent}%` : ''}，继续会接着下载`
       case 'ready':
         return `已下载 ${update.version ?? ''}，重启后生效`
       case 'error':

@@ -795,7 +795,7 @@ export type UpdateStage =
   | 'available'
   /** 正在下载 */
   | 'downloading'
-  /** 用户暂停了下载（继续会从头开始，electron-updater 不支持断点续传） */
+  /** 用户暂停了下载（保留已下载部分，继续会从断点续传） */
   | 'paused'
   /** 下载完成，等用户点重启安装 */
   | 'ready'
