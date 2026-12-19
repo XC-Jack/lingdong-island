@@ -89,6 +89,9 @@ async function launch(extraEnv = {}) {
     ...process.env,
     ISLAND_FOCUS_TICK_MS: '200',
     ISLAND_NO_FOCUS_NOTIFY: '1',
+    // 提醒窗与响铃由 scripts/e2e-alert.mjs 单独覆盖，这里关掉避免抢焦点
+    ISLAND_NO_FOCUS_ALERT: '1',
+    ISLAND_NO_FOCUS_SOUND: '1',
     ...extraEnv
   }
   if (extraEnv.ISLAND_NO_FOCUS_NOTIFY === null) delete env.ISLAND_NO_FOCUS_NOTIFY

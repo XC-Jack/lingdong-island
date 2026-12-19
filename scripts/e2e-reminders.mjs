@@ -109,6 +109,9 @@ async function launch(extraEnv = {}) {
     ISLAND_FOCUS_TICK_MS: '200',
     ISLAND_NO_FOCUS_NOTIFY: '1',
     ISLAND_WATER_HOUR_OVERRIDE: '9',
+    // 提醒窗与响铃由 scripts/e2e-alert.mjs 单独覆盖，这里关掉避免旧断言被窗口干扰
+    ISLAND_NO_FOCUS_ALERT: '1',
+    ISLAND_NO_FOCUS_SOUND: '1',
     ...extraEnv
   }
   delete env.ELECTRON_RUN_AS_NODE

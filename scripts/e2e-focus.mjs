@@ -37,7 +37,10 @@ async function main() {
   const env = {
     ...process.env,
     ISLAND_FOCUS_TICK_MS: '200',
-    ISLAND_NO_FOCUS_NOTIFY: '1'
+    ISLAND_NO_FOCUS_NOTIFY: '1',
+    // 本脚本不测闹钟式提醒窗（SPEC-focus-alarm-alert），关掉弹窗与响铃避免干扰
+    ISLAND_NO_FOCUS_ALERT: '1',
+    ISLAND_NO_FOCUS_SOUND: '1'
   }
   delete env.ELECTRON_RUN_AS_NODE
   const child = spawn(exe, ['.', `--remote-debugging-port=${PORT}`], { cwd: ROOT, env, stdio: 'ignore' })

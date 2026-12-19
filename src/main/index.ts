@@ -31,6 +31,7 @@ import { setupMusicStore, stopMusicStore } from './musicStore'
 import { setupLyricStore } from './lyricStore'
 import { openSettings, setupSettingsWindow } from './settingsWindow'
 import { openQuickCapture, setupQuickCapture } from './quickCaptureWindow'
+import { closeAlertWindow, syncAlertWindow } from './alertWindow'
 import { setupCleanupStore } from './cleanupStore'
 import { setupResidueStore } from './residueStore'
 import { setupAdminCleanupStore } from './adminCleanupStore'
@@ -146,6 +147,8 @@ function quitApp(): void {
   // 宠物窗口是独立窗口（SPEC-deskpet-out）：不主动关它的话，它会拖住
   // window-all-closed 的判定，退出会卡在半路。先关掉再 quit。
   closePetWindow()
+  // 闹钟式提醒窗（SPEC-focus-alarm-alert）同样要先销毁，否则会拦住退出
+  closeAlertWindow()
   app.quit()
 }
 
@@ -868,8 +871,12 @@ app.whenReady().then(() => {
   setupShelfStore()
   setupNotifyStore()
   setupScheduleStore()
-  // 专注计时与喝水提醒（SPEC-focus-water）：状态变化时重建托盘菜单，让剩余时间跟着走
-  setupFocusStore({ onTrayChange: () => refreshTrayMenu() })
+  // 专注计时与喝水提醒（SPEC-focus-water）：状态变化时重建托盘菜单，让剩余时间跟着走；
+  // 提醒队列变化时同步闹钟式提醒窗（SPEC-focus-alarm-alert）
+  setupFocusStore({
+    onTrayChange: () => refreshTrayMenu(),
+    onAlertsChange: (alerts) => syncAlertWindow(alerts.length)
+  })
   setupExportStore()
   setupImportStore()
   setupPrefsStore()

@@ -423,6 +423,12 @@ const api = {
   focusReminderReset(id: string): Promise<FocusState> {
     return ipcRenderer.invoke('focus:reminder-reset', id)
   },
+  /** 闹钟式提醒（SPEC-focus-alarm-alert）：点提醒窗主按钮（知道了 / 已完成） */
+  focusAlertAck(id: string): Promise<FocusState> {
+    return ipcRenderer.invoke('focus:alert-ack', id)
+  },
+  /** 提醒窗是否允许发声：e2e 用 ISLAND_NO_FOCUS_SOUND=1 静音，生产恒为 true */
+  focusSoundEnabled: process.env.ISLAND_NO_FOCUS_SOUND !== '1',
   /** 专注状态变化（每秒随倒计时推送）；返回取消订阅函数 */
   onFocusChanged(cb: (s: FocusState) => void): () => void {
     const h = (_e: Electron.IpcRendererEvent, s: FocusState): void => cb(s)

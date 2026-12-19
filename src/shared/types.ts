@@ -598,8 +598,11 @@ export const DEFAULT_SCHEDULE_REMIND_EVERY: ScheduleRemindEvery = 10
 export const FOCUS_DURATIONS = [25, 45, 60] as const
 export type FocusDuration = (typeof FOCUS_DURATIONS)[number]
 
-/** 喝水提醒间隔（分钟），默认 60；主进程按白名单校验 */
-export const WATER_INTERVALS = [30, 45, 60, 90, 120] as const
+/**
+ * 喝水 / 其它提醒间隔（分钟），默认 60；主进程按白名单校验。
+ * 1 / 5 分钟是 2026-12-19 用户要求补的短档，方便现场测试提醒是否生效。
+ */
+export const WATER_INTERVALS = [1, 5, 30, 45, 60, 90, 120] as const
 export type WaterInterval = (typeof WATER_INTERVALS)[number]
 export const DEFAULT_WATER_INTERVAL: WaterInterval = 60
 
@@ -648,6 +651,26 @@ export interface FocusReminder {
   day: string
 }
 
+/**
+ * 待确认的闹钟式提醒（SPEC-focus-alarm-alert，2026-12-19）。
+ * 只在主进程内存里存在，不写 focus.json；用户点掉主按钮后移出队列。
+ */
+export type FocusAlertKind = 'focus' | 'water' | 'reminder'
+
+export interface FocusAlert {
+  id: string
+  kind: FocusAlertKind
+  /** 标题：专注结束 / 该喝水了 / 提醒名称 */
+  title: string
+  /** 说明正文 */
+  body: string
+  /** 主按钮文字：专注结束「知道了」，喝水 / 其它提醒「已完成」 */
+  actionLabel: string
+  /** kind=reminder 时对应的提醒 id；其它为 null */
+  reminderId: string | null
+  createdAt: number
+}
+
 export interface FocusState {
   session: FocusSession | null
   /** 当前剩余毫秒：运行中现算、暂停时原值、无会话为 0（渲染层直接用它画倒计时） */
@@ -655,6 +678,8 @@ export interface FocusState {
   water: FocusWaterState
   /** 其它定时提醒（最多 MAX_REMINDERS 条） */
   reminders: FocusReminder[]
+  /** 正在响铃、等待用户点掉的提醒（内存态，不落盘） */
+  alerts: FocusAlert[]
 }
 
 /**

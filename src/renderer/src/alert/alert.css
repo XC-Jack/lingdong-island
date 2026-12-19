@@ -1,0 +1,141 @@
+/* 闹钟式提醒小窗（SPEC-focus-alarm-alert）：透明窗口里一张深色卡片，沿用设置窗口的深色配色 */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
+  background: transparent;
+  overflow: hidden;
+}
+
+body {
+  user-select: none;
+  font-family: 'Microsoft YaHei UI', 'Microsoft YaHei', system-ui, sans-serif;
+  color: #f2f3f5;
+  cursor: default;
+}
+
+.alert-shell {
+  width: 100%;
+  height: 100%;
+  padding: 8px;
+}
+
+.alert-card {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border-radius: 18px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(20, 22, 27, 0.97);
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.5);
+  overflow: hidden;
+}
+
+.alert-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+
+.alert-bell {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 8px;
+  color: #ffb74d;
+  background: rgba(255, 183, 77, 0.16);
+}
+
+.alert-brand {
+  font-size: 12px;
+  font-weight: 600;
+  color: rgba(242, 243, 245, 0.85);
+}
+
+.alert-count {
+  margin-left: auto;
+  font-size: 11px;
+  color: rgba(242, 243, 245, 0.42);
+}
+
+.alert-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.alert-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.055);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.alert-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.alert-title {
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: #f2f3f5;
+  word-break: break-word;
+}
+
+.alert-body {
+  margin-top: 2px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: rgba(242, 243, 245, 0.6);
+  word-break: break-word;
+}
+
+.alert-ack {
+  flex: 0 0 auto;
+  min-width: 72px;
+  padding: 8px 16px;
+  border: 0;
+  border-radius: 10px;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  color: #0b1a10;
+  background: #7dd87d;
+  cursor: pointer;
+}
+
+.alert-ack:hover {
+  background: #93e393;
+}
+
+.alert-ack:active {
+  transform: scale(0.97);
+}
+
+.alert-ack:focus-visible {
+  outline: 2px solid rgba(125, 216, 125, 0.55);
+  outline-offset: 2px;
+}

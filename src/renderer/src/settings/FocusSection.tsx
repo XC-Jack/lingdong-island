@@ -197,7 +197,7 @@ export default function FocusSection(): ReactElement {
               {fmt(state?.remainingMs ?? 0)}
             </div>
             <div className="focus-sub">
-              {paused ? '已暂停，继续后接着走。' : `正在专注 ${session.durationMin} 分钟，结束会弹系统通知。`}
+              {paused ? '已暂停，继续后接着走。' : `正在专注 ${session.durationMin} 分钟，结束时弹提醒窗并响铃。`}
             </div>
             <div className="focus-actions">
               {running ? (
@@ -233,7 +233,7 @@ export default function FocusSection(): ReactElement {
           </>
         )}
         <div className="pet-set-tip">
-          结束只弹一条「专注结束」通知，不会自动开始下一轮；中途关掉应用再打开，未结束的会话会接着计时。
+          结束时弹出置顶提醒窗并循环响铃，点「知道了」才停；不会自动开始下一轮。中途关掉应用再打开，未结束的会话会接着计时。
         </div>
       </div>
 
@@ -241,7 +241,7 @@ export default function FocusSection(): ReactElement {
       <div className="set-card focus-card">
         <div className="pet-set-head">定时提醒</div>
         <div className="set-hint">
-          只在 08:00–22:00 提醒；点通知等于「已完成」并重新计时，间隔可点两侧箭头调整。
+          只在 08:00–22:00 提醒；到点弹出提醒窗并循环响铃，点「已完成」停止并重新计时。提醒从添加或打开应用时开始计时，关机期间不计时。
         </div>
 
         {/* 喝水与其它提醒同构（2026-12-13 用户要求）：同样带末尾的 ×；
