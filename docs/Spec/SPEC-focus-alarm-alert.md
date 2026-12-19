@@ -61,3 +61,15 @@
 - 既有回归 `[实测]`：`scripts/e2e-focus.mjs` PASS、`scripts/e2e-reminders.mjs` PASS（A–J 全过）、`scripts/e2e-focus-lifecycle.mjs` PASS（A–G 全过）。
 - 探针截图 `[实测]`：隔离数据目录启动 dev electron，喝水 + 起身活动同时到点，`.tmp/probe-alert.png` 显示 400×212 置顶深色提醒窗，两条提醒各自带「已完成」按钮；第一次探针发现窗口下方留白偏多，已收紧高度常量后重拍确认。
 - 未验证：真实听觉上的响铃音量与音色（自动化只用 `ISLAND_NO_FOCUS_SOUND=1` 静音运行；`autoplayPolicy: 'no-user-gesture-required'` 已配、AudioContext 可创建，但响铃是否足够醒目需用户预览确认）；提醒窗 `alwaysOnTop` 在真实全屏游戏 / 多显示器下的表现；Alt+F4 拦截的真实键盘路径（只做了代码拦截，未脚本化实测）；打包安装版（按工程规则预览确认后再合并、按批打包）。
+
+## 八、用户委托测试记录（2026-12-19）
+
+用户另起一个 AI 会话，对固定提交 `c36761d`（任务提交 `9c1ed9d` + 文档提交 `c36761d`）做预览版与隔离数据目录 CDP 实测，报告抄录要点：
+
+- 通过 `[实测]`：`npm run typecheck` / `npm run build` EXIT=0；`e2e-alert` / `e2e-focus` / `e2e-reminders` / `e2e-focus-lifecycle` 全 PASS。
+- 通过 `[实测]`：起身活动到点弹出置顶居中窗、按钮「已完成」、关闭请求拦得住、点后清空并重新计时「距下次约 1 分钟」；喝水到点杯数 3→4 并重新计时、窗口隐藏；专注结束「专注结束 / 知道了」点后清空隐藏；多条同时到点同窗纵向列出、点一条剩一条、全点完才隐藏；响铃中停用 / 移除 / 设置页「喝了一杯 / 已完成」同步清队列；间隔白名单 `[1,5,30,45,60,90,120]`；队列只在内存不写 `focus.json`；同来源不重复入队。
+- 通过 `[实测]`：真实 Alt+F4 按键序列（ALT down → F4 down/up → ALT up）发到提醒窗，窗口存活、仍 visible/topmost，点「已完成」后 alerts=0、窗口 hidden。
+- 通过 `[实测]`：最大化记事本压层下提醒窗仍 visible/topmost、位置尺寸不变、桌面截图可见浮在上层。
+- 通过 `[实测]`：AudioContext `state=running`、`sampleRate=48000`、`baseLatency=0.01s`、`focusSoundEnabled=true`，无音频 / 控制台报错（音量音色属人耳判断，未评估）。
+- 未验证 / 受限：真实鼠标点系统通知消队列（toast 瞬时消失且宿主窗口不暴露 UIA，坐标点击 5 轮未命中；应用侧 `通知 onClick → resetReminder → clearAlerts` 链路与 IPC 由 `e2e-reminders` D 段覆盖，框架层 toast 点击事件本轮未真实触发，待虚拟桌面恢复后复验）；多显示器置顶（本机仅单屏）；独占全屏游戏下置顶（无真实游戏环境）。
+- 小观察（非阻断，未改代码）：其它提醒行的 `‹` 步进器没带 `data-interval-prev` 测试钩子（喝水行有 `data-interval-prev="water"`），按钮功能正常；现有 e2e 用不到，暂不补。
