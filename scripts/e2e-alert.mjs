@@ -4,6 +4,9 @@
 //   B 短间隔 1 / 5 分钟被白名单接受
 //   C 喝水 + 其它提醒同时到点 → 同一个窗两条 → 点喝水「已完成」杯数 +1、只消掉喝水 → 停用其它提醒同步消掉提醒、窗口隐藏
 //   D 专注自然结束 → 提醒窗「专注结束」+「知道了」→ 点掉后清空
+//   E 每条提醒两个按钮：其它提醒点「重新计时」→ 重新计时并清空（SPEC-focus-alert-restart）
+//   F 喝水点「重新计时」→ 杯数不变、重新计时
+//   G 专注结束点「重新计时」→ 再开一轮同样时长的专注
 import { spawn, USER_DATA } from './isolate-userdata.mjs'
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -228,7 +231,8 @@ async function main() {
         `JSON.stringify({
           text: document.body.innerText,
           kind: document.querySelector('[data-alert-kind]')?.getAttribute('data-alert-kind'),
-          button: document.querySelector('[data-alert-ack]')?.textContent
+          button: document.querySelector('[data-alert-ack]')?.textContent,
+          restart: document.querySelector('[data-alert-restart]')?.textContent
         })`
       )
     )
@@ -236,16 +240,19 @@ async function main() {
   assert(domA.text.includes('起身活动'), `A: 提醒窗没有显示标题：${domA.text}`)
   assert(domA.kind === 'reminder', `A: 提醒窗 kind 不对：${domA.kind}`)
   assert(domA.button === '已完成', `A: 提醒窗按钮文字不对：${domA.button}`)
-  console.log('[A] 其它提醒入队 + 提醒窗 DOM:', JSON.stringify({ title: alert.title, button: domA.button }))
+  assert(domA.restart === '重新计时', `A: 提醒窗缺少「重新计时」按钮：${domA.restart}`)
+  console.log('[A] 其它提醒入队 + 提醒窗 DOM:', JSON.stringify({ title: alert.title, button: domA.button, restart: domA.restart }))
 
   await sleep(700)
   await a.evaluate("document.querySelector('[data-alert-ack]').click()")
   st = await waitState(ctx.c, (s) => s.alerts.length === 0, 'A 点完成后队列清空')
   const resetAt = st.reminders[0].lastRemindedAt
   assert(resetAt > triggeredAt, `A: 点完成后没有重新计时（${triggeredAt} → ${resetAt}）`)
+  assert(st.reminders[0].doneDay === dayKey(), `A: 提醒型完成后应标当天完成，实际 ${st.reminders[0].doneDay}`)
   assert(readFocus().reminders[0].lastRemindedAt === resetAt, 'A: 重新计时没有写回 focus.json')
+  assert(readFocus().reminders[0].doneDay === dayKey(), 'A: doneDay 没有写回 focus.json')
   await waitAlertHidden(a, 'A')
-  console.log('[A] 点「已完成」后清空 + 重新计时 + 窗口隐藏: ok')
+  console.log('[A] 点「已完成」后清空 + 标当天完成 + 窗口隐藏: ok')
 
   // B. 短间隔 1 / 5 分钟被接受
   st = JSON.parse(
@@ -291,7 +298,9 @@ async function main() {
   )
   alert = await connectAlert()
   const countA = val(await alert.evaluate("document.querySelectorAll('[data-alert-ack]').length"))
-  assert(countA === 2, `C: 提醒窗应显示 2 个按钮，实际 ${countA}`)
+  assert(countA === 2, `C: 提醒窗应显示 2 个已完成按钮，实际 ${countA}`)
+  const countR = val(await alert.evaluate("document.querySelectorAll('[data-alert-restart]').length"))
+  assert(countR === 2, `C: 提醒窗应显示 2 个重新计时按钮，实际 ${countR}`)
   const waterTriggered = readFocus().water.lastRemindedAt
   assert(waterTriggered > old, 'C: 喝水到点没有推进计时')
   await sleep(700)
@@ -363,6 +372,108 @@ async function main() {
   await alert.close()
   await stop(ctx)
   console.log('[D] 专注结束提醒窗 + 点「知道了」清空: ok')
+
+  // ---------- E. 其它提醒点「重新计时」 ----------
+  writeFocus({ session: null, water: baseWater(), reminders: [reminder()] })
+  ctx = await launch()
+  st = await waitState(ctx.c, (s) => s.alerts.length === 1, 'E 其它提醒入队')
+  const triggeredE = readFocus().reminders[0].lastRemindedAt
+  assert(triggeredE > Date.now() - 15_000, 'E: 到点后 lastRemindedAt 没有推进')
+  alert = await connectAlert()
+  await sleep(700)
+  await alert.evaluate("document.querySelector('[data-alert-restart]').click()")
+  st = await waitState(ctx.c, (s) => s.alerts.length === 0, 'E 点重新计时后清空')
+  const resetE = st.reminders[0].lastRemindedAt
+  assert(resetE > triggeredE, `E: 点重新计时后没有重新计时（${triggeredE} → ${resetE}）`)
+  assert(st.reminders[0].doneDay === null, `E: 点重新计时不应标当天完成，实际 ${st.reminders[0].doneDay}`)
+  assert(readFocus().reminders[0].lastRemindedAt === resetE, 'E: 重新计时没有写回 focus.json')
+  await waitAlertHidden(alert, 'E')
+  await alert.close()
+  await stop(ctx)
+  console.log('[E] 其它提醒点「重新计时」清空 + 重新计时 + 窗口隐藏: ok')
+
+  // ---------- F. 喝水点「重新计时」：杯数不变 ----------
+  const oldF = Date.now() - 31 * 60_000
+  writeFocus({
+    session: null,
+    water: baseWater({ enabled: true, intervalMin: 30, cups: 3, lastRemindedAt: oldF }),
+    reminders: []
+  })
+  ctx = await launch()
+  st = await waitState(ctx.c, (s) => s.alerts.length === 1, 'F 喝水入队')
+  const waterTriggeredF = readFocus().water.lastRemindedAt
+  assert(waterTriggeredF > oldF, 'F: 喝水到点没有推进计时')
+  alert = await connectAlert()
+  await sleep(700)
+  await alert.evaluate(
+    "document.querySelector('[data-alert-kind=\"water\"] [data-alert-restart]').click()"
+  )
+  st = await waitState(ctx.c, (s) => s.alerts.length === 0, 'F 点重新计时后清空')
+  assert(st.water.cups === 3, `F: 点喝水「重新计时」不应加杯数，实际 ${st.water.cups}`)
+  assert(st.water.lastRemindedAt > waterTriggeredF, 'F: 喝水点重新计时后没有重新计时')
+  assert(readFocus().water.cups === 3, 'F: 杯数不应写回变化')
+  await waitAlertHidden(alert, 'F')
+  await alert.close()
+  await stop(ctx)
+  console.log('[F] 喝水点「重新计时」杯数不变（3）+ 重新计时 + 窗口隐藏: ok')
+
+  // ---------- G. 专注结束点「重新计时」：再开一轮同长度专注 ----------
+  const nowG = Date.now()
+  writeFocus({
+    session: {
+      durationMin: 25,
+      startedAt: nowG,
+      endsAt: nowG + 8000,
+      remainingMs: null
+    },
+    water: baseWater(),
+    reminders: []
+  })
+  ctx = await launch()
+  st = await waitState(
+    ctx.c,
+    (s) => s.session === null && s.alerts.length === 1,
+    'G 专注结束入队',
+    25000
+  )
+  alert = await connectAlert()
+  await alert.evaluate(
+    "document.querySelector('[data-alert-kind=\"focus\"] [data-alert-restart]').click()"
+  )
+  st = await waitState(
+    ctx.c,
+    (s) => s.alerts.length === 0 && s.session !== null,
+    'G 点重新计时后新开会话'
+  )
+  assert(st.session.durationMin === 25, `G: 新会话时长不对 ${st.session.durationMin}`)
+  assert(st.session.endsAt !== null, 'G: 新会话应在计时中')
+  assert(st.remainingMs > 24 * 60_000, `G: 新会话剩余时间不对 ${st.remainingMs}`)
+  assert(readFocus().session?.durationMin === 25, 'G: 新会话没有写回 focus.json')
+  await waitAlertHidden(alert, 'G')
+  await alert.close()
+  await stop(ctx)
+  console.log('[G] 专注结束点「重新计时」再开一轮 25 分钟专注: ok')
+
+  // ---------- H. 记录型其它提醒：主按钮「已完成」计数 +1 ----------
+  writeFocus({
+    session: null,
+    water: baseWater(),
+    reminders: [reminder({ id: 'r-rec-1', name: '吃药', kind: 'record', count: 0 })]
+  })
+  ctx = await launch()
+  st = await waitState(ctx.c, (s) => s.alerts.length === 1, 'H 记录型提醒入队')
+  alert = await connectAlert()
+  await sleep(700)
+  await alert.evaluate("document.querySelector('[data-alert-kind=\"reminder\"] [data-alert-ack]').click()")
+  st = await waitState(ctx.c, (s) => s.alerts.length === 0, 'H 点完成后清空')
+  const recH = st.reminders.find((r) => r.id === 'r-rec-1')
+  assert(recH.count === 1, `H: 记录型点「已完成」应 count 0→1，实际 ${recH.count}`)
+  assert(recH.doneDay === null, 'H: 记录型不应标当天完成')
+  assert(readFocus().reminders[0].count === 1, 'H: count 没写回 focus.json')
+  await waitAlertHidden(alert, 'H')
+  await alert.close()
+  await stop(ctx)
+  console.log('[H] 记录型提醒点「已完成」count +1 并继续计时: ok')
 
   console.log('e2e-alert PASS')
 }

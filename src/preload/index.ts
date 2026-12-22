@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
-import type { AppInfo, AvoidMode, BrowserChoice, CleanupItemDef, CleanupItemScan, CleanupRunResult, CleanupScope, CleanupTargetId, ClearInk, ClockFormat, FocusDuration, FocusState, IslandTheme, LyricQuery, LyricResult, MusicCommand, MusicState, NeteaseCdpMode, PetMode, PetOutMode, PetSkinId, PetWindowPos, WaterInterval, AdminCleanupId, AdminCleanupRunResult, AdminCleanupScanResult, ResidueBackup, ResidueCleanResult, ResidueScanResult, ScheduleRepeat, SettingsSection, ShortcutKey, ShortcutMap, ShelfItem, ShelfOpenResult, ShelfRevealResult, SoftwareResidueScanResult, ResidueCleanupRunResult, ResidueUndoResult, ResidueCleanupBackup, ResidueDiscardBackupResult, Note, Todo, UpdateState, WidgetSizes } from '../shared/types'
+import type { AppInfo, AvoidMode, BrowserChoice, CleanupItemDef, CleanupItemScan, CleanupRunResult, CleanupScope, CleanupTargetId, ClearInk, ClockFormat, FocusDuration, FocusReminderKind, FocusState, IslandTheme, LyricQuery, LyricResult, MusicCommand, MusicState, NeteaseCdpMode, PetMode, PetOutMode, PetSkinId, PetWindowPos, WaterInterval, AdminCleanupId, AdminCleanupRunResult, AdminCleanupScanResult, ResidueBackup, ResidueCleanResult, ResidueScanResult, ScheduleRepeat, SettingsSection, ShortcutKey, ShortcutMap, ShelfItem, ShelfOpenResult, ShelfRevealResult, SoftwareResidueScanResult, ResidueCleanupRunResult, ResidueUndoResult, ResidueCleanupBackup, ResidueDiscardBackupResult, Note, Todo, UpdateState, WidgetSizes } from '../shared/types'
 
 export type { Note, Todo, ShelfItem, ShelfOpenResult, ShelfRevealResult, SettingsSection, ShortcutKey, ShortcutMap, AppInfo, MusicState, MusicCommand, LyricQuery, LyricResult, UpdateState, BrowserChoice, CleanupItemDef, CleanupItemScan, CleanupRunResult, CleanupScope, CleanupTargetId, ResidueScanResult, ResidueCleanResult, ResidueBackup, SoftwareResidueScanResult, ResidueCleanupRunResult, ResidueUndoResult, ResidueCleanupBackup, ResidueDiscardBackupResult, AdminCleanupScanResult, AdminCleanupRunResult, AdminCleanupId, FocusState }
 
@@ -408,8 +408,12 @@ const api = {
     return ipcRenderer.invoke('focus:water-set-present', present)
   },
   /** 其它定时提醒（SPEC-habit-reminders）：增 / 改 / 删 / 标记完成，返回最新状态 */
-  focusReminderAdd(name: string, interval: WaterInterval): Promise<FocusState> {
-    return ipcRenderer.invoke('focus:reminder-add', name, interval)
+  focusReminderAdd(
+    name: string,
+    interval: WaterInterval,
+    kind: FocusReminderKind = 'remind'
+  ): Promise<FocusState> {
+    return ipcRenderer.invoke('focus:reminder-add', name, interval, kind)
   },
   focusReminderUpdate(
     id: string,
@@ -426,6 +430,10 @@ const api = {
   /** 闹钟式提醒（SPEC-focus-alarm-alert）：点提醒窗主按钮（知道了 / 已完成） */
   focusAlertAck(id: string): Promise<FocusState> {
     return ipcRenderer.invoke('focus:alert-ack', id)
+  },
+  /** 闹钟式提醒（SPEC-focus-alert-restart）：点提醒窗「重新计时」 */
+  focusAlertRestart(id: string): Promise<FocusState> {
+    return ipcRenderer.invoke('focus:alert-restart', id)
   },
   /** 提醒窗是否允许发声：e2e 用 ISLAND_NO_FOCUS_SOUND=1 静音，生产恒为 true */
   focusSoundEnabled: process.env.ISLAND_NO_FOCUS_SOUND !== '1',

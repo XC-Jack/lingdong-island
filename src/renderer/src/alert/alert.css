@@ -84,8 +84,9 @@ body {
 
 .alert-item {
   display: flex;
-  align-items: center;
-  gap: 12px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
   padding: 10px 12px;
   border-radius: 12px;
   background: rgba(255, 255, 255, 0.055);
@@ -93,7 +94,6 @@ body {
 }
 
 .alert-text {
-  flex: 1 1 auto;
   min-width: 0;
 }
 
@@ -113,29 +113,55 @@ body {
   word-break: break-word;
 }
 
-.alert-ack {
+.alert-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.alert-ack,
+.alert-restart {
   flex: 0 0 auto;
   min-width: 72px;
   padding: 8px 16px;
-  border: 0;
   border-radius: 10px;
   font-family: inherit;
   font-size: 13px;
   font-weight: 600;
+  cursor: pointer;
+}
+
+.alert-ack {
+  border: 0;
   color: #0b1a10;
   background: #7dd87d;
-  cursor: pointer;
 }
 
 .alert-ack:hover {
   background: #93e393;
 }
 
-.alert-ack:active {
+.alert-restart {
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  color: rgba(242, 243, 245, 0.85);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.alert-restart:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.alert-ack:active,
+.alert-restart:active {
   transform: scale(0.97);
 }
 
 .alert-ack:focus-visible {
   outline: 2px solid rgba(125, 216, 125, 0.55);
+  outline-offset: 2px;
+}
+
+.alert-restart:focus-visible {
+  outline: 2px solid rgba(255, 255, 255, 0.35);
   outline-offset: 2px;
 }

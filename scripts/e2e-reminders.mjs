@@ -164,6 +164,17 @@ function assert(cond, msg) {
   if (!cond) throw new Error(msg)
 }
 
+async function waitState(c, pred, label, timeoutMs = 15000) {
+  const t0 = Date.now()
+  let last = null
+  while (Date.now() - t0 < timeoutMs) {
+    last = await stateOf(c)
+    if (pred(last)) return last
+    await sleep(200)
+  }
+  throw new Error(`等待状态超时：${label}（最后 ${JSON.stringify(last?.alerts)}）`)
+}
+
 async function main() {
   rmSync(FOCUS, { force: true })
   writeFocus({ session: null, water: baseWater(), reminders: [] })
@@ -186,6 +197,8 @@ async function main() {
   assert(st.reminders.length === 1, 'A: 新增失败')
   const first = st.reminders[0]
   assert(first.name === '起身活动' && first.intervalMin === 30 && first.enabled === true, 'A: 字段不对')
+  assert(first.kind === 'remind', `A: 缺省类型应为提醒型，实际 ${first.kind}`)
+  assert(first.count === 0 && first.doneDay === null, 'A: 新提醒 count/doneDay 应为空')
   assert(Math.abs(first.lastRemindedAt - Date.now()) < 10_000, 'A: 新增未从此刻计时')
   assert(st.water.cups === 5, 'A: 新增提醒影响了喝水杯数')
   // 同名不允许重复加（含「喝水」）
@@ -210,7 +223,19 @@ async function main() {
   console.log('[A] 新增 + 旧数据兼容 + 同名去重: ok')
 
   await ctx.c.evaluate(`window.island.focusReminderAdd('护眼休息', 45)`, true)
-  await ctx.c.evaluate(`window.island.focusReminderAdd('吃药', 60)`, true)
+  st = JSON.parse(
+    val(
+      await ctx.c.evaluate(
+        `window.island.focusReminderAdd('吃药', 60, 'record').then(x=>JSON.stringify(x))`,
+        true
+      )
+    )
+  )
+  assert(
+    st.reminders.find((r) => r.name === '吃药')?.kind === 'record',
+    'B: 指定记录型没有生效'
+  )
+  assert(st.reminders.find((r) => r.name === '护眼休息')?.kind === 'remind', 'B: 预设应为提醒型')
   st = JSON.parse(
     val(
       await ctx.c.evaluate(
@@ -220,7 +245,7 @@ async function main() {
     )
   )
   assert(st.reminders.length === 3, `B: 上限应 3，实际 ${st.reminders.length}`)
-  console.log('[B] 最多 3 条: ok')
+  console.log('[B] 最多 3 条 + 添加类型可选（remind / record）: ok')
 
   st = JSON.parse(
     val(
@@ -248,7 +273,10 @@ async function main() {
   )
   const afterReset = st.reminders.find((r) => r.id === first.id).lastRemindedAt
   assert(afterReset > beforeReset, 'D: 重置没有推进时间')
-  console.log('[D] 已完成/通知点击的重置路径: ok')
+  const resetFirst = st.reminders.find((r) => r.id === first.id)
+  assert(resetFirst.doneDay === dayKey(), `D: 提醒型完成后应标当天完成，实际 ${resetFirst.doneDay}`)
+  assert(resetFirst.count === 0, 'D: 提醒型不应计数')
+  console.log('[D] 已完成/通知点击的重置路径（提醒型标当天完成）: ok')
 
   st = JSON.parse(
     val(
@@ -335,6 +363,82 @@ async function main() {
   assert(readFocus().water.present === true, 'J: 加回状态没写回文件')
   await stop(ctx)
   console.log('[J] 加回喝水并从此刻计时: ok')
+
+  // K. 提醒型当天已完成 → 到点检查跳过、不再提醒
+  writeFocus({
+    session: null,
+    water: baseWater(),
+    reminders: [reminder({ kind: 'remind', doneDay: dayKey(), lastRemindedAt: old })]
+  })
+  ctx = await launch()
+  await sleep(1600)
+  file = readFocus()
+  assert(file.reminders[0].lastRemindedAt === old, 'K: 当天已完成的提醒型不应再计时 / 再弹')
+  st = await stateOf(ctx.c)
+  assert(st.alerts.length === 0, 'K: 当天已完成的提醒型不应入队')
+  await stop(ctx)
+  console.log('[K] 提醒型当天已完成不再弹: ok')
+
+  // L. 跨天恢复：doneDay / count / lastRemindedAt 清空
+  const yesterday = dayKey(new Date(Date.now() - 24 * 3600_000))
+  writeFocus({
+    session: null,
+    water: baseWater(),
+    reminders: [
+      reminder({ id: 'r-remind', kind: 'remind', doneDay: yesterday, day: yesterday, lastRemindedAt: old }),
+      reminder({
+        id: 'r-record',
+        name: '吃药',
+        kind: 'record',
+        count: 5,
+        doneDay: yesterday,
+        day: yesterday,
+        lastRemindedAt: old
+      })
+    ]
+  })
+  ctx = await launch()
+  st = await stateOf(ctx.c)
+  const remindK = st.reminders.find((r) => r.id === 'r-remind')
+  const recordK = st.reminders.find((r) => r.id === 'r-record')
+  assert(remindK.doneDay === null, `L: 跨天应清掉提醒型 doneDay，实际 ${remindK.doneDay}`)
+  assert(recordK.count === 0, `L: 跨天应清零记录型次数，实际 ${recordK.count}`)
+  assert(recordK.doneDay === null, 'L: 记录型不应保留 doneDay')
+  await sleep(1600)
+  file = readFocus()
+  assert(
+    file.reminders.every((r) => r.lastRemindedAt > Date.now() - 10_000),
+    'L: 跨天后应重新开始计时'
+  )
+  await stop(ctx)
+  console.log('[L] 跨天恢复：完成标记与次数清零并重新计时: ok')
+
+  // M. 记录型完成：count +1 并继续按间隔提醒（不标 doneDay）
+  const oldM = Date.now() - 31 * 60_000
+  writeFocus({
+    session: null,
+    water: baseWater(),
+    reminders: [reminder({ id: 'r-rec', name: '吃药', kind: 'record', count: 0, lastRemindedAt: oldM })]
+  })
+  ctx = await launch()
+  st = await waitState(ctx.c, (s) => s.alerts.length === 1, 'M 记录型到点入队')
+  const alertM = st.alerts[0]
+  assert(alertM.kind === 'reminder', `M: 类型不对 ${alertM.kind}`)
+  st = JSON.parse(
+    val(
+      await ctx.c.evaluate(
+        `window.island.focusReminderReset('r-rec').then(x=>JSON.stringify(x))`,
+        true
+      )
+    )
+  )
+  const recM = st.reminders.find((r) => r.id === 'r-rec')
+  assert(recM.count === 1, `M: 记录型完成应 count 1，实际 ${recM.count}`)
+  assert(recM.doneDay === null, 'M: 记录型不应标 doneDay')
+  assert(st.alerts.length === 0, 'M: 完成后应清掉待确认提醒')
+  assert(readFocus().reminders[0].count === 1, 'M: count 没写回 focus.json')
+  await stop(ctx)
+  console.log('[M] 记录型完成 count +1 并继续计时: ok')
 
   console.log('e2e-reminders PASS')
 }

@@ -109,6 +109,13 @@ export default function AlertApp(): ReactElement {
       .catch(() => {})
   }
 
+  const restart = (id: string): void => {
+    window.island
+      .focusAlertRestart(id)
+      .then((s) => setAlerts(s.alerts))
+      .catch(() => {})
+  }
+
   return (
     <div className="alert-shell" data-alert-window>
       <div className="alert-card">
@@ -128,9 +135,19 @@ export default function AlertApp(): ReactElement {
                 <div className="alert-title">{a.title}</div>
                 <div className="alert-body">{a.body}</div>
               </div>
-              <button type="button" className="alert-ack" data-alert-ack onClick={() => ack(a.id)}>
-                {a.actionLabel}
-              </button>
+              <div className="alert-actions">
+                <button
+                  type="button"
+                  className="alert-restart"
+                  data-alert-restart
+                  onClick={() => restart(a.id)}
+                >
+                  重新计时
+                </button>
+                <button type="button" className="alert-ack" data-alert-ack onClick={() => ack(a.id)}>
+                  {a.actionLabel}
+                </button>
+              </div>
             </div>
           ))}
         </div>

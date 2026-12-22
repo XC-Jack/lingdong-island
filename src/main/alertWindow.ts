@@ -12,10 +12,14 @@ import { join } from 'node:path'
  * `ISLAND_NO_FOCUS_ALERT=1`（e2e 隔离用）：队列照常维护，但不创建 / 显示窗口。
  */
 const ALERT_W = 400
-/** 1 条提醒时的窗口高度（标题栏 + 一条 + 内边距）；每多一条加 ALERT_H_PER_ITEM */
-const ALERT_H_BASE = 142
-const ALERT_H_PER_ITEM = 70
-const ALERT_H_MAX = 560
+/**
+ * 1 条提醒时的窗口高度（标题栏 + 一条 + 内边距）；每多一条加 ALERT_H_PER_ITEM。
+ * 2026-12-22（SPEC-focus-alert-restart）：每条改为「文字在上、两个按钮在下」，
+ * 单条高度约 100，故基准与增量同步调高。
+ */
+const ALERT_H_BASE = 184
+const ALERT_H_PER_ITEM = 114
+const ALERT_H_MAX = 620
 
 let win: BrowserWindow | null = null
 let currentCount = 0
