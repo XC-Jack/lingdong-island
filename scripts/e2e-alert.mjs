@@ -248,9 +248,11 @@ async function main() {
   st = await waitState(ctx.c, (s) => s.alerts.length === 0, 'A 点完成后队列清空')
   const resetAt = st.reminders[0].lastRemindedAt
   assert(resetAt > triggeredAt, `A: 点完成后没有重新计时（${triggeredAt} → ${resetAt}）`)
+  assert(st.reminders[0].doneDay === dayKey(), `A: 提醒型完成后应标当天完成，实际 ${st.reminders[0].doneDay}`)
   assert(readFocus().reminders[0].lastRemindedAt === resetAt, 'A: 重新计时没有写回 focus.json')
+  assert(readFocus().reminders[0].doneDay === dayKey(), 'A: doneDay 没有写回 focus.json')
   await waitAlertHidden(a, 'A')
-  console.log('[A] 点「已完成」后清空 + 重新计时 + 窗口隐藏: ok')
+  console.log('[A] 点「已完成」后清空 + 标当天完成 + 窗口隐藏: ok')
 
   // B. 短间隔 1 / 5 分钟被接受
   st = JSON.parse(
@@ -383,6 +385,7 @@ async function main() {
   st = await waitState(ctx.c, (s) => s.alerts.length === 0, 'E 点重新计时后清空')
   const resetE = st.reminders[0].lastRemindedAt
   assert(resetE > triggeredE, `E: 点重新计时后没有重新计时（${triggeredE} → ${resetE}）`)
+  assert(st.reminders[0].doneDay === null, `E: 点重新计时不应标当天完成，实际 ${st.reminders[0].doneDay}`)
   assert(readFocus().reminders[0].lastRemindedAt === resetE, 'E: 重新计时没有写回 focus.json')
   await waitAlertHidden(alert, 'E')
   await alert.close()
@@ -450,6 +453,27 @@ async function main() {
   await alert.close()
   await stop(ctx)
   console.log('[G] 专注结束点「重新计时」再开一轮 25 分钟专注: ok')
+
+  // ---------- H. 记录型其它提醒：主按钮「已完成」计数 +1 ----------
+  writeFocus({
+    session: null,
+    water: baseWater(),
+    reminders: [reminder({ id: 'r-rec-1', name: '吃药', kind: 'record', count: 0 })]
+  })
+  ctx = await launch()
+  st = await waitState(ctx.c, (s) => s.alerts.length === 1, 'H 记录型提醒入队')
+  alert = await connectAlert()
+  await sleep(700)
+  await alert.evaluate("document.querySelector('[data-alert-kind=\"reminder\"] [data-alert-ack]').click()")
+  st = await waitState(ctx.c, (s) => s.alerts.length === 0, 'H 点完成后清空')
+  const recH = st.reminders.find((r) => r.id === 'r-rec-1')
+  assert(recH.count === 1, `H: 记录型点「已完成」应 count 0→1，实际 ${recH.count}`)
+  assert(recH.doneDay === null, 'H: 记录型不应标当天完成')
+  assert(readFocus().reminders[0].count === 1, 'H: count 没写回 focus.json')
+  await waitAlertHidden(alert, 'H')
+  await alert.close()
+  await stop(ctx)
+  console.log('[H] 记录型提醒点「已完成」count +1 并继续计时: ok')
 
   console.log('e2e-alert PASS')
 }

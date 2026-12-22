@@ -637,18 +637,31 @@ export interface FocusWaterState {
 export const MAX_REMINDERS = 3
 
 /**
+ * 其它提醒的类型（SPEC-reminder-kinds，2026-12-22）。
+ * - remind=提醒型（起身活动式）：点「完成」后当天不再弹，次日自动恢复
+ * - record=记录型（喝水式）：点「完成」记一次数并继续按间隔提醒
+ */
+export const REMINDER_KINDS = ['remind', 'record'] as const
+export type FocusReminderKind = (typeof REMINDER_KINDS)[number]
+
+/**
  * 一条间隔提醒（起身活动 / 护眼休息 / 自定义）。
  * 与喝水共用间隔白名单，但各自计时；`lastRemindedAt` 为 null = 还没开始计时。
  */
 export interface FocusReminder {
   id: string
   name: string
+  kind: FocusReminderKind
   intervalMin: WaterInterval
   enabled: boolean
   /** 上次提醒的毫秒时间戳；null = 尚未开始计时 */
   lastRemindedAt: number | null
   /** lastRemindedAt 所属的本地日期 'YYYY-MM-DD'，用于跨天重置 */
   day: string
+  /** 记录型：当天已完成次数（跨天归零）；提醒型恒为 0 */
+  count: number
+  /** 提醒型：当天已完成日期 'YYYY-MM-DD'（当天不再弹）；未完成 / 记录型为 null，跨天清空 */
+  doneDay: string | null
 }
 
 /**

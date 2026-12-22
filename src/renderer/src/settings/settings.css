@@ -1810,3 +1810,19 @@ div.pm-row[draggable='true'] {
   font-size: 11.5px;
   color: rgba(242, 243, 245, 0.45);
 }
+/* 提醒类型选择（SPEC-reminder-kinds）：两段式按钮放在自定义输入框之前 */
+.focus-kind {
+  display: inline-flex;
+  gap: 6px;
+}
+/* 行内类型小标签：跟在提醒名称后面，低对比不抢主文字 */
+.focus-kind-tag {
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 6px;
+  font-size: 10.5px;
+  font-weight: 400;
+  color: rgba(242, 243, 245, 0.55);
+  background: rgba(255, 255, 255, 0.07);
+  vertical-align: 1px;
+}

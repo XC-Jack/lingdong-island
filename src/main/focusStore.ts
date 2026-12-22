@@ -7,6 +7,7 @@ import type {
   FocusAlertKind,
   FocusDuration,
   FocusReminder,
+  FocusReminderKind,
   FocusSession,
   FocusState,
   FocusWaterState,
@@ -16,6 +17,7 @@ import {
   DEFAULT_WATER_INTERVAL,
   FOCUS_DURATIONS,
   MAX_REMINDERS,
+  REMINDER_KINDS,
   WATER_INTERVALS
 } from '../shared/types'
 
@@ -113,6 +115,12 @@ function normalizeName(v: unknown): string {
   return s || '提醒'
 }
 
+function normalizeReminderKind(v: unknown): FocusReminderKind {
+  return typeof v === 'string' && (REMINDER_KINDS as readonly string[]).includes(v)
+    ? (v as FocusReminderKind)
+    : 'remind'
+}
+
 function normalizeReminders(raw: unknown): FocusReminder[] {
   if (!Array.isArray(raw)) return []
   const today = dayKey()
@@ -126,16 +134,26 @@ function normalizeReminders(raw: unknown): FocusReminder[] {
     if (!id || ids.has(id)) continue
     ids.add(id)
     const sameDay = src.day === today
+    const kind = normalizeReminderKind(src.kind)
+    const rawCount =
+      typeof src.count === 'number' && Number.isFinite(src.count)
+        ? Math.min(99, Math.max(0, Math.floor(src.count)))
+        : 0
     out.push({
       id,
       name: normalizeName(src.name),
+      kind,
       intervalMin: normalizeInterval(src.intervalMin),
       enabled: src.enabled === true,
       lastRemindedAt:
         sameDay && typeof src.lastRemindedAt === 'number' && Number.isFinite(src.lastRemindedAt)
           ? src.lastRemindedAt
           : null,
-      day: today
+      day: today,
+      // 记录型才有次数；跨天归零。提醒型恒 0
+      count: kind === 'record' && sameDay ? rawCount : 0,
+      // 提醒型才有当天完成标记；跨天清空（次日自动恢复）
+      doneDay: kind === 'remind' && sameDay && src.doneDay === today ? today : null
     })
   }
   return out
@@ -295,6 +313,8 @@ function ensureDay(): boolean {
     if (r.day !== today) {
       r.day = today
       r.lastRemindedAt = null
+      r.count = 0
+      r.doneDay = null
       changed = true
     }
   }
@@ -349,9 +369,12 @@ function checkWater(): void {
 function checkReminders(): void {
   const hour = currentHour()
   if (hour < 8 || hour >= 22) return
+  const today = dayKey()
   let changed = false
   for (const r of reminders) {
     if (!r.enabled) continue
+    // 提醒型当天已完成：当天不再弹（次日 ensureDay 清掉 doneDay 恢复）
+    if (r.kind === 'remind' && r.doneDay === today) continue
     if (r.lastRemindedAt === null) {
       r.lastRemindedAt = Date.now()
       changed = true
@@ -371,12 +394,23 @@ function checkReminders(): void {
   }
 }
 
-/** 把一条提醒重新计时（点通知、或界面上的「已完成」）；同时消掉它正在响铃的提醒 */
+/**
+ * 把一条提醒标记完成（点通知、设置页「已完成」、提醒窗主按钮共用）：
+ * 按类型——记录型 count + 1 并重新计时；提醒型标记今天已完成（当天不再弹，次日恢复）。
+ * 同时消掉它正在响铃的提醒。
+ */
 function resetReminder(id: string): FocusState {
   const r = reminders.find((x) => x.id === id)
   if (r) {
+    ensureDay()
+    const today = dayKey()
     r.lastRemindedAt = Date.now()
-    r.day = dayKey()
+    r.day = today
+    if (r.kind === 'record') {
+      r.count = Math.min(99, r.count + 1)
+    } else {
+      r.doneDay = today
+    }
     save()
   }
   const cleared = clearAlerts((a) => a.kind === 'reminder' && a.reminderId === id)
@@ -384,7 +418,7 @@ function resetReminder(id: string): FocusState {
   return getFocusState()
 }
 
-/** 点提醒窗按钮：移出该条队列；喝水算喝了一杯，其它提醒重新计时，专注只消掉提醒 */
+/** 点提醒窗主按钮：移出该条队列；喝水算喝了一杯，其它提醒按类型标记完成，专注只消掉提醒 */
 export function ackAlert(id: string): FocusState {
   const target = alerts.find((a) => a.id === id)
   if (!target) return getFocusState()
@@ -398,8 +432,11 @@ export function ackAlert(id: string): FocusState {
   } else if (target.kind === 'reminder' && target.reminderId) {
     const r = reminders.find((x) => x.id === target.reminderId)
     if (r) {
+      const today = dayKey()
       r.lastRemindedAt = Date.now()
-      r.day = dayKey()
+      r.day = today
+      if (r.kind === 'record') r.count = Math.min(99, r.count + 1)
+      else r.doneDay = today
       save()
     }
   }
@@ -410,7 +447,7 @@ export function ackAlert(id: string): FocusState {
 
 /**
  * 点提醒窗「重新计时」（SPEC-focus-alert-restart，2026-12-22）：
- * 移出该条队列并停铃；喝水只从现在重新算一个间隔、杯数不变；其它提醒重新计时；
+ * 移出该条队列并停铃；喝水只从现在重新算一个间隔、杯数不变；其它提醒重新计时（不计数、不标完成）；
  * 专注结束且当前没有进行中的会话时，按原时长再开一轮专注。
  */
 export function restartAlert(id: string): FocusState {
@@ -593,7 +630,7 @@ export function setupFocusStore(opts?: {
     return getFocusState()
   })
 
-  ipcMain.handle('focus:reminder-add', (_e, name: unknown, interval: unknown) => {
+  ipcMain.handle('focus:reminder-add', (_e, name: unknown, interval: unknown, kind: unknown) => {
     if (reminders.length >= MAX_REMINDERS) return getFocusState()
     const label = normalizeName(name)
     // 同名（含「喝水」）不允许重复加，避免列表里出现两条一模一样的提醒
@@ -601,11 +638,14 @@ export function setupFocusStore(opts?: {
     reminders.push({
       id: randomUUID(),
       name: label,
+      kind: normalizeReminderKind(kind),
       intervalMin: normalizeInterval(interval),
       enabled: true,
       // 新增即开启，从此刻计时；否则第一次 tick 也会补上，这里写清楚更直观
       lastRemindedAt: Date.now(),
-      day: dayKey()
+      day: dayKey(),
+      count: 0,
+      doneDay: null
     })
     save()
     emit(true)
@@ -621,10 +661,11 @@ export function setupFocusStore(opts?: {
     if (typeof p.enabled === 'boolean') {
       const wasEnabled = r.enabled
       r.enabled = p.enabled
-      // 从关到开：从此刻重新计时，和喝水同一口径
+      // 从关到开：从此刻重新计时，和喝水同一口径；提醒型顺手清掉当天完成标记，重新启用即重新开始
       if (r.enabled && !wasEnabled) {
         r.lastRemindedAt = Date.now()
         r.day = dayKey()
+        r.doneDay = null
       }
       // 关掉提醒：它正在响铃的提醒也一起消掉，否则窗口会一直响一条已停用的提醒
       if (!r.enabled) clearAlerts((a) => a.kind === 'reminder' && a.reminderId === r.id)
