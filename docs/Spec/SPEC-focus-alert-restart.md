@@ -55,3 +55,35 @@
 - 既有回归 `[实测]`：`scripts/e2e-focus.mjs` PASS、`scripts/e2e-reminders.mjs` PASS（A–J）、`scripts/e2e-focus-lifecycle.mjs` PASS（A–G）。
 - 布局探针 `[实测]`（`.tmp/probe-restart.mjs`，隔离数据目录 3 条提醒同时到点）：窗口 400×412，`alert-list` `scrollH 332 = clientH 332` 无滚动条，每条 card 高 104、按钮行文字「重新计时 | 已完成」；首版 `ALERT_H_PER_ITEM=110` 时差 5px 出滚动条，已调为 114。
 - 未验证：真实响铃与点击的人耳 / 鼠标路径、打包安装版；未合并 `main`、未打包、未升版本号。
+
+## 八、验收记录（2026-12-22，独立验收）
+
+- 验收对象：分支 `reminder-kinds`，固定提交 `25a13da231225a49f1057ecdf7f0c3cac3c40d2b`（短哈希 `25a13da`）；`git merge-base --is-ancestor f827311 25a13da` EXIT=0，确认包含上一轮 `f827311`。开工时 `git status --short` 无输出，工作区干净。
+- 验收方式：独立会话只读审查 `src/main/focusStore.ts`、`src/main/alertWindow.ts`、`src/renderer/src/alert/AlertApp.tsx` 等实现，并实际运行类型检查、构建、四个指定 E2E 与自写隔离探针；未修改 `src/`、`scripts/` 或用户真实数据。
+
+### 验收条件逐项
+
+1. **PASS**：`npm run typecheck` EXIT=0，`npm run build` EXIT=0。实际以 `npm --prefix "D:\Users\honor\Documents\Project\灵动岛" run typecheck/build` 执行；日志为 `.tmp/independent-typecheck-20261222.log`、`.tmp/independent-build-20261222.log`。
+2. **PASS**：`node scripts/e2e-alert.mjs` EXIT=0，A–H 全部 PASS。实测每条提醒同时有 `data-alert-ack` / `data-alert-restart`；原「已完成 / 知道了」路径不回归；其它提醒、喝水、专注三类重新计时均通过；记录型主按钮 `count +1` 也通过。
+3. **PASS**：`node scripts/e2e-reminders.mjs` EXIT=0（A–M）、`node scripts/e2e-focus.mjs` EXIT=0（1–7）、`node scripts/e2e-focus-lifecycle.mjs` EXIT=0（A–G）。
+4. **PASS（隔离预览实测，物理鼠标与人耳听感除外）**：自写 `.tmp/independent-acceptance-probe.mjs` 使用 `scripts/isolate-userdata.mjs`，最终整批 7/7 PASS、EXIT=0。三条提醒同时到点时真实 Electron 提醒窗为 400×412，`alert-list clientHeight=scrollHeight=332`、`clientWidth=scrollWidth=350`，文档 `scrollHeight=412`、`scrollWidth=400`，三条卡片及按钮均在视口内，无裁切和异常滚动条；每条按钮均为「重新计时 / 已完成」。证据：`.tmp/independent-acceptance-probe-rerun-20261222.log`、`.tmp/independent-alert-3.png`。
+
+### 补充路径核对
+
+- **PASS**：喝水「重新计时」杯数保持 3，计时推进；提醒型「重新计时」不标 `doneDay`、不计数，并在再次写入过期时间后重新入队；专注结束「重新计时」按 25 分钟新开一轮。已有 45 分钟进行中会话时，旧 25 分钟专注提醒点「重新计时」不会覆盖现有会话。
+- **PASS**：专注结束主按钮仍为「知道了」，点后只清空该提醒，喝水杯数、其它提醒的 `count` / `doneDay` / `lastRemindedAt` 均不变，也不会新开会话。
+- **PASS**：队列清空后提醒窗隐藏由 E2E 实测；`AlertApp.tsx` 在 `alerts.length` 变为 0 时清理音频定时器并关闭 `AudioContext`。人耳是否听到停止未验证。
+
+### 实际命令与输出摘要
+
+- 四个 E2E 均以 `node "D:\Users\honor\Documents\Project\灵动岛\scripts\<脚本名>"` 运行，输出分别保存为 `.tmp/independent-e2e-alert-20261222.log`、`.tmp/independent-e2e-reminders-20261222.log`、`.tmp/independent-e2e-focus-20261222.log`、`.tmp/independent-e2e-focus-lifecycle-20261222.log`，全部 EXIT=0，无 FAIL。
+- 自写探针首轮为 6 PASS / 1 FAIL，FAIL 是探针 B 段返回汇总时自身变量 `before` 的块级作用域错误（`ReferenceError`），不是产品断言失败；只修正探针后整批重跑，最终 **7 PASS / 0 FAIL，EXIT=0**。首轮与重跑日志均保留。
+- 测试前已停止 3 个项目预览 Electron 进程；探针结束后项目 Electron 进程数为 0。真实 `%APPDATA%\lingdong-island\focus.json` 测试前后 SHA-256 均为 `E268A9FB5EF16B71937A14D8AD2B78840E79394414D2587A316A486504C70F8D`，隔离测试未改动真实数据。
+
+### 未验证范围
+
+- 未做物理鼠标点击、人耳铃声 / 停铃听感验证；按钮通过真实 Electron 页面中的 CDP 合成点击验证。
+- 未验证打包安装版、多显示器与独占全屏下的提醒窗表现。
+- 未验证真实跨午夜；跨天行为在另一份 SPEC 的独立探针中以昨日数据重启验证。
+
+**总结论：通过。阻断问题：无。**
