@@ -427,6 +427,10 @@ const api = {
   focusAlertAck(id: string): Promise<FocusState> {
     return ipcRenderer.invoke('focus:alert-ack', id)
   },
+  /** 闹钟式提醒（SPEC-focus-alert-restart）：点提醒窗「重新计时」 */
+  focusAlertRestart(id: string): Promise<FocusState> {
+    return ipcRenderer.invoke('focus:alert-restart', id)
+  },
   /** 提醒窗是否允许发声：e2e 用 ISLAND_NO_FOCUS_SOUND=1 静音，生产恒为 true */
   focusSoundEnabled: process.env.ISLAND_NO_FOCUS_SOUND !== '1',
   /** 专注状态变化（每秒随倒计时推送）；返回取消订阅函数 */

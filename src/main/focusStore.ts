@@ -220,7 +220,8 @@ function pushAlert(
   title: string,
   body: string,
   actionLabel: string,
-  reminderId: string | null = null
+  reminderId: string | null = null,
+  durationMin: FocusDuration | null = null
 ): void {
   if (alerts.some((a) => a.kind === kind && a.reminderId === reminderId)) return
   alerts.push({
@@ -230,6 +231,7 @@ function pushAlert(
     body,
     actionLabel,
     reminderId,
+    durationMin,
     createdAt: Date.now()
   })
   syncAlerts()
@@ -308,7 +310,8 @@ function finishFocus(): void {
   const body = `你完成了 ${done} 分钟专注，休息一下。`
   notify('专注结束', body)
   // 闹钟式提醒（SPEC-focus-alarm-alert）：系统通知之外再弹置顶提醒窗并循环响铃，点「知道了」才停
-  pushAlert('focus', '专注结束', body, '知道了')
+  // 2026-12-22（SPEC-focus-alert-restart）：带上刚结束的时长，供「重新计时」再开一轮
+  pushAlert('focus', '专注结束', body, '知道了', null, done)
   emit(true)
 }
 
@@ -401,6 +404,36 @@ export function ackAlert(id: string): FocusState {
     }
   }
   syncAlerts()
+  emit(true)
+  return getFocusState()
+}
+
+/**
+ * 点提醒窗「重新计时」（SPEC-focus-alert-restart，2026-12-22）：
+ * 移出该条队列并停铃；喝水只从现在重新算一个间隔、杯数不变；其它提醒重新计时；
+ * 专注结束且当前没有进行中的会话时，按原时长再开一轮专注。
+ */
+export function restartAlert(id: string): FocusState {
+  const target = alerts.find((a) => a.id === id)
+  if (!target) return getFocusState()
+  alerts = alerts.filter((a) => a.id !== id)
+  ensureDay()
+  if (target.kind === 'water') {
+    water.lastRemindedAt = Date.now()
+    water.day = dayKey()
+    save()
+  } else if (target.kind === 'reminder' && target.reminderId) {
+    const r = reminders.find((x) => x.id === target.reminderId)
+    if (r) {
+      r.lastRemindedAt = Date.now()
+      r.day = dayKey()
+      save()
+    }
+  }
+  syncAlerts()
+  if (target.kind === 'focus' && target.durationMin && !session) {
+    return startFocus(target.durationMin)
+  }
   emit(true)
   return getFocusState()
 }
@@ -618,6 +651,11 @@ export function setupFocusStore(opts?: {
   // 提醒窗主按钮（SPEC-focus-alarm-alert）：知道了 / 已完成
   ipcMain.handle('focus:alert-ack', (_e, id: unknown) =>
     ackAlert(typeof id === 'string' ? id : '')
+  )
+
+  // 提醒窗次按钮（SPEC-focus-alert-restart）：重新计时
+  ipcMain.handle('focus:alert-restart', (_e, id: unknown) =>
+    restartAlert(typeof id === 'string' ? id : '')
   )
 
   // 启动时如果已有会话，把托盘分钟数初始化，第一次 tick 前菜单就能显示正确文案

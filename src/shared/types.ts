@@ -654,6 +654,7 @@ export interface FocusReminder {
 /**
  * 待确认的闹钟式提醒（SPEC-focus-alarm-alert，2026-12-19）。
  * 只在主进程内存里存在，不写 focus.json；用户点掉主按钮后移出队列。
+ * 2026-12-22（SPEC-focus-alert-restart）：每条提醒同时提供「完成」与「重新计时」两个按钮。
  */
 export type FocusAlertKind = 'focus' | 'water' | 'reminder'
 
@@ -668,6 +669,8 @@ export interface FocusAlert {
   actionLabel: string
   /** kind=reminder 时对应的提醒 id；其它为 null */
   reminderId: string | null
+  /** 仅 kind=focus：刚结束的专注时长，供「重新计时」再开一轮同长度的专注；其它为 null */
+  durationMin: FocusDuration | null
   createdAt: number
 }
 
